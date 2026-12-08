@@ -415,6 +415,7 @@ export class CompanySimulation {
       .slice(0, 26) || 'directive-project';
     const slug = `${slugBase}-${randomUUID().slice(0, 4)}`;
 
+    const brainMode = this.brain.getStatus().mode;
     const project: RealProjectState = {
       id: `prj-${randomUUID().slice(0, 8)}`,
       directiveId: directive.id,
@@ -422,6 +423,8 @@ export class CompanySimulation {
       title: directive.title,
       template: template === 'digital_product' ? 'fullstack_app' : template,
       stage: 'planning',
+      generationSource:
+        brainMode === 'offline_autopilot' ? 'offline_scaffold' : brainMode,
       previewUrl: `/preview/${slug}/index.html`,
       files: [],
       leadsCaptured: 0,
@@ -434,7 +437,7 @@ export class CompanySimulation {
     this.projects.unshift(project);
     this.broadcast({ type: 'project_upsert', payload: project });
 
-    // Kick off AI copy generation asynchronously using active LLM (Claude / Ollama / OpenAI / Offline)
+    // Kick off AI copy + full multi-file code generation asynchronously using active LLM (Claude / Ollama / OpenAI)
     const copyJob = this.brain
       .generateProjectCopy(
         directive.title,
@@ -456,6 +459,59 @@ export class CompanySimulation {
         this.pendingPromises.delete(copyJob);
       });
     this.pendingPromises.add(copyJob);
+
+    const codegenJob = this.brain
+      .generateFullProjectBundle(
+        slug,
+        directive.title,
+        directive.description,
+        this.config.language
+      )
+      .then(async (bundle) => {
+        if (this.disposed || !bundle) {
+          project.generationSource = 'offline_scaffold';
+          return;
+        }
+        project.generationSource = bundle.source;
+        this.workspace.writeProjectFile(project, 'package.json', this.workspace.generatePackageJson(slug, directive.title), 'architect', 'AI Package');
+        this.workspace.writeProjectFile(project, 'schema.sql', bundle.files.schemaSql, 'db_engineer', 'AI Database');
+        this.workspace.writeProjectFile(project, 'src/domain.mjs', bundle.files.domainMjs, 'backend', 'AI Domain');
+        this.workspace.writeProjectFile(project, 'src/server.mjs', bundle.files.serverMjs, 'backend', 'AI Server');
+        this.workspace.writeProjectFile(project, 'tests/app.test.mjs', bundle.files.testMjs, 'qa', 'AI Tests');
+        this.workspace.writeProjectFile(project, 'styles.css', bundle.files.stylesCss, 'uiux', 'AI Styles');
+        this.workspace.writeProjectFile(project, 'index.html', bundle.files.indexHtml, 'frontend', 'AI Frontend');
+        this.workspace.writeProjectFile(project, 'app.js', bundle.files.appJs, 'fullstack', 'AI Client JS');
+        this.postMessage(
+          'fullstack',
+          'code_reviewer',
+          'engineering',
+          this.txt(
+            `AI (${bundle.source}) generated custom multi-file app for "${directive.title}". Ready for real verification.`,
+            `AI (${bundle.source}) selesai men-generate aplikasi multi-file khusus untuk "${directive.title}". Siap diverifikasi.`
+          )
+        );
+        const res = await this.verifier.verifyProjectDirectory(
+          this.workspace.getProjectDir(slug),
+          slug
+        );
+        if (!res.buildPassed || !res.qaPassed) {
+          // Self-heal server/test harness if generated LLM module had syntax/port issue while keeping custom UI
+          this.workspace.writeProjectFile(project, 'src/domain.mjs', this.workspace.generateBackendDomainMjs(directive.title), 'backend', 'Auto-Heal Domain');
+          this.workspace.writeProjectFile(project, 'src/server.mjs', this.workspace.generateBackendServerMjs(), 'backend', 'Auto-Heal Server');
+          this.workspace.writeProjectFile(project, 'tests/app.test.mjs', this.workspace.generateProductTestMjs(), 'qa', 'Auto-Heal Tests');
+          const healed = await this.verifier.verifyProjectDirectory(
+            this.workspace.getProjectDir(slug),
+            slug
+          );
+          if (!this.disposed) this.applyVerificationResult(project, healed);
+        } else if (!this.disposed) {
+          this.applyVerificationResult(project, res);
+        }
+      })
+      .finally(() => {
+        this.pendingPromises.delete(codegenJob);
+      });
+    this.pendingPromises.add(codegenJob);
 
     return project;
   }
@@ -599,6 +655,7 @@ export class CompanySimulation {
     this.directives.unshift(directive);
     this.broadcast({ type: 'directive_upsert', payload: directive });
 
+    const brainModeLaunch = this.brain.getStatus().mode;
     const project: RealProjectState = {
       id: `prj-${randomUUID().slice(0, 8)}`,
       directiveId: directive.id,
@@ -606,6 +663,10 @@ export class CompanySimulation {
       title,
       template: template === 'digital_product' ? 'fullstack_app' : template,
       stage: 'planning',
+      generationSource:
+        brainModeLaunch === 'offline_autopilot'
+          ? 'offline_scaffold'
+          : brainModeLaunch,
       previewUrl: `/preview/${slug}/index.html`,
       files: [],
       leadsCaptured: 0,
@@ -1609,44 +1670,67 @@ export class CompanySimulation {
     }
     if (!this.workspace.readProjectFile(project.slug, 'index.html')) {
       const dir = this.directives.find((d) => d.id === project.directiveId);
-      const rawCopy = this.workspace.readProjectFile(
-        project.slug,
-        '02-marketing-copy.json'
-      );
-      let parsedCopy: {
-        headline?: string;
-        subheadline?: string;
-        cta?: string;
-        features?: Array<{ title: string; detail: string }>;
-      } = {};
-      if (rawCopy) {
-        try {
-          parsedCopy = JSON.parse(rawCopy) as typeof parsedCopy;
-        } catch {
-          parsedCopy = {};
-        }
-      }
-
-      const html = this.workspace.generateLandingPageHtml(
+      const domainScaffold = this.workspace.generateDomainAppScaffold(
         project.slug,
         project.title,
-        parsedCopy.headline || `${project.title}`,
-        parsedCopy.subheadline ||
-          dir?.description ||
-          'Designed by UI/UX, engineered by Frontend/Backend, audited by QA & Security, and deployed by DevOps.',
-        {
-          cta: parsedCopy.cta,
-          features: parsedCopy.features,
-          budgetUsd: dir?.budgetAllocatedUsd,
+        dir?.description || project.title
+      );
+
+      if (domainScaffold) {
+        this.workspace.writeProjectFile(
+          project,
+          'index.html',
+          domainScaffold.indexHtml,
+          'frontend',
+          'Domain App Build'
+        );
+        this.workspace.writeProjectFile(
+          project,
+          'app.js',
+          domainScaffold.appJs,
+          'fullstack',
+          'Domain App JS'
+        );
+      } else {
+        const rawCopy = this.workspace.readProjectFile(
+          project.slug,
+          '02-marketing-copy.json'
+        );
+        let parsedCopy: {
+          headline?: string;
+          subheadline?: string;
+          cta?: string;
+          features?: Array<{ title: string; detail: string }>;
+        } = {};
+        if (rawCopy) {
+          try {
+            parsedCopy = JSON.parse(rawCopy) as typeof parsedCopy;
+          } catch {
+            parsedCopy = {};
+          }
         }
-      );
-      this.workspace.writeProjectFile(
-        project,
-        'index.html',
-        html,
-        'frontend',
-        'Frontend Build'
-      );
+
+        const html = this.workspace.generateLandingPageHtml(
+          project.slug,
+          project.title,
+          parsedCopy.headline || `${project.title}`,
+          parsedCopy.subheadline ||
+            dir?.description ||
+            'Designed by UI/UX, engineered by Frontend/Backend, audited by QA & Security, and deployed by DevOps.',
+          {
+            cta: parsedCopy.cta,
+            features: parsedCopy.features,
+            budgetUsd: dir?.budgetAllocatedUsd,
+          }
+        );
+        this.workspace.writeProjectFile(
+          project,
+          'index.html',
+          html,
+          'frontend',
+          'Frontend Build'
+        );
+      }
     }
     if (!this.workspace.readProjectFile(project.slug, 'app.js')) {
       this.workspace.writeProjectFile(

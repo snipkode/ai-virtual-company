@@ -274,6 +274,7 @@ export interface RealProjectState {
   title: string;
   template: 'landing_page' | 'digital_product' | 'fullstack_app';
   stage: 'planning' | 'design_copy' | 'building' | 'verifying' | 'pending_deploy' | 'live';
+  generationSource?: 'claude_api' | 'ollama_q4' | 'live_llm' | 'offline_scaffold';
   previewUrl: string;
   files: ProjectGeneratedFile[];
   leadsCaptured: number;

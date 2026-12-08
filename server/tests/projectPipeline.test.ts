@@ -127,6 +127,39 @@ test('Board Directive Software Factory builds multi-file app, runs real node --t
     assert.equal(zipRes.headers.get('content-type'), 'application/zip');
     const zipBuf = Buffer.from(await zipRes.arrayBuffer());
     assert.equal(zipBuf.subarray(0, 4).toString('binary'), 'PK\x03\x04');
+
+    // Verify POS Cashier directive builds an interactive POS web app (NOT a SaaS landing page)
+    const posRes = await fetch(`${baseUrl}/api/directives`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        title: 'Aplikasi Kasir POS Kedai Kopi',
+        description: 'Kasir toko dengan keranjang belanja dan cetak struk.',
+        priority: 'high',
+        budgetUsd: 7000,
+        createRealOutput: true,
+      }),
+    });
+    assert.equal(posRes.status, 201);
+    const posData = (await posRes.json()) as {
+      project: { slug: string; previewUrl: string };
+    };
+    const posVerify = await fetch(
+      `${baseUrl}/api/projects/${posData.project.slug}/verify`,
+      { method: 'POST' }
+    );
+    assert.equal(posVerify.status, 200);
+    const posVerifiedJson = (await posVerify.json()) as {
+      buildPassed: boolean;
+      qaPassed: boolean;
+    };
+    assert.equal(posVerifiedJson.buildPassed, true);
+    assert.equal(posVerifiedJson.qaPassed, true);
+
+    const posHtmlRes = await fetch(`${baseUrl}${posData.project.previewUrl}`);
+    const posHtml = await posHtmlRes.text();
+    assert.match(posHtml, /Keranjang & Pembayaran/);
+    assert.ok(!posHtml.includes('Interactive Team Savings Calculator'));
   } finally {
     await srv.close();
     rmSync(tmpWorkspace, { recursive: true, force: true });

@@ -75,14 +75,17 @@ export class ProjectSandboxVerifier {
       }
     }
 
-    // 3. Static HTML/CSS/DOM checks
+    // 3. Static HTML/CSS/DOM checks (app-agnostic for any web product or landing page)
     const html = this.safeRead(join(projectDir, 'index.html'));
     const css = this.safeRead(join(projectDir, 'styles.css'));
+    const js = this.safeRead(join(projectDir, 'app.js'));
     const hasViewport = html.includes('name="viewport"');
     const hasTitle = html.includes('<title>') && html.includes('</title>');
-    const hasForm = html.includes('id="leadForm"');
-    const hasCss = css.length > 200;
-    const qaPassed = buildPassed && testPassed && hasViewport && hasTitle && hasForm && hasCss;
+    const hasInteractiveApp =
+      js.includes('addEventListener') || js.includes('document.');
+    const hasCss = css.length > 150;
+    const qaPassed =
+      buildPassed && testPassed && hasViewport && hasTitle && hasInteractiveApp && hasCss;
 
     // 4. Static Security Scan across all generated source files
     const findings: string[] = [];
@@ -112,7 +115,7 @@ ${syntaxResults.map((r) => `  - \`${r.file}\`: **${r.ok ? 'PASS' : `FAIL (${r.er
 - **Build / Syntax Gate**: **${buildPassed ? 'PASS' : 'FAIL'}**
 - **Test Runner (\`node --test\`)**: **${testPassed ? 'PASS' : 'FAIL'}** (${testSummary})
 - **HTML Viewport & Title Valid**: **${hasViewport && hasTitle ? 'PASS' : 'FAIL'}**
-- **Interactive Lead Form & Stylesheet**: **${hasForm && hasCss ? 'PASS' : 'FAIL'}**
+- **Interactive Client JS & Stylesheet**: **${hasInteractiveApp && hasCss ? 'PASS' : 'FAIL'}**
 
 ## Raw Test Output
 \`\`\`

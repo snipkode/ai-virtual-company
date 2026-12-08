@@ -250,15 +250,22 @@ export function RightSidebar({
                       <span className="text-xs font-semibold text-white">
                         {prj.title}
                       </span>
-                      <span
-                        className={`rounded px-1.5 py-0.5 font-mono text-[10px] uppercase ${
-                          prj.stage === 'live'
-                            ? 'bg-emerald-500/20 text-emerald-300'
-                            : 'bg-cyan-500/20 text-cyan-300'
-                        }`}
-                      >
-                        {prj.stage.replace('_', ' ')}
-                      </span>
+                      <div className="flex items-center gap-1">
+                        {prj.generationSource && (
+                          <span className="rounded bg-indigo-500/20 px-1.5 py-0.5 font-mono text-[9px] uppercase text-indigo-300">
+                            {prj.generationSource.replace('_', ' ')}
+                          </span>
+                        )}
+                        <span
+                          className={`rounded px-1.5 py-0.5 font-mono text-[10px] uppercase ${
+                            prj.stage === 'live'
+                              ? 'bg-emerald-500/20 text-emerald-300'
+                              : 'bg-cyan-500/20 text-cyan-300'
+                          }`}
+                        >
+                          {prj.stage.replace('_', ' ')}
+                        </span>
+                      </div>
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2 text-[10px] font-mono">
