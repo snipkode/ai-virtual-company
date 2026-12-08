@@ -4,7 +4,13 @@ import { resolve } from 'node:path';
 import cors from 'cors';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { WebSocket, WebSocketServer } from 'ws';
-import type { LanguageCode, LlmBrainMode, TaskPriority, WsServerEvent } from '../../shared/types.js';
+import type {
+  CurrencyCode,
+  LanguageCode,
+  LlmBrainMode,
+  TaskPriority,
+  WsServerEvent,
+} from '../../shared/types.js';
 import { CompanyDatabase } from './database.js';
 import { HybridAiBrain } from './llmProvider.js';
 import { CompanySimulation } from './simulation.js';
@@ -243,9 +249,10 @@ export function createVirtualCompanyServer(
 
   app.post('/api/agents/:id/chat', writeLimiter, async (req, res, next) => {
     try {
-      const { message, language } = (req.body ?? {}) as {
+      const { message, language, currency } = (req.body ?? {}) as {
         message?: string;
         language?: LanguageCode;
+        currency?: CurrencyCode;
       };
       const cleanMessage = message?.trim() ?? '';
       if (!cleanMessage || cleanMessage.length > 2000) {
@@ -257,7 +264,8 @@ export function createVirtualCompanyServer(
       const result = await simulation.chatWithAgent(
         paramStr(req.params.id),
         cleanMessage,
-        language
+        language,
+        currency
       );
       if (!result) {
         res.status(404).json({ error: 'Agent not found.' });
@@ -276,6 +284,7 @@ export function createVirtualCompanyServer(
       requireHumanBoardApproval?: boolean;
       autopilotEnabled?: boolean;
       language?: LanguageCode;
+      currency?: CurrencyCode;
       reset?: boolean;
     };
     const snapshot = simulation.updateControl(body);

@@ -245,6 +245,24 @@ export interface CctvCameraPreset {
 
 export type LanguageCode = 'en' | 'id';
 
+export type CurrencyCode = 'IDR' | 'USD';
+
+export const USD_TO_IDR_RATE = 16_000;
+
+export function formatMoneyValue(
+  amountUsd: number,
+  currency: CurrencyCode = 'IDR'
+): string {
+  if (currency === 'USD') {
+    if (amountUsd > 0 && amountUsd < 100 && !Number.isInteger(amountUsd)) {
+      return `$${amountUsd.toFixed(2)}`;
+    }
+    return `$${Math.round(amountUsd).toLocaleString('en-US')}`;
+  }
+  const idr = Math.round(amountUsd * USD_TO_IDR_RATE);
+  return `Rp ${idr.toLocaleString('id-ID')}`;
+}
+
 export type LlmBrainMode =
   | 'ollama_q4'
   | 'claude_api'
@@ -265,6 +283,7 @@ export interface SimulationConfig {
   requireHumanBoardApproval: boolean;
   autopilotEnabled: boolean;
   language: LanguageCode;
+  currency: CurrencyCode;
   tickCount: number;
   simTimeIso: string;
 }

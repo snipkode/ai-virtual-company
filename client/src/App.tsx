@@ -188,6 +188,7 @@ export function App() {
     requireHumanBoardApproval?: boolean;
     autopilotEnabled?: boolean;
     language?: LanguageCode;
+    currency?: CurrencyCode;
     reset?: boolean;
   }) => {
     const res = await fetch('/api/simulation/control', {
@@ -207,9 +208,10 @@ export function App() {
     await handleControl({ language: nextLang });
   };
 
-  const handleToggleCurrency = (nextCurrency: CurrencyCode) => {
+  const handleToggleCurrency = async (nextCurrency: CurrencyCode) => {
     setCurrency(nextCurrency);
     localStorage.setItem('avc_currency', nextCurrency);
+    await handleControl({ currency: nextCurrency });
   };
 
   const handleIssueDirective = async (data: {
@@ -241,7 +243,7 @@ export function App() {
     await fetch(`/api/agents/${agentId}/chat`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ message, language }),
+      body: JSON.stringify({ message, language, currency }),
     });
   };
 

@@ -63,13 +63,20 @@ test('CompanySimulation starts clean with zero hardcoded tasks and executes Boar
       assert.equal(decided?.status, 'approved');
     }
 
-    // Test direct employee chat in offline autopilot mode and real-time work logs
+    // Test direct employee chat in offline autopilot mode, active currency, and real-time work logs
     const chatRes = await sim.chatWithAgent('ceo', 'What is our current status?');
     assert.ok(chatRes);
     assert.ok(chatRes.reply.length > 10);
     assert.ok(events.includes('agent_log'));
     const ceoAfterChat = sim.getSnapshot().agents.find((a) => a.id === 'ceo');
     assert.ok((ceoAfterChat?.logs?.length ?? 0) >= 1);
+
+    // Verify AI financial chat respects IDR vs USD currency selection
+    const cfoIdr = await sim.chatWithAgent('cfo', 'Bagaimana status budget saat ini?', 'id', 'IDR');
+    assert.ok(cfoIdr?.reply.includes('Rp '));
+    sim.updateControl({ currency: 'USD' });
+    const cfoUsd = await sim.chatWithAgent('cfo', 'What is our current budget status?', 'en');
+    assert.ok(cfoUsd?.reply.includes('$'));
 
     // Verify legacy DB snapshots without appearance/gender migrate cleanly on reload
     const legacyState = db.loadState()!;

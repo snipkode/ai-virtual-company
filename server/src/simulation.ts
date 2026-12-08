@@ -6,27 +6,29 @@ import {
   SERVER_CHECK_SPOTS,
 } from '../../shared/officeLayout.js';
 import { COMPANY_ROSTER } from '../../shared/roster.js';
-import type {
-  AgentLogKind,
-  AgentMessage,
-  AgentRuntimeState,
-  AgentWorkLogEntry,
-  ApprovalRequest,
-  CompanyDirective,
-  CompanyKpis,
-  CompanyStateSnapshot,
-  DeliverableArtifact,
-  FinancialSnapshot,
-  LanguageCode,
-  ProjectLeadRecord,
-  RealProjectState,
-  SimulationConfig,
-  SupportTicket,
-  TaskDomain,
-  TaskPriority,
-  Vec2,
-  WorkTask,
-  WsServerEvent,
+import {
+  formatMoneyValue,
+  type AgentLogKind,
+  type AgentMessage,
+  type AgentRuntimeState,
+  type AgentWorkLogEntry,
+  type ApprovalRequest,
+  type CompanyDirective,
+  type CompanyKpis,
+  type CompanyStateSnapshot,
+  type CurrencyCode,
+  type DeliverableArtifact,
+  type FinancialSnapshot,
+  type LanguageCode,
+  type ProjectLeadRecord,
+  type RealProjectState,
+  type SimulationConfig,
+  type SupportTicket,
+  type TaskDomain,
+  type TaskPriority,
+  type Vec2,
+  type WorkTask,
+  type WsServerEvent,
 } from '../../shared/types.js';
 import type { CompanyDatabase } from './database.js';
 import type { HybridAiBrain } from './llmProvider.js';
@@ -117,6 +119,7 @@ export class CompanySimulation {
       this.config = {
         ...saved.config,
         language: saved.config.language ?? 'en',
+        currency: saved.config.currency ?? 'IDR',
       };
       // Always merge with latest COMPANY_ROSTER blueprint so new fields (gender, appearance) migrate cleanly
       this.agents = COMPANY_ROSTER.map((bp) => {
@@ -175,6 +178,7 @@ export class CompanySimulation {
         requireHumanBoardApproval: defaultRequireApproval,
         autopilotEnabled: defaultAutopilot,
         language: 'en',
+        currency: 'IDR',
         tickCount: 0,
         simTimeIso: new Date().toISOString(),
       };
@@ -305,6 +309,7 @@ export class CompanySimulation {
     requireHumanBoardApproval?: boolean;
     autopilotEnabled?: boolean;
     language?: LanguageCode;
+    currency?: CurrencyCode;
     reset?: boolean;
   }): CompanyStateSnapshot {
     if (patch.reset) {
@@ -315,6 +320,7 @@ export class CompanySimulation {
         requireHumanBoardApproval: patch.requireHumanBoardApproval ?? true,
         autopilotEnabled: patch.autopilotEnabled ?? false,
         language: patch.language ?? this.config.language ?? 'en',
+        currency: patch.currency ?? this.config.currency ?? 'IDR',
         tickCount: 0,
         simTimeIso: new Date().toISOString(),
       };
@@ -366,6 +372,22 @@ export class CompanySimulation {
         );
       }
     }
+    if (patch.currency === 'IDR' || patch.currency === 'USD') {
+      const changed = this.config.currency !== patch.currency;
+      this.config.currency = patch.currency;
+      if (changed) {
+        const currLabel = patch.currency === 'IDR' ? 'IDR (Rp)' : 'USD ($)';
+        this.postMessage(
+          'cfo',
+          'all',
+          'executive',
+          this.txt(
+            `Reporting currency switched to ${currLabel} across all financial updates and AI briefings.`,
+            `Mata uang pelaporan seluruh departemen & percakapan AI kini beralih ke ${currLabel}.`
+          )
+        );
+      }
+    }
     this.persist();
     const snap = this.getSnapshot();
     this.broadcast({ type: 'snapshot', payload: snap });
@@ -397,13 +419,14 @@ export class CompanySimulation {
       this.attachRealProjectToDirective(directive, 'digital_product');
     }
 
+    const budgetFormatted = formatMoneyValue(budgetUsd, this.config.currency);
     this.postMessage(
       'ceo',
       'coo',
       'executive',
       this.txt(
-        `New Board Directive issued: "${directive.title}".${createRealOutput ? ' Real Workspace output initialized.' : ''} COO & CPO, mobilize Engineering and Marketing immediately.`,
-        `Arahan Dewan Pengawas baru diterbitkan: "${directive.title}".${createRealOutput ? ' Output workspace nyata disiapkan.' : ''} COO & CPO, gerakkan tim Engineering dan Pemasaran sekarang.`
+        `New Board Directive issued: "${directive.title}" (Budget: ${budgetFormatted}).${createRealOutput ? ' Real Workspace output initialized.' : ''} COO & CPO, mobilize Engineering and Marketing immediately.`,
+        `Arahan Dewan Pengawas baru diterbitkan: "${directive.title}" (Anggaran: ${budgetFormatted}).${createRealOutput ? ' Output workspace nyata disiapkan.' : ''} COO & CPO, gerakkan tim Engineering dan Pemasaran sekarang.`
       ),
       undefined
     );
@@ -892,20 +915,30 @@ export class CompanySimulation {
   public async chatWithAgent(
     agentId: string,
     userMessage: string,
-    languageOverride?: LanguageCode
+    languageOverride?: LanguageCode,
+    currencyOverride?: CurrencyCode
   ): Promise<{ agent: AgentRuntimeState; reply: string; source: 'llm' | 'fallback' } | null> {
     const agent = this.agents.find((a) => a.id === agentId);
     if (!agent) return null;
 
+    const activeLang = languageOverride ?? this.config.language ?? 'en';
+    const activeCurrency = currencyOverride ?? this.config.currency ?? 'IDR';
     const activeTasks = this.tasks.filter((t) => t.status !== 'done').length;
-    const context = `Active tasks: ${activeTasks}, Completed: ${this.kpis.completedTasksCount}, Cash: $${Math.round(this.financials.cashBalanceUsd).toLocaleString()}, Monthly Rev: $${Math.round(this.financials.monthlyRevenueUsd).toLocaleString()}.`;
+    const cashStr = formatMoneyValue(this.financials.cashBalanceUsd, activeCurrency);
+    const revStr = formatMoneyValue(this.financials.monthlyRevenueUsd, activeCurrency);
+    const burnStr = formatMoneyValue(this.financials.monthlyBurnUsd, activeCurrency);
+    const context =
+      activeLang === 'id'
+        ? `Tugas aktif: ${activeTasks}, Selesai: ${this.kpis.completedTasksCount}, Kas: ${cashStr}, Pendapatan/Bln: ${revStr}, Biaya/Bln: ${burnStr}.`
+        : `Active tasks: ${activeTasks}, Completed: ${this.kpis.completedTasksCount}, Cash: ${cashStr}, Monthly Rev: ${revStr}, Monthly Burn: ${burnStr}.`;
 
     this.postMessage('board_user', agent.id, 'direct', userMessage);
     const { reply, tokens, source } = await this.brain.generateAgentReply(
       agent,
       userMessage,
       context,
-      languageOverride ?? this.config.language
+      activeLang,
+      activeCurrency
     );
     agent.tokensUsed += tokens;
     agent.speechBubble = reply.slice(0, 72) + (reply.length > 72 ? '...' : '');
@@ -1567,7 +1600,7 @@ export class CompanySimulation {
     this.inFlightArtifacts.add(key);
 
     const job = this.brain
-      .generateDeliverable(agent, task, kind, this.config.language)
+      .generateDeliverable(agent, task, kind, this.config.language, this.config.currency)
       .then((res) => {
         if (this.disposed) return;
         const artifact: DeliverableArtifact = {

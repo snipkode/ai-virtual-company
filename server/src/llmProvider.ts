@@ -1,10 +1,12 @@
-import type {
-  AgentRuntimeState,
-  DeliverableArtifact,
-  LanguageCode,
-  LlmBrainMode,
-  LlmConfigStatus,
-  WorkTask,
+import {
+  formatMoneyValue,
+  type AgentRuntimeState,
+  type CurrencyCode,
+  type DeliverableArtifact,
+  type LanguageCode,
+  type LlmBrainMode,
+  type LlmConfigStatus,
+  type WorkTask,
 } from '../../shared/types.js';
 
 interface LlmRuntimeSettings {
@@ -312,15 +314,20 @@ export class HybridAiBrain {
     agent: AgentRuntimeState,
     task: WorkTask,
     kind: DeliverableArtifact['kind'],
-    language: LanguageCode = 'en'
+    language: LanguageCode = 'en',
+    currency: CurrencyCode = 'IDR'
   ): Promise<{ title: string; content: string; tokens: number }> {
     const langHint =
       language === 'id'
         ? 'Write prose explanations in natural Bahasa Indonesia (keep code identifiers in English/TypeScript).'
         : 'Write in concise professional English.';
+    const currHint =
+      currency === 'IDR'
+        ? 'Express any monetary/financial values in Indonesian Rupiah (Rp, 1 USD = Rp 16.000).'
+        : 'Express any monetary/financial values in US Dollars (USD / $).';
 
     const live = await this.callChatCompletion(
-      `You are ${agent.name}, ${agent.title} in an autonomous AI Virtual Company. ${langHint} Responsibilities: ${agent.responsibilities.join('; ')}. Produce a concise, concrete production-grade ${kind} artifact.`,
+      `You are ${agent.name}, ${agent.title} in an autonomous AI Virtual Company. ${langHint} ${currHint} Responsibilities: ${agent.responsibilities.join('; ')}. Produce a concise, concrete production-grade ${kind} artifact.`,
       `Task: ${task.title}\nDomain: ${task.domain}\nDetails: ${task.description}`,
       280,
       false
@@ -334,22 +341,27 @@ export class HybridAiBrain {
       };
     }
 
-    return this.buildOfflineDeliverable(agent, task, kind, language);
+    return this.buildOfflineDeliverable(agent, task, kind, language, currency);
   }
 
   public async generateAgentReply(
     agent: AgentRuntimeState,
     userMessage: string,
     companyContext: string,
-    language: LanguageCode = 'en'
+    language: LanguageCode = 'en',
+    currency: CurrencyCode = 'IDR'
   ): Promise<{ reply: string; tokens: number; source: 'llm' | 'fallback' }> {
     const langInstruction =
       language === 'id'
         ? 'Reply in natural, professional Bahasa Indonesia.'
         : 'Reply in concise, professional English.';
+    const currencyInstruction =
+      currency === 'IDR'
+        ? 'CRITICAL: Use Indonesian Rupiah (Rp / IDR, rate 1 USD = Rp 16.000) for all monetary amounts in your reply. Match the Cash/Rev/Burn figures in Company snapshot verbatim in Rp (do NOT use USD/$).'
+        : 'CRITICAL: Use US Dollars ($ / USD) for all monetary amounts in your reply. Match the Cash/Rev/Burn figures in Company snapshot verbatim in USD/$ (do NOT use Rp/IDR).';
 
     const live = await this.callChatCompletion(
-      `You are ${agent.name}, the ${agent.title} (${agent.department} department) inside an AI Virtual Company monitored via office CCTV. ${langInstruction} Stay in character, be practical and concise (2-4 sentences). Responsibilities: ${agent.responsibilities.join('; ')}. Company snapshot: ${companyContext}`,
+      `You are ${agent.name}, the ${agent.title} (${agent.department} department) inside an AI Virtual Company monitored via office CCTV. ${langInstruction} ${currencyInstruction} Stay in character, be practical and concise (2-4 sentences). Responsibilities: ${agent.responsibilities.join('; ')}. Company snapshot: ${companyContext}`,
       userMessage,
       220,
       true
@@ -559,9 +571,11 @@ Generate all required project files using ===FILE: <path>=== ... ===END_FILE=== 
     agent: AgentRuntimeState,
     task: WorkTask,
     kind: DeliverableArtifact['kind'],
-    language: LanguageCode = 'en'
+    language: LanguageCode = 'en',
+    currency: CurrencyCode = 'IDR'
   ): { title: string; content: string; tokens: number } {
     const slug = task.title.toLowerCase().replace(/[^a-z0-9]+/g, '_').slice(0, 28);
+    const formattedCost = formatMoneyValue(task.estimatedCostUsd, currency);
 
     const templates: Record<DeliverableArtifact['kind'], string> =
       language === 'id'
@@ -572,7 +586,7 @@ Generate all required project files using ===FILE: <path>=== ... ===END_FILE=== 
             qa_report: `## Verifikasi QA Otomatis (${agent.name})\n- Asersi unit & integrasi: **18/18 LULUS**\n- Suite regresi (${task.domain}): **0 gagal**\n- Skenario diuji: payload kosong, pembaruan konkuren, pemulihan timeout.`,
             security_audit: `## Audit Keamanan & Kepatuhan (${agent.name})\n- Validasi input & kontrol akses RBAC terverifikasi.\n- Pemindaian kebocoran rahasia: **BERSIH** | Kerentanan kritis: **0**\n- **Izin**: Layak masuk gate deployment produksi.`,
             campaign: `## Ringkasan Kampanye & Pertumbuhan (${agent.name})\n- **Kanal**: SEO Teknis + Konten LinkedIn + Funnel Demo Produk\n- **Target KPI**: +24% prospek berkualitas, payback CAC < 3,2 bulan.`,
-            financial_report: `## Catatan Keuangan & Unit Ekonomi (${agent.name})\n- **Estimasi Biaya Compute**: $${task.estimatedCostUsd.toFixed(2)}\n- **Proyeksi ROI**: 3,8x dalam 2 kuartal\n- **Kepatuhan Anggaran**: Sesuai alokasi kuartalan departemen.`,
+            financial_report: `## Catatan Keuangan & Unit Ekonomi (${agent.name})\n- **Estimasi Biaya Compute**: ${formattedCost}\n- **Proyeksi ROI**: 3,8x dalam 2 kuartal\n- **Kepatuhan Anggaran**: Sesuai alokasi kuartalan departemen.`,
             hr_eval: `## Evaluasi Kinerja Tim (${agent.name})\n- Meninjau kecepatan penyelesaian tugas, rasio lolos QA, dan keseimbangan energi tim.\n- Efisiensi kerja terjaga dengan penjadwalan istirahat otomatis.`,
           }
         : {
@@ -582,7 +596,7 @@ Generate all required project files using ===FILE: <path>=== ... ===END_FILE=== 
             qa_report: `## Automated QA Verification (${agent.name})\n- Unit & integration assertions: **18/18 PASSED**\n- Regression suite (${task.domain}): **0 failures**\n- Edge cases tested: empty payload, concurrent updates, timeout recovery.`,
             security_audit: `## Security & Compliance Audit (${agent.name})\n- Input validation & RBAC scope verified.\n- Secret leakage scan: **CLEAN** | Dependency advisory check: **0 critical**.\n- **Clearance**: Cleared for production deployment gate.`,
             campaign: `## Growth & Campaign Brief (${agent.name})\n- **Channel Mix**: Technical SEO + LinkedIn Thought Leadership + Product Demo Funnel\n- **Target KPI**: +24% qualified pipeline leads, CAC payback < 3.2 months.`,
-            financial_report: `## Financial & Unit Economics Note (${agent.name})\n- **Task Compute Cost**: $${task.estimatedCostUsd.toFixed(2)}\n- **Projected ROI**: 3.8x over 2 quarters\n- **Budget Compliance**: Within quarterly department allocation.`,
+            financial_report: `## Financial & Unit Economics Note (${agent.name})\n- **Task Compute Cost**: ${formattedCost}\n- **Projected ROI**: 3.8x over 2 quarters\n- **Budget Compliance**: Within quarterly department allocation.`,
             hr_eval: `## Workforce Performance Snapshot (${agent.name})\n- Evaluated delivery velocity, quality gate pass rate, and energy balance.\n- Team efficiency remains healthy with automated break scheduling active.`,
           };
 
