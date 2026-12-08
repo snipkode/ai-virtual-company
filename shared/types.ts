@@ -49,10 +49,43 @@ export interface Vec2 {
   z: number;
 }
 
+export type AgentGender = 'male' | 'female';
+
+export type HairStyleId =
+  | 'exec_sweep'
+  | 'short_crop'
+  | 'curly_fade'
+  | 'pompadour'
+  | 'slick_back'
+  | 'bob_cut'
+  | 'high_ponytail'
+  | 'sleek_bun'
+  | 'wavy_long'
+  | 'asym_bob';
+
+export type OutfitStyleId =
+  | 'executive_suit'
+  | 'smart_blazer'
+  | 'tech_hoodie'
+  | 'creative_turtleneck'
+  | 'tactical_vest';
+
+export interface AgentAppearance {
+  hairStyle: HairStyleId;
+  outfitStyle: OutfitStyleId;
+  facialHair?: 'none' | 'stubble' | 'goatee' | 'beard';
+  glasses?: 'none' | 'round' | 'rectangular' | 'visor';
+  eyeColor: string;
+  lipColor: string;
+  accessory?: 'none' | 'watch' | 'headset' | 'earrings' | 'scarf';
+}
+
 export interface AgentRoleBlueprint {
   id: string;
   name: string;
   title: string;
+  gender: AgentGender;
+  appearance: AgentAppearance;
   department: DepartmentId;
   reportsTo: string | null;
   zone: ZoneId;

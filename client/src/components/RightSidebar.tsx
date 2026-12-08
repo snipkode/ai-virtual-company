@@ -25,6 +25,7 @@ import type {
 } from '../../../shared/types';
 import { formatMoney, type CurrencyCode } from '../currency';
 import type { UiTranslations } from '../i18n';
+import { AgentAvatarFace } from './AgentAvatarFace';
 
 type SidebarTab = 'comms' | 'workflows' | 'approvals' | 'org';
 
@@ -175,26 +176,46 @@ export function RightSidebar({
             </div>
 
             <div className="space-y-2">
-              {filteredMessages.map((msg) => (
-                <div
-                  key={msg.id}
-                  className="rounded-lg border border-slate-800/90 bg-slate-900/70 p-2.5 text-xs"
-                >
-                  <div className="mb-1 flex items-center justify-between gap-2">
-                    <span className="font-semibold text-cyan-300">
-                      {getAgentLabel(msg.fromAgentId)}
-                    </span>
-                    <span className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] uppercase text-slate-400">
-                      {msg.channel}
-                    </span>
+              {filteredMessages.map((msg) => {
+                const senderAgent = agentLookup.get(msg.fromAgentId);
+                return (
+                  <div
+                    key={msg.id}
+                    className="rounded-lg border border-slate-800/90 bg-slate-900/70 p-2.5 text-xs"
+                  >
+                    <div className="mb-1.5 flex items-center justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (senderAgent) onSelectAgent(senderAgent.id);
+                        }}
+                        className={`flex items-center gap-2 text-left ${
+                          senderAgent ? 'cursor-pointer hover:opacity-90' : ''
+                        }`}
+                      >
+                        <AgentAvatarFace
+                          agent={senderAgent}
+                          isBoardUser={msg.fromAgentId === 'board_user'}
+                          size={30}
+                        />
+                        <span className="font-semibold text-cyan-300">
+                          {getAgentLabel(msg.fromAgentId)}
+                        </span>
+                      </button>
+                      <span className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] uppercase text-slate-400">
+                        {msg.channel}
+                      </span>
+                    </div>
+                    <p className="text-slate-200 leading-relaxed pl-[38px]">
+                      {msg.content}
+                    </p>
+                    <div className="mt-1 flex items-center justify-between pl-[38px] text-[10px] text-slate-500">
+                      <span>To: {getAgentLabel(msg.toAgentId)}</span>
+                      <span>{new Date(msg.timestamp).toLocaleTimeString()}</span>
+                    </div>
                   </div>
-                  <p className="text-slate-200 leading-relaxed">{msg.content}</p>
-                  <div className="mt-1 flex items-center justify-between text-[10px] text-slate-500">
-                    <span>To: {getAgentLabel(msg.toAgentId)}</span>
-                    <span>{new Date(msg.timestamp).toLocaleTimeString()}</span>
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </div>
         )}
@@ -564,14 +585,15 @@ export function RightSidebar({
                   >
                     <div className="flex items-center justify-between">
                       <div className="flex items-center gap-2">
-                        <span
-                          className="h-2.5 w-2.5 rounded-full"
-                          style={{ backgroundColor: agent.accentColor }}
-                        />
-                        <span className="text-xs font-semibold text-white">
-                          {agent.title}
-                        </span>
-                        <span className="text-[11px] text-slate-400">{agent.name}</span>
+                        <AgentAvatarFace agent={agent} size={28} />
+                        <div>
+                          <div className="text-xs font-semibold text-white">
+                            {agent.title}
+                          </div>
+                          <div className="text-[11px] text-slate-400">
+                            {agent.name} · {agent.gender === 'female' ? '♀' : '♂'}
+                          </div>
+                        </div>
                       </div>
                       <span className="font-mono text-[10px] uppercase text-cyan-300">
                         {agent.activity}

@@ -2,6 +2,7 @@ import { Send, X } from 'lucide-react';
 import { useState } from 'react';
 import type { AgentMessage, AgentRuntimeState } from '../../../shared/types';
 import type { UiTranslations } from '../i18n';
+import { AgentAvatarFace } from './AgentAvatarFace';
 
 interface AgentInspectorDrawerProps {
   agent: AgentRuntimeState;
@@ -45,17 +46,19 @@ export function AgentInspectorDrawer({
   return (
     <div className="absolute bottom-16 left-3 z-40 w-[340px] rounded-xl border border-cyan-500/40 bg-slate-950/95 p-3.5 shadow-2xl backdrop-blur-lg">
       <div className="flex items-start justify-between gap-2 border-b border-slate-800 pb-2.5">
-        <div>
-          <div className="flex items-center gap-2">
-            <span
-              className="h-3 w-3 rounded-full"
-              style={{ backgroundColor: agent.accentColor }}
-            />
-            <h3 className="text-sm font-bold text-white">{agent.title}</h3>
+        <div className="flex items-center gap-2.5">
+          <AgentAvatarFace agent={agent} size={40} />
+          <div>
+            <div className="flex items-center gap-2">
+              <h3 className="text-sm font-bold text-white">{agent.title}</h3>
+              <span className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-slate-300">
+                {agent.gender === 'female' ? '♀' : '♂'}
+              </span>
+            </div>
+            <p className="text-xs text-slate-400">
+              {agent.name} · {agent.department.toUpperCase()} · {agent.appearance.outfitStyle.replace('_', ' ')}
+            </p>
           </div>
-          <p className="text-xs text-slate-400">
-            {agent.name} · {agent.department.toUpperCase()} · {agent.zone.replace('_', ' ')}
-          </p>
         </div>
         <button
           onClick={onClose}
