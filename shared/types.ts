@@ -1,0 +1,258 @@
+export type DepartmentId = 'executive' | 'engineering' | 'business';
+
+export type ZoneId =
+  | 'executive_suite'
+  | 'boardroom'
+  | 'engineering_bullpen'
+  | 'server_room'
+  | 'business_hub'
+  | 'lounge';
+
+export type AgentActivityState =
+  | 'idle'
+  | 'walking'
+  | 'working'
+  | 'meeting'
+  | 'reviewing'
+  | 'deploying'
+  | 'break';
+
+export type TaskStatus =
+  | 'backlog'
+  | 'in_progress'
+  | 'code_review'
+  | 'qa_security'
+  | 'pending_approval'
+  | 'done'
+  | 'rejected';
+
+export type TaskPriority = 'critical' | 'high' | 'medium' | 'low';
+
+export type TaskDomain =
+  | 'strategy'
+  | 'architecture'
+  | 'frontend'
+  | 'backend'
+  | 'database'
+  | 'devops'
+  | 'security'
+  | 'qa'
+  | 'design'
+  | 'marketing'
+  | 'finance'
+  | 'hr'
+  | 'support'
+  | 'product';
+
+export interface Vec2 {
+  x: number;
+  z: number;
+}
+
+export interface AgentRoleBlueprint {
+  id: string;
+  name: string;
+  title: string;
+  department: DepartmentId;
+  reportsTo: string | null;
+  zone: ZoneId;
+  deskPos: Vec2;
+  deskFacing: number;
+  shirtColor: string;
+  accentColor: string;
+  hairColor: string;
+  skinColor: string;
+  responsibilities: string[];
+  domains: TaskDomain[];
+  hourlyCostUsd: number;
+}
+
+export interface AgentRuntimeState extends AgentRoleBlueprint {
+  position: Vec2;
+  targetPosition: Vec2;
+  path: Vec2[];
+  rotationY: number;
+  activity: AgentActivityState;
+  statusNote: string;
+  speechBubble: string | null;
+  speechExpiresAt: number;
+  currentTaskId: string | null;
+  energy: number; // 0-100
+  performanceScore: number; // 0-100
+  tasksCompleted: number;
+  tokensUsed: number;
+  walkCyclePhase: number;
+}
+
+export interface CompanyDirective {
+  id: string;
+  title: string;
+  description: string;
+  issuedBy: string;
+  priority: TaskPriority;
+  status: 'active' | 'completed';
+  progressPct: number;
+  budgetAllocatedUsd: number;
+  budgetSpentUsd: number;
+  createdAt: number;
+  completedAt: number | null;
+}
+
+export interface DeliverableArtifact {
+  id: string;
+  taskId: string;
+  authorId: string;
+  kind: 'plan' | 'code' | 'review' | 'qa_report' | 'security_audit' | 'campaign' | 'financial_report' | 'hr_eval';
+  title: string;
+  content: string;
+  createdAt: number;
+}
+
+export interface WorkTask {
+  id: string;
+  directiveId: string;
+  title: string;
+  description: string;
+  domain: TaskDomain;
+  priority: TaskPriority;
+  status: TaskStatus;
+  assigneeId: string;
+  reviewerId: string | null;
+  progress: number; // 0-100
+  estimatedCostUsd: number;
+  actualCostUsd: number;
+  createdAt: number;
+  updatedAt: number;
+  completedAt: number | null;
+  deliverables: DeliverableArtifact[];
+}
+
+export interface AgentMessage {
+  id: string;
+  fromAgentId: string;
+  toAgentId: string | 'all';
+  channel: 'executive' | 'engineering' | 'business' | 'operations' | 'direct';
+  content: string;
+  taskId?: string;
+  timestamp: number;
+}
+
+export interface ApprovalRequest {
+  id: string;
+  type: 'deployment' | 'budget' | 'strategy' | 'hiring';
+  title: string;
+  summary: string;
+  requestedBy: string;
+  relatedTaskId?: string;
+  amountUsd?: number;
+  status: 'pending' | 'approved' | 'rejected';
+  decidedBy: string | null;
+  createdAt: number;
+  decidedAt: number | null;
+}
+
+export interface FinancialSnapshot {
+  cashBalanceUsd: number;
+  monthlyRevenueUsd: number;
+  monthlyBurnUsd: number;
+  runwayMonths: number;
+  totalComputeCostUsd: number;
+  profitMarginPct: number;
+  revenueHistory: Array<{ label: string; revenue: number; expense: number }>;
+}
+
+export interface SupportTicket {
+  id: string;
+  customerName: string;
+  subject: string;
+  severity: 'low' | 'medium' | 'high';
+  status: 'open' | 'investigating' | 'resolved';
+  assignedAgentId: string;
+  createdAt: number;
+}
+
+export interface CompanyKpis {
+  overallEfficiencyPct: number;
+  sprintVelocity: number;
+  deploymentSuccessRatePct: number;
+  customerSatisfactionPct: number;
+  marketingLeadsGenerated: number;
+  activeWorkflowsCount: number;
+  completedTasksCount: number;
+}
+
+export interface CctvCameraPreset {
+  id: string;
+  code: string;
+  label: string;
+  zone: ZoneId | 'overview';
+  position: { x: number; y: number; z: number };
+  lookAt: { x: number; y: number; z: number };
+  fov: number;
+}
+
+export interface LlmConfigStatus {
+  configured: boolean;
+  providerUrl: string;
+  model: string;
+  mode: 'live_llm' | 'offline_autopilot';
+}
+
+export interface SimulationConfig {
+  paused: boolean;
+  speed: 1 | 2 | 4;
+  requireHumanBoardApproval: boolean;
+  autopilotEnabled: boolean;
+  tickCount: number;
+  simTimeIso: string;
+}
+
+export interface CompanyStateSnapshot {
+  config: SimulationConfig;
+  llmStatus: LlmConfigStatus;
+  agents: AgentRuntimeState[];
+  directives: CompanyDirective[];
+  tasks: WorkTask[];
+  messages: AgentMessage[];
+  approvals: ApprovalRequest[];
+  financials: FinancialSnapshot;
+  tickets: SupportTicket[];
+  kpis: CompanyKpis;
+  cameras: CctvCameraPreset[];
+}
+
+export type WsServerEvent =
+  | { type: 'snapshot'; payload: CompanyStateSnapshot }
+  | {
+      type: 'tick';
+      payload: {
+        config: SimulationConfig;
+        agents: Array<
+          Pick<
+            AgentRuntimeState,
+            | 'id'
+            | 'position'
+            | 'targetPosition'
+            | 'rotationY'
+            | 'activity'
+            | 'statusNote'
+            | 'speechBubble'
+            | 'speechExpiresAt'
+            | 'currentTaskId'
+            | 'energy'
+            | 'performanceScore'
+            | 'tasksCompleted'
+            | 'tokensUsed'
+            | 'walkCyclePhase'
+          >
+        >;
+        kpis: CompanyKpis;
+        financials: FinancialSnapshot;
+      };
+    }
+  | { type: 'message'; payload: AgentMessage }
+  | { type: 'task_upsert'; payload: WorkTask }
+  | { type: 'directive_upsert'; payload: CompanyDirective }
+  | { type: 'approval_upsert'; payload: ApprovalRequest }
+  | { type: 'ticket_upsert'; payload: SupportTicket }
+  | { type: 'llm_status'; payload: LlmConfigStatus };

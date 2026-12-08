@@ -1,0 +1,1081 @@
+import { randomUUID } from 'node:crypto';
+import {
+  BOARDROOM_SEATS,
+  CCTV_CAMERAS,
+  LOUNGE_SPOTS,
+  SERVER_CHECK_SPOTS,
+} from '../../shared/officeLayout.js';
+import { COMPANY_ROSTER } from '../../shared/roster.js';
+import type {
+  AgentMessage,
+  AgentRuntimeState,
+  ApprovalRequest,
+  CompanyDirective,
+  CompanyKpis,
+  CompanyStateSnapshot,
+  DeliverableArtifact,
+  FinancialSnapshot,
+  SimulationConfig,
+  SupportTicket,
+  TaskDomain,
+  TaskPriority,
+  Vec2,
+  WorkTask,
+  WsServerEvent,
+} from '../../shared/types.js';
+import type { CompanyDatabase } from './database.js';
+import type { HybridAiBrain } from './llmProvider.js';
+import { OfficePathfinder } from './pathfinding.js';
+
+const AUTONOMOUS_INITIATIVES = [
+  {
+    title: 'Launch AI Copilot Analytics Module',
+    description:
+      'Design, implement, audit, and deploy a real-time customer analytics dashboard with automated anomaly alerts and growth campaign.',
+    priority: 'high' as TaskPriority,
+    budget: 8500,
+  },
+  {
+    title: 'Zero-Downtime Multi-Region API Upgrade',
+    description:
+      'Harden backend throughput, add connection pooling, automate regression suite, and deploy blue-green cluster.',
+    priority: 'critical' as TaskPriority,
+    budget: 11200,
+  },
+  {
+    title: 'Q4 Enterprise Self-Serve Onboarding Funnel',
+    description:
+      'Redesign interactive onboarding UX, instrument conversion telemetry, and launch targeted SEO & LinkedIn acquisition campaigns.',
+    priority: 'high' as TaskPriority,
+    budget: 7400,
+  },
+];
+
+const CUSTOMER_TICKET_TEMPLATES = [
+  { customer: 'Acme Corp', subject: 'SSO SAML metadata refresh timeout', severity: 'high' as const },
+  { customer: 'Vertex Labs', subject: 'Webhook retry backoff inquiry', severity: 'low' as const },
+  { customer: 'Northstar FinTech', subject: 'CSV export precision on invoice totals', severity: 'medium' as const },
+  { customer: 'Kinetix Health', subject: 'Audit log pagination latency on 50k rows', severity: 'high' as const },
+  { customer: 'BrightWave Media', subject: 'Seat provisioning role permissions guide', severity: 'low' as const },
+];
+
+export class CompanySimulation {
+  private readonly pathfinder = new OfficePathfinder();
+  private readonly db: CompanyDatabase;
+  private readonly brain: HybridAiBrain;
+  private readonly broadcast: (event: WsServerEvent) => void;
+  private readonly inFlightArtifacts = new Set<string>();
+
+  private config: SimulationConfig;
+  private agents: AgentRuntimeState[] = [];
+  private directives: CompanyDirective[] = [];
+  private tasks: WorkTask[] = [];
+  private messages: AgentMessage[] = [];
+  private approvals: ApprovalRequest[] = [];
+  private financials: FinancialSnapshot;
+  private tickets: SupportTicket[] = [];
+  private kpis: CompanyKpis;
+
+  private meetingCooldownTicks = 60;
+  private meetingActiveTicks = 0;
+  private saveCounter = 0;
+
+  constructor(
+    db: CompanyDatabase,
+    brain: HybridAiBrain,
+    broadcast: (event: WsServerEvent) => void,
+    defaultRequireApproval = true
+  ) {
+    this.db = db;
+    this.brain = brain;
+    this.broadcast = broadcast;
+
+    const saved = this.db.loadState();
+    if (saved) {
+      this.config = saved.config;
+      this.agents = saved.agents;
+      this.directives = saved.directives;
+      this.tasks = saved.tasks;
+      this.messages = saved.messages;
+      this.approvals = saved.approvals;
+      this.financials = saved.financials;
+      this.tickets = saved.tickets;
+      this.kpis = saved.kpis;
+    } else {
+      this.config = {
+        paused: false,
+        speed: 1,
+        requireHumanBoardApproval: defaultRequireApproval,
+        autopilotEnabled: true,
+        tickCount: 0,
+        simTimeIso: new Date().toISOString(),
+      };
+      this.financials = this.createInitialFinancials();
+      this.kpis = this.createInitialKpis();
+      this.initializeFreshCompany();
+    }
+  }
+
+  private createInitialFinancials(): FinancialSnapshot {
+    return {
+      cashBalanceUsd: 485000,
+      monthlyRevenueUsd: 94200,
+      monthlyBurnUsd: 41800,
+      runwayMonths: 24,
+      totalComputeCostUsd: 142.5,
+      profitMarginPct: 55.6,
+      revenueHistory: [
+        { label: 'M-5', revenue: 58000, expense: 36000 },
+        { label: 'M-4', revenue: 64500, expense: 37200 },
+        { label: 'M-3', revenue: 72100, expense: 38900 },
+        { label: 'M-2', revenue: 81400, expense: 40100 },
+        { label: 'M-1', revenue: 88600, expense: 41000 },
+        { label: 'NOW', revenue: 94200, expense: 41800 },
+      ],
+    };
+  }
+
+  private createInitialKpis(): CompanyKpis {
+    return {
+      overallEfficiencyPct: 91,
+      sprintVelocity: 34,
+      deploymentSuccessRatePct: 98.4,
+      customerSatisfactionPct: 94.5,
+      marketingLeadsGenerated: 412,
+      activeWorkflowsCount: 0,
+      completedTasksCount: 0,
+    };
+  }
+
+  private initializeFreshCompany(): void {
+    this.agents = COMPANY_ROSTER.map((bp) => ({
+      ...bp,
+      position: { ...bp.deskPos },
+      targetPosition: { ...bp.deskPos },
+      path: [],
+      rotationY: bp.deskFacing,
+      activity: 'idle',
+      statusNote: 'Standing by for directive',
+      speechBubble: null,
+      speechExpiresAt: 0,
+      currentTaskId: null,
+      energy: 78 + Math.floor(Math.random() * 20),
+      performanceScore: 86 + Math.floor(Math.random() * 12),
+      tasksCompleted: Math.floor(Math.random() * 4) + 1,
+      tokensUsed: 0,
+      walkCyclePhase: Math.random() * Math.PI * 2,
+    }));
+
+    this.directives = [];
+    this.tasks = [];
+    this.messages = [];
+    this.approvals = [];
+    this.tickets = [];
+
+    this.postMessage(
+      'ceo',
+      'all',
+      'executive',
+      'All departments online. Full Autopilot engaged — initializing Q1 Revenue & Platform Modernization directive.'
+    );
+
+    // Seed initial directive and immediate movement so CCTV feeds are active on load
+    this.createDirectiveInternal(
+      'Autopilot Platform & Growth Launch',
+      'Deliver real-time billing telemetry, hardened API gateway, security audit, and automated acquisition campaign.',
+      'high',
+      9600,
+      'ceo'
+    );
+
+    // Send CTO & Architect for a quick boardroom sync, and DevOps to check server room
+    this.moveAgentTo('cto', BOARDROOM_SEATS[1], 'Boardroom architecture sync');
+    this.moveAgentTo('cpo', BOARDROOM_SEATS[3], 'Product roadmap alignment');
+    this.moveAgentTo('devops', SERVER_CHECK_SPOTS[1], 'Inspecting cluster telemetry');
+    this.moveAgentTo('chro', LOUNGE_SPOTS[0], 'Checking team lounge amenities');
+
+    this.persist();
+  }
+
+  public getSnapshot(): CompanyStateSnapshot {
+    return {
+      config: { ...this.config },
+      llmStatus: this.brain.getStatus(),
+      agents: this.agents.map((a) => ({ ...a })),
+      directives: this.directives.slice(0, 20),
+      tasks: this.tasks.slice(0, 80),
+      messages: this.messages.slice(-100),
+      approvals: this.approvals.slice(0, 40),
+      financials: {
+        ...this.financials,
+        revenueHistory: [...this.financials.revenueHistory],
+      },
+      tickets: this.tickets.slice(0, 30),
+      kpis: { ...this.kpis },
+      cameras: CCTV_CAMERAS,
+    };
+  }
+
+  public updateControl(patch: {
+    paused?: boolean;
+    speed?: 1 | 2 | 4;
+    requireHumanBoardApproval?: boolean;
+    autopilotEnabled?: boolean;
+    reset?: boolean;
+  }): CompanyStateSnapshot {
+    if (patch.reset) {
+      this.db.resetState();
+      this.config = {
+        paused: false,
+        speed: 1,
+        requireHumanBoardApproval: patch.requireHumanBoardApproval ?? true,
+        autopilotEnabled: true,
+        tickCount: 0,
+        simTimeIso: new Date().toISOString(),
+      };
+      this.financials = this.createInitialFinancials();
+      this.kpis = this.createInitialKpis();
+      this.initializeFreshCompany();
+      const snap = this.getSnapshot();
+      this.broadcast({ type: 'snapshot', payload: snap });
+      return snap;
+    }
+
+    if (typeof patch.paused === 'boolean') this.config.paused = patch.paused;
+    if (patch.speed === 1 || patch.speed === 2 || patch.speed === 4) {
+      this.config.speed = patch.speed;
+    }
+    if (typeof patch.requireHumanBoardApproval === 'boolean') {
+      this.config.requireHumanBoardApproval = patch.requireHumanBoardApproval;
+    }
+    if (typeof patch.autopilotEnabled === 'boolean') {
+      this.config.autopilotEnabled = patch.autopilotEnabled;
+    }
+    this.persist();
+    const snap = this.getSnapshot();
+    this.broadcast({ type: 'snapshot', payload: snap });
+    return snap;
+  }
+
+  public issueDirective(input: {
+    title: string;
+    description: string;
+    priority?: TaskPriority;
+    budgetUsd?: number;
+  }): CompanyDirective {
+    const directive = this.createDirectiveInternal(
+      input.title.trim(),
+      input.description.trim(),
+      input.priority ?? 'high',
+      input.budgetUsd ?? 8000,
+      'ceo'
+    );
+    this.postMessage(
+      'ceo',
+      'coo',
+      'executive',
+      `New Board Directive issued: "${directive.title}". COO & CPO, mobilize Engineering and Marketing immediately.`,
+      undefined
+    );
+    this.moveAgentTo('ceo', BOARDROOM_SEATS[0], 'Leading directive kickoff');
+    this.moveAgentTo('coo', BOARDROOM_SEATS[2], 'Coordinating operations kickoff');
+    this.persist();
+    return directive;
+  }
+
+  private createDirectiveInternal(
+    title: string,
+    description: string,
+    priority: TaskPriority,
+    budgetAllocatedUsd: number,
+    issuedBy: string
+  ): CompanyDirective {
+    const directive: CompanyDirective = {
+      id: `dir-${randomUUID().slice(0, 8)}`,
+      title,
+      description,
+      issuedBy,
+      priority,
+      status: 'active',
+      progressPct: 0,
+      budgetAllocatedUsd,
+      budgetSpentUsd: 0,
+      createdAt: Date.now(),
+      completedAt: null,
+    };
+    this.directives.unshift(directive);
+    this.broadcast({ type: 'directive_upsert', payload: directive });
+
+    const taskBlueprints: Array<{
+      title: string;
+      domain: TaskDomain;
+      assigneeId: string;
+      cost: number;
+    }> = [
+      {
+        title: `Product Spec & Roadmap: ${title}`,
+        domain: 'product',
+        assigneeId: 'cpo',
+        cost: 280,
+      },
+      {
+        title: `System Architecture Blueprint: ${title}`,
+        domain: 'architecture',
+        assigneeId: 'architect',
+        cost: 420,
+      },
+      {
+        title: `UX Flow & Design System: ${title}`,
+        domain: 'design',
+        assigneeId: 'uiux',
+        cost: 340,
+      },
+      {
+        title: `Schema & Indexing Migration: ${title}`,
+        domain: 'database',
+        assigneeId: 'db_engineer',
+        cost: 390,
+      },
+      {
+        title: `Core API & Service Layer: ${title}`,
+        domain: 'backend',
+        assigneeId: 'backend',
+        cost: 510,
+      },
+      {
+        title: `Interactive Dashboard & Client UI: ${title}`,
+        domain: 'frontend',
+        assigneeId: 'frontend',
+        cost: 480,
+      },
+      {
+        title: `Go-To-Market & SEO Campaign: ${title}`,
+        domain: 'marketing',
+        assigneeId: 'digital_marketer',
+        cost: 360,
+      },
+      {
+        title: `ROI & Unit Economics Forecast: ${title}`,
+        domain: 'finance',
+        assigneeId: 'bi_finance',
+        cost: 240,
+      },
+    ];
+
+    for (const bp of taskBlueprints) {
+      const task: WorkTask = {
+        id: `tsk-${randomUUID().slice(0, 8)}`,
+        directiveId: directive.id,
+        title: bp.title,
+        description,
+        domain: bp.domain,
+        priority,
+        status: 'backlog',
+        assigneeId: bp.assigneeId,
+        reviewerId: null,
+        progress: 0,
+        estimatedCostUsd: bp.cost,
+        actualCostUsd: 0,
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+        completedAt: null,
+        deliverables: [],
+      };
+      this.tasks.unshift(task);
+      this.broadcast({ type: 'task_upsert', payload: task });
+    }
+
+    this.db.appendAudit('directive', `Issued directive: ${title}`);
+    return directive;
+  }
+
+  public decideApproval(
+    approvalId: string,
+    decision: 'approved' | 'rejected',
+    decidedBy = 'Board Observer'
+  ): ApprovalRequest | null {
+    const approval = this.approvals.find((a) => a.id === approvalId);
+    if (!approval || approval.status !== 'pending') return null;
+
+    approval.status = decision;
+    approval.decidedBy = decidedBy;
+    approval.decidedAt = Date.now();
+    this.broadcast({ type: 'approval_upsert', payload: approval });
+
+    if (approval.relatedTaskId) {
+      const task = this.tasks.find((t) => t.id === approval.relatedTaskId);
+      if (task) {
+        if (decision === 'approved') {
+          this.completeTaskDeployment(task);
+          this.postMessage(
+            'ceo',
+            'devops',
+            'operations',
+            `Approval GRANTED (${decidedBy}) for "${task.title}". DevOps, proceed to production rollout!`,
+            task.id
+          );
+        } else {
+          task.status = 'in_progress';
+          task.progress = 60;
+          task.updatedAt = Date.now();
+          this.broadcast({ type: 'task_upsert', payload: task });
+          this.postMessage(
+            'ceo',
+            task.assigneeId,
+            'engineering',
+            `Approval REJECTED (${decidedBy}) for "${task.title}". Returning to engineering for revision.`,
+            task.id
+          );
+        }
+      }
+    }
+
+    this.db.appendAudit('approval', `${approval.title} -> ${decision} by ${decidedBy}`);
+    this.persist();
+    return approval;
+  }
+
+  public async chatWithAgent(
+    agentId: string,
+    userMessage: string
+  ): Promise<{ agent: AgentRuntimeState; reply: string } | null> {
+    const agent = this.agents.find((a) => a.id === agentId);
+    if (!agent) return null;
+
+    const activeTasks = this.tasks.filter((t) => t.status !== 'done').length;
+    const context = `Active tasks: ${activeTasks}, Completed: ${this.kpis.completedTasksCount}, Cash: $${Math.round(this.financials.cashBalanceUsd).toLocaleString()}, Monthly Rev: $${Math.round(this.financials.monthlyRevenueUsd).toLocaleString()}.`;
+
+    this.postMessage('board_user', agent.id, 'direct', userMessage);
+    const { reply, tokens } = await this.brain.generateAgentReply(
+      agent,
+      userMessage,
+      context
+    );
+    agent.tokensUsed += tokens;
+    agent.speechBubble = reply.slice(0, 72) + (reply.length > 72 ? '...' : '');
+    agent.speechExpiresAt = Date.now() + 7000;
+
+    this.postMessage(agent.id, 'board_user', 'direct', reply);
+    this.persist();
+    return { agent: { ...agent }, reply };
+  }
+
+  public step(baseDtSeconds: number): void {
+    if (this.config.paused) return;
+
+    const dt = baseDtSeconds * this.config.speed;
+    this.config.tickCount += 1;
+    const simDate = new Date(
+      Date.parse(this.config.simTimeIso) + dt * 60 * 1000
+    );
+    this.config.simTimeIso = simDate.toISOString();
+
+    const now = Date.now();
+
+    // 1. Move agents smoothly along A* paths
+    for (const agent of this.agents) {
+      if (agent.speechBubble && now > agent.speechExpiresAt) {
+        agent.speechBubble = null;
+      }
+      this.updateAgentMovement(agent, dt);
+    }
+
+    // 2. Advance active tasks & engineering pipeline
+    this.advanceTasks(dt);
+
+    // 3. Dispatch idle agents to backlog / review / QA tasks
+    if (this.config.tickCount % 6 === 0) {
+      this.dispatchWork();
+    }
+
+    // 4. Periodic department behaviors (Boardroom syncs, Coffee breaks, Support, Finance, Autopilot)
+    if (this.config.tickCount % 15 === 0) {
+      this.runDepartmentPulse();
+    }
+
+    // 5. Recompute KPIs & directive progress
+    this.updateMetrics();
+
+    // 6. Broadcast tick to connected WebSocket CCTV clients
+    this.broadcast({
+      type: 'tick',
+      payload: {
+        config: { ...this.config },
+        agents: this.agents.map((a) => ({
+          id: a.id,
+          position: a.position,
+          targetPosition: a.targetPosition,
+          rotationY: a.rotationY,
+          activity: a.activity,
+          statusNote: a.statusNote,
+          speechBubble: a.speechBubble,
+          speechExpiresAt: a.speechExpiresAt,
+          currentTaskId: a.currentTaskId,
+          energy: a.energy,
+          performanceScore: a.performanceScore,
+          tasksCompleted: a.tasksCompleted,
+          tokensUsed: a.tokensUsed,
+          walkCyclePhase: a.walkCyclePhase,
+        })),
+        kpis: { ...this.kpis },
+        financials: {
+          ...this.financials,
+          revenueHistory: [...this.financials.revenueHistory],
+        },
+      },
+    });
+
+    this.saveCounter += 1;
+    if (this.saveCounter >= 20) {
+      this.saveCounter = 0;
+      this.persist();
+    }
+  }
+
+  private updateAgentMovement(agent: AgentRuntimeState, dt: number): void {
+    if (agent.path.length === 0) {
+      if (agent.activity === 'walking') {
+        if (this.isNearAny(agent.position, BOARDROOM_SEATS, 0.7)) {
+          agent.activity = 'meeting';
+          agent.rotationY = Math.atan2(1.4 - agent.position.x, -7.8 - agent.position.z);
+        } else if (this.isNearAny(agent.position, LOUNGE_SPOTS, 0.7)) {
+          agent.activity = 'break';
+        } else if (this.isNearAny(agent.position, SERVER_CHECK_SPOTS, 0.8)) {
+          agent.activity = 'deploying';
+          agent.rotationY = Math.PI;
+        } else {
+          agent.activity = agent.currentTaskId ? 'working' : 'idle';
+          agent.rotationY = agent.deskFacing;
+        }
+      }
+      if (agent.activity === 'break') {
+        agent.energy = Math.min(100, agent.energy + 6 * dt);
+        if (agent.energy >= 92) {
+          this.moveAgentTo(agent.id, agent.deskPos, 'Returning to workstation');
+        }
+      } else if (agent.activity === 'working' || agent.activity === 'reviewing') {
+        agent.energy = Math.max(15, agent.energy - 0.55 * dt);
+      }
+      return;
+    }
+
+    const speed = 2.7;
+    let remainingStep = speed * dt;
+
+    while (remainingStep > 0 && agent.path.length > 0) {
+      const next = agent.path[0];
+      const dx = next.x - agent.position.x;
+      const dz = next.z - agent.position.z;
+      const dist = Math.hypot(dx, dz);
+
+      if (dist <= remainingStep) {
+        agent.position = { ...next };
+        agent.path.shift();
+        remainingStep -= dist;
+      } else {
+        agent.position = {
+          x: agent.position.x + (dx / dist) * remainingStep,
+          z: agent.position.z + (dz / dist) * remainingStep,
+        };
+        agent.rotationY = Math.atan2(dx, dz);
+        remainingStep = 0;
+      }
+      agent.walkCyclePhase += dt * 9.5;
+      agent.activity = 'walking';
+    }
+  }
+
+  private moveAgentTo(agentId: string, destination: Vec2, statusNote: string): void {
+    const agent = this.agents.find((a) => a.id === agentId);
+    if (!agent) return;
+    const dist = Math.hypot(
+      destination.x - agent.position.x,
+      destination.z - agent.position.z
+    );
+    agent.statusNote = statusNote;
+    if (dist < 0.25) {
+      agent.path = [];
+      return;
+    }
+    agent.targetPosition = { ...destination };
+    agent.path = this.pathfinder.findPath(agent.position, destination);
+    if (agent.path.length > 0) {
+      agent.activity = 'walking';
+    }
+  }
+
+  private isNearAny(pos: Vec2, spots: Vec2[], radius: number): boolean {
+    return spots.some((s) => Math.hypot(pos.x - s.x, pos.z - s.z) <= radius);
+  }
+
+  private advanceTasks(dt: number): void {
+    for (const task of this.tasks) {
+      if (task.status === 'done' || task.status === 'rejected' || task.status === 'pending_approval') {
+        continue;
+      }
+
+      if (task.status === 'in_progress') {
+        const worker = this.agents.find((a) => a.id === task.assigneeId);
+        if (!worker || worker.activity === 'walking' || worker.activity === 'break') continue;
+
+        worker.activity = 'working';
+        worker.statusNote = task.title.slice(0, 38);
+        task.progress = Math.min(100, task.progress + (8 + Math.random() * 6) * dt);
+        task.actualCostUsd += worker.hourlyCostUsd * 0.08 * dt;
+        task.updatedAt = Date.now();
+
+        if (task.progress >= 100) {
+          const kind = this.inferArtifactKind(task.domain);
+          this.triggerArtifactGeneration(worker, task, kind);
+
+          if (this.isEngineeringDomain(task.domain)) {
+            task.status = 'code_review';
+            task.progress = 0;
+            task.reviewerId = 'code_reviewer';
+            worker.currentTaskId = null;
+            worker.tasksCompleted += 1;
+            worker.statusNote = 'Code handed off to AI Code Reviewer';
+            this.postMessage(
+              worker.id,
+              'code_reviewer',
+              'engineering',
+              `PR ready for "${task.title}". Walking over to sync if needed.`,
+              task.id
+            );
+            // Physical collaboration: developer briefly walks near Code Reviewer
+            const rev = this.agents.find((a) => a.id === 'code_reviewer');
+            if (rev) {
+              this.moveAgentTo(
+                worker.id,
+                { x: rev.deskPos.x - 1.2, z: rev.deskPos.z - 0.8 },
+                'Syncing PR with Code Reviewer'
+              );
+            }
+          } else {
+            this.finalizeNonEngineeringTask(worker, task);
+          }
+          this.broadcast({ type: 'task_upsert', payload: task });
+        }
+      } else if (task.status === 'code_review') {
+        const reviewer = this.agents.find((a) => a.id === 'code_reviewer');
+        if (!reviewer || reviewer.activity === 'break') continue;
+
+        if (!reviewer.currentTaskId || reviewer.currentTaskId === task.id) {
+          reviewer.currentTaskId = task.id;
+          if (reviewer.activity !== 'walking') {
+            reviewer.activity = 'reviewing';
+            reviewer.statusNote = `Reviewing ${task.title.slice(0, 26)}`;
+            task.progress = Math.min(100, task.progress + 18 * dt);
+            task.updatedAt = Date.now();
+
+            if (task.progress >= 100) {
+              this.triggerArtifactGeneration(reviewer, task, 'review');
+              task.status = 'qa_security';
+              task.progress = 0;
+              reviewer.currentTaskId = null;
+              reviewer.tasksCompleted += 1;
+              this.moveAgentTo(reviewer.id, reviewer.deskPos, 'Review complete');
+              this.postMessage(
+                'code_reviewer',
+                'qa',
+                'engineering',
+                `Code Review PASSED for "${task.title}". Handing off to QA & Security.`,
+                task.id
+              );
+              this.broadcast({ type: 'task_upsert', payload: task });
+            }
+          }
+        }
+      } else if (task.status === 'qa_security') {
+        const qa = this.agents.find((a) => a.id === 'qa');
+        const sec = this.agents.find((a) => a.id === 'security');
+        if (!qa || !sec) continue;
+
+        if (!qa.currentTaskId || qa.currentTaskId === task.id) {
+          qa.currentTaskId = task.id;
+          sec.currentTaskId = task.id;
+          qa.activity = 'reviewing';
+          qa.statusNote = `Testing ${task.title.slice(0, 28)}`;
+          sec.activity = 'reviewing';
+          sec.statusNote = `Auditing ${task.title.slice(0, 28)}`;
+
+          task.progress = Math.min(100, task.progress + 16 * dt);
+          task.updatedAt = Date.now();
+
+          if (task.progress >= 100) {
+            this.triggerArtifactGeneration(qa, task, 'qa_report');
+            this.triggerArtifactGeneration(sec, task, 'security_audit');
+            qa.currentTaskId = null;
+            sec.currentTaskId = null;
+            qa.tasksCompleted += 1;
+            sec.tasksCompleted += 1;
+
+            const needsApproval =
+              this.config.requireHumanBoardApproval &&
+              (task.priority === 'critical' ||
+                task.domain === 'backend' ||
+                task.domain === 'database' ||
+                task.domain === 'devops');
+
+            if (needsApproval) {
+              task.status = 'pending_approval';
+              task.progress = 100;
+              const approval: ApprovalRequest = {
+                id: `apr-${randomUUID().slice(0, 8)}`,
+                type: 'deployment',
+                title: `Deploy Gate: ${task.title}`,
+                summary: `QA & Security cleared "${task.title}". Ready for production deployment by AI DevOps.`,
+                requestedBy: 'cto',
+                relatedTaskId: task.id,
+                amountUsd: Math.round(task.actualCostUsd),
+                status: 'pending',
+                decidedBy: null,
+                createdAt: Date.now(),
+                decidedAt: null,
+              };
+              this.approvals.unshift(approval);
+              this.broadcast({ type: 'approval_upsert', payload: approval });
+              this.postMessage(
+                'cto',
+                'ceo',
+                'executive',
+                `Deployment approval requested for "${task.title}" (QA + Security green).`,
+                task.id
+              );
+            } else {
+              this.completeTaskDeployment(task);
+            }
+            this.broadcast({ type: 'task_upsert', payload: task });
+          }
+        }
+      }
+    }
+  }
+
+  private completeTaskDeployment(task: WorkTask): void {
+    task.status = 'done';
+    task.progress = 100;
+    task.completedAt = Date.now();
+    task.updatedAt = Date.now();
+    this.kpis.completedTasksCount += 1;
+    this.kpis.sprintVelocity += 2;
+    this.financials.monthlyRevenueUsd += 1450;
+    this.financials.cashBalanceUsd += 1450;
+
+    // Send DevOps engineer to the Server Room to deploy!
+    const spot = SERVER_CHECK_SPOTS[Math.floor(Math.random() * SERVER_CHECK_SPOTS.length)];
+    this.moveAgentTo('devops', spot, `Deploying ${task.title.slice(0, 24)}`);
+    const devops = this.agents.find((a) => a.id === 'devops');
+    if (devops) {
+      devops.speechBubble = `Deployed: ${task.title.slice(0, 26)}`;
+      devops.speechExpiresAt = Date.now() + 5000;
+    }
+
+    this.postMessage(
+      'devops',
+      'all',
+      'operations',
+      `Production deployment succeeded for "${task.title}". Telemetry nominal.`,
+      task.id
+    );
+    this.broadcast({ type: 'task_upsert', payload: task });
+  }
+
+  private finalizeNonEngineeringTask(worker: AgentRuntimeState, task: WorkTask): void {
+    task.status = 'done';
+    task.progress = 100;
+    task.completedAt = Date.now();
+    task.updatedAt = Date.now();
+    worker.currentTaskId = null;
+    worker.tasksCompleted += 1;
+
+    if (task.domain === 'marketing') {
+      this.kpis.marketingLeadsGenerated += 28;
+      this.financials.monthlyRevenueUsd += 1900;
+    } else if (task.domain === 'finance') {
+      this.financials.cashBalanceUsd += 950;
+    }
+    this.kpis.completedTasksCount += 1;
+
+    this.postMessage(
+      worker.id,
+      worker.reportsTo ?? 'ceo',
+      'business',
+      `Completed "${task.title}". Deliverable published to company workspace.`,
+      task.id
+    );
+  }
+
+  private dispatchWork(): void {
+    // Return idle workers sitting in other rooms back to their desks
+    for (const agent of this.agents) {
+      if (
+        agent.activity === 'idle' &&
+        Math.hypot(agent.position.x - agent.deskPos.x, agent.position.z - agent.deskPos.z) > 1.2 &&
+        this.meetingActiveTicks <= 0
+      ) {
+        this.moveAgentTo(agent.id, agent.deskPos, 'Returning to workstation');
+      }
+    }
+
+    const backlogTasks = this.tasks.filter((t) => t.status === 'backlog');
+    for (const task of backlogTasks) {
+      const assignee = this.agents.find((a) => a.id === task.assigneeId);
+      if (!assignee || assignee.currentTaskId || assignee.activity === 'break') continue;
+
+      assignee.currentTaskId = task.id;
+      task.status = 'in_progress';
+      task.updatedAt = Date.now();
+
+      this.moveAgentTo(assignee.id, assignee.deskPos, `Working: ${task.title.slice(0, 26)}`);
+      assignee.speechBubble = `Starting: ${task.title.slice(0, 28)}`;
+      assignee.speechExpiresAt = Date.now() + 4500;
+      this.broadcast({ type: 'task_upsert', payload: task });
+    }
+  }
+
+  private runDepartmentPulse(): void {
+    // 1. CHRO energy check -> send low energy agents to Coffee Lounge
+    for (const agent of this.agents) {
+      if (agent.energy < 28 && agent.activity !== 'break' && agent.activity !== 'walking') {
+        const spot = LOUNGE_SPOTS[Math.floor(Math.random() * LOUNGE_SPOTS.length)];
+        this.moveAgentTo(agent.id, spot, 'Coffee break (CHRO wellness)');
+        agent.speechBubble = 'Grabbing espresso';
+        agent.speechExpiresAt = Date.now() + 4000;
+      }
+    }
+
+    // 2. Executive Boardroom Sync scheduling
+    if (this.meetingActiveTicks > 0) {
+      this.meetingActiveTicks -= 1;
+      if (this.meetingActiveTicks === 0) {
+        const execIds = ['ceo', 'coo', 'cto', 'cfo', 'cmo', 'chro', 'cpo'];
+        for (const id of execIds) {
+          const ag = this.agents.find((a) => a.id === id);
+          if (ag) this.moveAgentTo(id, ag.deskPos, 'Resuming executive duties');
+        }
+        this.postMessage(
+          'coo',
+          'all',
+          'executive',
+          'Executive Boardroom Sync concluded. Priorities aligned across Engineering, Growth & Finance.'
+        );
+      }
+    } else {
+      this.meetingCooldownTicks -= 1;
+      if (this.meetingCooldownTicks <= 0) {
+        this.meetingCooldownTicks = 12;
+        this.meetingActiveTicks = 3;
+        const execIds = ['ceo', 'coo', 'cto', 'cfo', 'cmo', 'chro', 'cpo'];
+        execIds.forEach((id, idx) => {
+          const seat = BOARDROOM_SEATS[idx % BOARDROOM_SEATS.length];
+          this.moveAgentTo(id, seat, 'Executive Boardroom Sync');
+        });
+        this.postMessage(
+          'ceo',
+          'all',
+          'executive',
+          'Calling C-Suite strategy sync in the Glass Boardroom.'
+        );
+      }
+    }
+
+    // 3. Customer Support ticket simulation & escalation
+    if (this.tickets.filter((t) => t.status !== 'resolved').length < 3) {
+      const tpl =
+        CUSTOMER_TICKET_TEMPLATES[
+          Math.floor(Math.random() * CUSTOMER_TICKET_TEMPLATES.length)
+        ];
+      const ticket: SupportTicket = {
+        id: `tkt-${randomUUID().slice(0, 6)}`,
+        customerName: tpl.customer,
+        subject: tpl.subject,
+        severity: tpl.severity,
+        status: 'investigating',
+        assignedAgentId: 'support_lead',
+        createdAt: Date.now(),
+      };
+      this.tickets.unshift(ticket);
+      this.broadcast({ type: 'ticket_upsert', payload: ticket });
+
+      if (tpl.severity === 'high') {
+        this.postMessage(
+          'support_lead',
+          'fullstack',
+          'operations',
+          `Escalated P1 customer ticket (${tpl.customer}): "${tpl.subject}".`
+        );
+        const sup = this.agents.find((a) => a.id === 'support_lead');
+        const fs = this.agents.find((a) => a.id === 'fullstack');
+        if (sup && fs) {
+          this.moveAgentTo(
+            sup.id,
+            { x: fs.deskPos.x + 1.2, z: fs.deskPos.z + 0.8 },
+            'Escalating P1 ticket to Fullstack'
+          );
+        }
+      }
+    } else {
+      const openTicket = this.tickets.find((t) => t.status !== 'resolved');
+      if (openTicket) {
+        openTicket.status = 'resolved';
+        this.broadcast({ type: 'ticket_upsert', payload: openTicket });
+      }
+    }
+
+    // 4. Financial burn & revenue tick
+    this.financials.totalComputeCostUsd += 0.35;
+    this.financials.monthlyBurnUsd = 39500 + this.tasks.filter((t) => t.status === 'in_progress').length * 420;
+    const profit = this.financials.monthlyRevenueUsd - this.financials.monthlyBurnUsd;
+    this.financials.profitMarginPct = Number(
+      ((profit / Math.max(1, this.financials.monthlyRevenueUsd)) * 100).toFixed(1)
+    );
+    const latestHist = this.financials.revenueHistory[this.financials.revenueHistory.length - 1];
+    if (latestHist) {
+      latestHist.revenue = Math.round(this.financials.monthlyRevenueUsd);
+      latestHist.expense = Math.round(this.financials.monthlyBurnUsd);
+    }
+
+    // 5. Autopilot next directive when all active directives finish
+    if (this.config.autopilotEnabled) {
+      const hasActive = this.directives.some((d) => d.status === 'active');
+      if (!hasActive) {
+        const nextInit =
+          AUTONOMOUS_INITIATIVES[
+            this.directives.length % AUTONOMOUS_INITIATIVES.length
+          ];
+        this.issueDirective({
+          title: nextInit.title,
+          description: nextInit.description,
+          priority: nextInit.priority,
+          budgetUsd: nextInit.budget,
+        });
+      }
+    }
+  }
+
+  private updateMetrics(): void {
+    for (const dir of this.directives) {
+      const dirTasks = this.tasks.filter((t) => t.directiveId === dir.id);
+      if (dirTasks.length === 0) continue;
+      const sumProgress = dirTasks.reduce((acc, t) => {
+        if (t.status === 'done') return acc + 100;
+        if (t.status === 'code_review' || t.status === 'qa_security' || t.status === 'pending_approval') {
+          return acc + 80;
+        }
+        return acc + t.progress * 0.7;
+      }, 0);
+      dir.progressPct = Math.min(100, Math.round(sumProgress / dirTasks.length));
+      dir.budgetSpentUsd = Math.round(
+        dirTasks.reduce((acc, t) => acc + t.actualCostUsd + (t.status === 'done' ? t.estimatedCostUsd : 0), 0)
+      );
+
+      if (dir.status === 'active' && dirTasks.every((t) => t.status === 'done')) {
+        dir.status = 'completed';
+        dir.progressPct = 100;
+        dir.completedAt = Date.now();
+        this.broadcast({ type: 'directive_upsert', payload: dir });
+        this.postMessage(
+          'ceo',
+          'all',
+          'executive',
+          `MILESTONE ACHIEVED: Directive "${dir.title}" is 100% completed across all departments!`
+        );
+      }
+    }
+
+    const activeTasks = this.tasks.filter((t) => t.status !== 'done' && t.status !== 'rejected');
+    this.kpis.activeWorkflowsCount = activeTasks.length;
+    const avgPerf =
+      this.agents.reduce((s, a) => s + a.performanceScore, 0) /
+      Math.max(1, this.agents.length);
+    this.kpis.overallEfficiencyPct = Math.round(avgPerf);
+  }
+
+  private triggerArtifactGeneration(
+    agent: AgentRuntimeState,
+    task: WorkTask,
+    kind: DeliverableArtifact['kind']
+  ): void {
+    const key = `${task.id}:${kind}`;
+    if (this.inFlightArtifacts.has(key)) return;
+    this.inFlightArtifacts.add(key);
+
+    void this.brain
+      .generateDeliverable(agent, task, kind)
+      .then((res) => {
+        const artifact: DeliverableArtifact = {
+          id: `art-${randomUUID().slice(0, 8)}`,
+          taskId: task.id,
+          authorId: agent.id,
+          kind,
+          title: res.title,
+          content: res.content,
+          createdAt: Date.now(),
+        };
+        task.deliverables.push(artifact);
+        agent.tokensUsed += res.tokens;
+        this.financials.totalComputeCostUsd += (res.tokens / 1000) * 0.002;
+        this.broadcast({ type: 'task_upsert', payload: task });
+      })
+      .finally(() => {
+        this.inFlightArtifacts.delete(key);
+      });
+  }
+
+  private inferArtifactKind(domain: TaskDomain): DeliverableArtifact['kind'] {
+    if (domain === 'architecture' || domain === 'product') return 'plan';
+    if (domain === 'marketing') return 'campaign';
+    if (domain === 'finance') return 'financial_report';
+    if (domain === 'hr') return 'hr_eval';
+    return 'code';
+  }
+
+  private isEngineeringDomain(domain: TaskDomain): boolean {
+    return (
+      domain === 'architecture' ||
+      domain === 'frontend' ||
+      domain === 'backend' ||
+      domain === 'database' ||
+      domain === 'devops' ||
+      domain === 'design'
+    );
+  }
+
+  private postMessage(
+    fromAgentId: string,
+    toAgentId: string | 'all',
+    channel: AgentMessage['channel'],
+    content: string,
+    taskId?: string
+  ): void {
+    const msg: AgentMessage = {
+      id: `msg-${randomUUID().slice(0, 8)}`,
+      fromAgentId,
+      toAgentId,
+      channel,
+      content,
+      taskId,
+      timestamp: Date.now(),
+    };
+    this.messages.push(msg);
+    if (this.messages.length > 160) {
+      this.messages = this.messages.slice(-120);
+    }
+    this.broadcast({ type: 'message', payload: msg });
+  }
+
+  private persist(): void {
+    this.db.saveState({
+      config: this.config,
+      agents: this.agents,
+      directives: this.directives.slice(0, 30),
+      tasks: this.tasks.slice(0, 120),
+      messages: this.messages.slice(-120),
+      approvals: this.approvals.slice(0, 60),
+      financials: this.financials,
+      tickets: this.tickets.slice(0, 40),
+      kpis: this.kpis,
+    });
+  }
+}

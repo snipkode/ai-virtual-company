@@ -1,0 +1,290 @@
+import {
+  Camera,
+  Crosshair,
+  Eye,
+  Grid2x2,
+  Moon,
+  Radio,
+  RotateCcw,
+  ScanLine,
+} from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import type { AgentRuntimeState, CctvCameraPreset } from '../../../shared/types';
+import { OfficeScene3D } from '../three/OfficeScene3D';
+
+interface CctvMonitorPanelProps {
+  cameras: CctvCameraPreset[];
+  agents: AgentRuntimeState[];
+  simTimeIso: string;
+  selectedAgentId: string | null;
+  onSelectAgent: (id: string | null) => void;
+}
+
+type VisionFilter = 'rgb' | 'night' | 'thermal';
+
+export function CctvMonitorPanel({
+  cameras,
+  agents,
+  simTimeIso,
+  selectedAgentId,
+  onSelectAgent,
+}: CctvMonitorPanelProps) {
+  const mountRef = useRef<HTMLDivElement | null>(null);
+  const sceneRef = useRef<OfficeScene3D | null>(null);
+
+  const [activeCamId, setActiveCamId] = useState<string>('cam-01');
+  const [quadMode, setQuadMode] = useState(false);
+  const [visionFilter, setVisionFilter] = useState<VisionFilter>('rgb');
+  const [scanlines, setScanlines] = useState(true);
+  const [followTarget, setFollowTarget] = useState(false);
+
+  useEffect(() => {
+    if (!mountRef.current) return;
+    const engine = new OfficeScene3D(mountRef.current, {
+      onSelectAgent: (id) => onSelectAgent(id),
+      onSelectCamera: (camId) => {
+        setActiveCamId(camId);
+        setQuadMode(false);
+        setFollowTarget(false);
+      },
+    });
+    sceneRef.current = engine;
+    return () => {
+      engine.dispose();
+      sceneRef.current = null;
+    };
+  }, [onSelectAgent]);
+
+  useEffect(() => {
+    sceneRef.current?.syncAgents(agents);
+  }, [agents]);
+
+  useEffect(() => {
+    sceneRef.current?.setSelectedAgent(selectedAgentId);
+    if (!selectedAgentId) {
+      setFollowTarget(false);
+      sceneRef.current?.setFollowSelected(false);
+    }
+  }, [selectedAgentId]);
+
+  const handleSelectCamera = (preset: CctvCameraPreset) => {
+    setActiveCamId(preset.id);
+    setQuadMode(false);
+    setFollowTarget(false);
+    sceneRef.current?.setCameraPreset(preset);
+  };
+
+  const handleToggleQuad = () => {
+    const next = !quadMode;
+    setQuadMode(next);
+    if (next) setFollowTarget(false);
+    sceneRef.current?.setQuadMode(next);
+  };
+
+  const handleToggleFollow = () => {
+    if (!selectedAgentId) return;
+    const next = !followTarget;
+    setFollowTarget(next);
+    if (next && quadMode) {
+      setQuadMode(false);
+      sceneRef.current?.setQuadMode(false);
+    }
+    sceneRef.current?.setFollowSelected(next);
+  };
+
+  const handleResetCam = () => {
+    const current = cameras.find((c) => c.id === activeCamId) ?? cameras[0];
+    if (current) handleSelectCamera(current);
+  };
+
+  const activePreset = cameras.find((c) => c.id === activeCamId) ?? cameras[0];
+  const walkingCount = agents.filter((a) => a.activity === 'walking').length;
+  const workingCount = agents.filter(
+    (a) => a.activity === 'working' || a.activity === 'reviewing' || a.activity === 'deploying'
+  ).length;
+  const meetingCount = agents.filter((a) => a.activity === 'meeting').length;
+  const selectedAgent = agents.find((a) => a.id === selectedAgentId);
+
+  const formattedClock = simTimeIso.replace('T', ' ').slice(0, 19);
+
+  return (
+    <div className="relative flex-1 overflow-hidden bg-slate-950 select-none">
+      {/* 3D WebGL Canvas Mount */}
+      <div
+        ref={mountRef}
+        className={`h-full w-full ${
+          visionFilter === 'night'
+            ? 'cctv-night-vision'
+            : visionFilter === 'thermal'
+              ? 'cctv-thermal'
+              : ''
+        }`}
+      />
+
+      {/* CRT Scanline + Vignette Security Overlay */}
+      {scanlines && (
+        <div className="cctv-scanlines cctv-vignette pointer-events-none absolute inset-0 z-10" />
+      )}
+
+      {/* Quad-Cam 2x2 Matrix Grid Dividers & Corner Labels */}
+      {quadMode && (
+        <div className="pointer-events-none absolute inset-0 z-20 grid grid-cols-2 grid-rows-2">
+          {cameras.slice(1, 5).map((cam) => (
+            <div
+              key={cam.id}
+              className="relative border border-cyan-500/35 p-3"
+            >
+              <div className="inline-flex items-center gap-1.5 rounded bg-slate-950/80 px-2 py-0.5 font-mono text-[11px] font-semibold text-cyan-300 border border-cyan-500/30">
+                <span className="h-2 w-2 rounded-full bg-red-500 animate-pulse" />
+                {cam.code} // {cam.label}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Top-Left CCTV Telemetry Overlay */}
+      <div className="pointer-events-none absolute left-3 top-3 z-30 flex flex-col gap-1.5">
+        <div className="flex items-center gap-2 rounded-md border border-slate-700/80 bg-slate-950/85 px-3 py-1.5 backdrop-blur-md">
+          <span className="inline-flex items-center gap-1.5 font-mono text-xs font-bold text-red-400">
+            <span className="h-2.5 w-2.5 rounded-full bg-red-500 animate-pulse" />
+            REC
+          </span>
+          <span className="text-slate-600">|</span>
+          <span className="font-mono text-xs font-semibold text-cyan-300">
+            {quadMode
+              ? 'QUAD MATRIX // 4-CH LIVE'
+              : `${activePreset?.code ?? 'CAM-01'} // ${activePreset?.label ?? 'OVERVIEW'}`}
+          </span>
+          <span className="text-slate-600">|</span>
+          <span className="font-mono text-xs text-slate-300">{formattedClock} UTC</span>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5 font-mono text-[11px]">
+          <span className="rounded bg-slate-950/80 border border-slate-800 px-2 py-0.5 text-sky-300">
+            WALKING: {walkingCount}
+          </span>
+          <span className="rounded bg-slate-950/80 border border-slate-800 px-2 py-0.5 text-emerald-300">
+            ACTIVE WORK: {workingCount}
+          </span>
+          <span className="rounded bg-slate-950/80 border border-slate-800 px-2 py-0.5 text-amber-300">
+            MEETING: {meetingCount}
+          </span>
+          {selectedAgent && (
+            <span className="rounded bg-cyan-950/90 border border-cyan-500/50 px-2 py-0.5 text-cyan-200">
+              LOCKED: {selectedAgent.title} ({selectedAgent.name})
+            </span>
+          )}
+        </div>
+      </div>
+
+      {/* Top-Right CCTV Controls */}
+      <div className="absolute right-3 top-3 z-30 flex flex-wrap items-center gap-1.5">
+        <button
+          onClick={handleToggleQuad}
+          className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium backdrop-blur-md transition cursor-pointer ${
+            quadMode
+              ? 'border-cyan-400 bg-cyan-500/20 text-cyan-200'
+              : 'border-slate-700 bg-slate-950/85 text-slate-300 hover:border-slate-500'
+          }`}
+          title="Toggle 2x2 Quad CCTV Matrix"
+        >
+          <Grid2x2 className="h-3.5 w-3.5" />
+          Quad 2x2
+        </button>
+
+        {selectedAgentId && (
+          <button
+            onClick={handleToggleFollow}
+            className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium backdrop-blur-md transition cursor-pointer ${
+              followTarget
+                ? 'border-amber-400 bg-amber-500/20 text-amber-200'
+                : 'border-slate-700 bg-slate-950/85 text-slate-300 hover:border-slate-500'
+            }`}
+            title="Auto-track selected employee on CCTV PTZ"
+          >
+            <Crosshair className="h-3.5 w-3.5" />
+            {followTarget ? 'PTZ Tracking' : 'Track Employee'}
+          </button>
+        )}
+
+        <button
+          onClick={() =>
+            setVisionFilter((prev) =>
+              prev === 'rgb' ? 'night' : prev === 'night' ? 'thermal' : 'rgb'
+            )
+          }
+          className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium backdrop-blur-md transition cursor-pointer ${
+            visionFilter !== 'rgb'
+              ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200'
+              : 'border-slate-700 bg-slate-950/85 text-slate-300 hover:border-slate-500'
+          }`}
+          title="Cycle CCTV Vision Mode (RGB / IR Night / Thermal)"
+        >
+          {visionFilter === 'night' ? (
+            <Moon className="h-3.5 w-3.5" />
+          ) : (
+            <Eye className="h-3.5 w-3.5" />
+          )}
+          {visionFilter === 'rgb'
+            ? 'RGB'
+            : visionFilter === 'night'
+              ? 'IR Night'
+              : 'Contrast'}
+        </button>
+
+        <button
+          onClick={() => setScanlines((s) => !s)}
+          className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium backdrop-blur-md transition cursor-pointer ${
+            scanlines
+              ? 'border-cyan-500/50 bg-slate-900/90 text-cyan-300'
+              : 'border-slate-700 bg-slate-950/85 text-slate-400'
+          }`}
+          title="Toggle CCTV CRT Scanlines"
+        >
+          <ScanLine className="h-3.5 w-3.5" />
+          CRT
+        </button>
+
+        {!quadMode && (
+          <button
+            onClick={handleResetCam}
+            className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-950/85 px-2.5 py-1.5 text-xs text-slate-300 backdrop-blur-md hover:border-slate-500 cursor-pointer"
+            title="Reset PTZ camera angle"
+          >
+            <RotateCcw className="h-3.5 w-3.5" />
+          </button>
+        )}
+      </div>
+
+      {/* Bottom Camera Switcher Bar */}
+      <div className="absolute bottom-3 left-3 right-3 z-30 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-950/90 p-1.5 backdrop-blur-md">
+          {cameras.map((cam) => {
+            const active = !quadMode && activeCamId === cam.id;
+            return (
+              <button
+                key={cam.id}
+                onClick={() => handleSelectCamera(cam)}
+                className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 font-mono text-[11px] font-medium transition cursor-pointer ${
+                  active
+                    ? 'bg-cyan-500 text-slate-950 font-bold shadow-sm shadow-cyan-500/40'
+                    : 'text-slate-300 hover:bg-slate-800'
+                }`}
+              >
+                <Camera className="h-3 w-3" />
+                {cam.code}
+                <span className="hidden sm:inline opacity-80">· {cam.label}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="hidden xl:flex items-center gap-2 rounded-md border border-slate-800 bg-slate-950/85 px-3 py-1.5 font-mono text-[11px] text-slate-400 backdrop-blur-md">
+          <Radio className="h-3.5 w-3.5 text-emerald-400" />
+          Drag to Pan/Tilt · Scroll to Zoom · Click any AI Employee to Inspect
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,75 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import type { AddressInfo } from 'node:net';
+import { WebSocket } from 'ws';
+import { createVirtualCompanyServer } from '../src/app.js';
+
+test('REST API and WebSocket telemetry endpoints work end-to-end', async () => {
+  const srv = createVirtualCompanyServer({
+    dbPath: ':memory:',
+    tickMs: 100,
+    requireHumanBoardApproval: true,
+  });
+
+  await new Promise<void>((resolve) => srv.httpServer.listen(0, resolve));
+  const { port } = srv.httpServer.address() as AddressInfo;
+  const baseUrl = `http://127.0.0.1:${port}`;
+
+  try {
+    // 1. Health check
+    const healthRes = await fetch(`${baseUrl}/api/health`);
+    assert.equal(healthRes.status, 200);
+    const health = (await healthRes.json()) as { ok: boolean; llmMode: string };
+    assert.equal(health.ok, true);
+    assert.equal(health.llmMode, 'offline_autopilot');
+
+    // 2. WebSocket initial snapshot
+    const wsSnapshot = await new Promise<{ type: string }>((resolve, reject) => {
+      const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`);
+      ws.on('message', (raw) => {
+        const parsed = JSON.parse(raw.toString()) as { type: string };
+        ws.close();
+        resolve(parsed);
+      });
+      ws.on('error', reject);
+    });
+    assert.equal(wsSnapshot.type, 'snapshot');
+
+    // 3. Issue directive
+    const dirRes = await fetch(`${baseUrl}/api/directives`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        title: 'Build Real-Time Fraud Guard',
+        description: 'End-to-end anomaly detection service',
+        priority: 'critical',
+        budgetUsd: 12000,
+      }),
+    });
+    assert.equal(dirRes.status, 201);
+    const directive = (await dirRes.json()) as { title: string };
+    assert.equal(directive.title, 'Build Real-Time Fraud Guard');
+
+    // 4. Direct agent chat
+    const chatRes = await fetch(`${baseUrl}/api/agents/cto/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message: 'Give me an architecture update.' }),
+    });
+    assert.equal(chatRes.status, 200);
+    const chatData = (await chatRes.json()) as { reply: string };
+    assert.ok(chatData.reply.length > 0);
+
+    // 5. Simulation speed control
+    const ctrlRes = await fetch(`${baseUrl}/api/simulation/control`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ speed: 2, paused: false }),
+    });
+    assert.equal(ctrlRes.status, 200);
+    const ctrlData = (await ctrlRes.json()) as { config: { speed: number } };
+    assert.equal(ctrlData.config.speed, 2);
+  } finally {
+    await srv.close();
+  }
+});

@@ -1,0 +1,281 @@
+import { useCallback, useEffect, useState } from 'react';
+import type {
+  CompanyStateSnapshot,
+  TaskPriority,
+  WorkTask,
+  WsServerEvent,
+} from '../../shared/types';
+import { AgentInspectorDrawer } from './components/AgentInspectorDrawer';
+import { CctvMonitorPanel } from './components/CctvMonitorPanel';
+import {
+  DirectiveModal,
+  LlmSettingsModal,
+  TaskDeliverablesModal,
+} from './components/Modals';
+import { RightSidebar } from './components/RightSidebar';
+import { TopControlBar } from './components/TopControlBar';
+
+export function App() {
+  const [state, setState] = useState<CompanyStateSnapshot | null>(null);
+  const [wsConnected, setWsConnected] = useState(false);
+  const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
+  const [inspectedTaskId, setInspectedTaskId] = useState<string | null>(null);
+  const [showDirectiveModal, setShowDirectiveModal] = useState(false);
+  const [showLlmModal, setShowLlmModal] = useState(false);
+
+  const loadInitialState = useCallback(async () => {
+    const res = await fetch('/api/state');
+    if (res.ok) {
+      const snap = (await res.json()) as CompanyStateSnapshot;
+      setState(snap);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadInitialState();
+
+    let socket: WebSocket | null = null;
+    let reconnectTimer: number | undefined;
+    let disposed = false;
+
+    const connect = () => {
+      const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+      socket = new WebSocket(`${proto}//${window.location.host}/ws`);
+
+      socket.onopen = () => setWsConnected(true);
+      socket.onclose = () => {
+        setWsConnected(false);
+        if (!disposed) {
+          reconnectTimer = window.setTimeout(connect, 1800);
+        }
+      };
+
+      socket.onmessage = (evt) => {
+        const msg = JSON.parse(evt.data as string) as WsServerEvent;
+        setState((prev) => {
+          if (msg.type === 'snapshot') return msg.payload;
+          if (!prev) return prev;
+
+          if (msg.type === 'tick') {
+            const tickAgentMap = new Map(
+              msg.payload.agents.map((a) => [a.id, a])
+            );
+            return {
+              ...prev,
+              config: msg.payload.config,
+              kpis: msg.payload.kpis,
+              financials: msg.payload.financials,
+              agents: prev.agents.map((a) => {
+                const patch = tickAgentMap.get(a.id);
+                return patch ? { ...a, ...patch } : a;
+              }),
+            };
+          }
+
+          if (msg.type === 'message') {
+            return {
+              ...prev,
+              messages: [...prev.messages.slice(-119), msg.payload],
+            };
+          }
+
+          if (msg.type === 'task_upsert') {
+            const idx = prev.tasks.findIndex((t) => t.id === msg.payload.id);
+            const nextTasks =
+              idx >= 0
+                ? prev.tasks.map((t, i) => (i === idx ? msg.payload : t))
+                : [msg.payload, ...prev.tasks];
+            return { ...prev, tasks: nextTasks };
+          }
+
+          if (msg.type === 'directive_upsert') {
+            const idx = prev.directives.findIndex((d) => d.id === msg.payload.id);
+            const nextDirs =
+              idx >= 0
+                ? prev.directives.map((d, i) => (i === idx ? msg.payload : d))
+                : [msg.payload, ...prev.directives];
+            return { ...prev, directives: nextDirs };
+          }
+
+          if (msg.type === 'approval_upsert') {
+            const idx = prev.approvals.findIndex((a) => a.id === msg.payload.id);
+            const nextAps =
+              idx >= 0
+                ? prev.approvals.map((a, i) => (i === idx ? msg.payload : a))
+                : [msg.payload, ...prev.approvals];
+            return { ...prev, approvals: nextAps };
+          }
+
+          if (msg.type === 'ticket_upsert') {
+            const idx = prev.tickets.findIndex((t) => t.id === msg.payload.id);
+            const nextTickets =
+              idx >= 0
+                ? prev.tickets.map((t, i) => (i === idx ? msg.payload : t))
+                : [msg.payload, ...prev.tickets];
+            return { ...prev, tickets: nextTickets };
+          }
+
+          if (msg.type === 'llm_status') {
+            return { ...prev, llmStatus: msg.payload };
+          }
+
+          return prev;
+        });
+      };
+    };
+
+    connect();
+    return () => {
+      disposed = true;
+      if (reconnectTimer) clearTimeout(reconnectTimer);
+      socket?.close();
+    };
+  }, [loadInitialState]);
+
+  const handleControl = async (patch: {
+    paused?: boolean;
+    speed?: 1 | 2 | 4;
+    requireHumanBoardApproval?: boolean;
+    reset?: boolean;
+  }) => {
+    const res = await fetch('/api/simulation/control', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(patch),
+    });
+    if (res.ok) {
+      const snap = (await res.json()) as CompanyStateSnapshot;
+      setState(snap);
+    }
+  };
+
+  const handleIssueDirective = async (data: {
+    title: string;
+    description: string;
+    priority: TaskPriority;
+    budgetUsd: number;
+  }) => {
+    await fetch('/api/directives', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data),
+    });
+  };
+
+  const handleDecideApproval = async (
+    id: string,
+    decision: 'approved' | 'rejected'
+  ) => {
+    await fetch(`/api/approvals/${id}/decide`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ decision }),
+    });
+  };
+
+  const handleSendAgentMessage = async (agentId: string, message: string) => {
+    await fetch(`/api/agents/${agentId}/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message }),
+    });
+  };
+
+  const handleSaveLlm = async (data: {
+    apiKey: string;
+    baseUrl: string;
+    model: string;
+  }) => {
+    await fetch('/api/settings/llm', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data),
+    });
+  };
+
+  if (!state) {
+    return (
+      <div className="flex h-screen items-center justify-center bg-slate-950 font-mono text-sm text-cyan-400">
+        INITIALIZING CCTV SURVEILLANCE & AI WORKFORCE TELEMETRY...
+      </div>
+    );
+  }
+
+  const selectedAgent = state.agents.find((a) => a.id === selectedAgentId) ?? null;
+  const inspectedTask: WorkTask | null =
+    state.tasks.find((t) => t.id === inspectedTaskId) ?? null;
+
+  return (
+    <div className="flex h-screen flex-col bg-slate-950 text-slate-100">
+      <TopControlBar
+        config={state.config}
+        llmStatus={state.llmStatus}
+        financials={state.financials}
+        kpis={state.kpis}
+        wsConnected={wsConnected}
+        onControl={handleControl}
+        onOpenDirectiveModal={() => setShowDirectiveModal(true)}
+        onOpenLlmModal={() => setShowLlmModal(true)}
+      />
+
+      <main className="relative flex flex-1 flex-col lg:flex-row overflow-hidden">
+        <div className="relative flex flex-1 overflow-hidden">
+          <CctvMonitorPanel
+            cameras={state.cameras}
+            agents={state.agents}
+            simTimeIso={state.config.simTimeIso}
+            selectedAgentId={selectedAgentId}
+            onSelectAgent={setSelectedAgentId}
+          />
+
+          {selectedAgent && (
+            <AgentInspectorDrawer
+              agent={selectedAgent}
+              messages={state.messages}
+              onClose={() => setSelectedAgentId(null)}
+              onSendMessage={handleSendAgentMessage}
+            />
+          )}
+        </div>
+
+        <RightSidebar
+          agents={state.agents}
+          messages={state.messages}
+          directives={state.directives}
+          tasks={state.tasks}
+          approvals={state.approvals}
+          financials={state.financials}
+          kpis={state.kpis}
+          tickets={state.tickets}
+          selectedAgentId={selectedAgentId}
+          onSelectAgent={(id) => setSelectedAgentId(id)}
+          onDecideApproval={handleDecideApproval}
+          onInspectTask={(task) => setInspectedTaskId(task.id)}
+        />
+      </main>
+
+      {showDirectiveModal && (
+        <DirectiveModal
+          onClose={() => setShowDirectiveModal(false)}
+          onSubmit={handleIssueDirective}
+        />
+      )}
+
+      {showLlmModal && (
+        <LlmSettingsModal
+          status={state.llmStatus}
+          onClose={() => setShowLlmModal(false)}
+          onSave={handleSaveLlm}
+        />
+      )}
+
+      {inspectedTask && (
+        <TaskDeliverablesModal
+          task={inspectedTask}
+          onClose={() => setInspectedTaskId(null)}
+        />
+      )}
+    </div>
+  );
+}
+export default App;

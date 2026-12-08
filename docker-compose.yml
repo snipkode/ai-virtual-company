@@ -1,0 +1,17 @@
+services:
+  ai-virtual-company:
+    build: .
+    container_name: ai-virtual-company
+    ports:
+      - "4000:4000"
+    environment:
+      PORT: 4000
+      NODE_ENV: production
+      DB_PATH: /app/data/virtual-company.db
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_BASE_URL: ${LLM_BASE_URL:-https://api.openai.com/v1}
+      LLM_MODEL: ${LLM_MODEL:-gpt-4o-mini}
+      REQUIRE_HUMAN_BOARD_APPROVAL: ${REQUIRE_HUMAN_BOARD_APPROVAL:-true}
+    volumes:
+      - ./data:/app/data
+    restart: unless-stopped

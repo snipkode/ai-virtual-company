@@ -1,0 +1,184 @@
+import type {
+  AgentRuntimeState,
+  DeliverableArtifact,
+  LlmConfigStatus,
+  WorkTask,
+} from '../../shared/types.js';
+
+interface LlmRuntimeSettings {
+  apiKey: string;
+  baseUrl: string;
+  model: string;
+}
+
+export class HybridAiBrain {
+  private settings: LlmRuntimeSettings;
+
+  constructor(initial?: Partial<LlmRuntimeSettings>) {
+    this.settings = {
+      apiKey: initial?.apiKey?.trim() ?? '',
+      baseUrl: (initial?.baseUrl?.trim() || 'https://api.openai.com/v1').replace(/\/+$/, ''),
+      model: initial?.model?.trim() || 'gpt-4o-mini',
+    };
+  }
+
+  public updateSettings(next: Partial<LlmRuntimeSettings>): LlmConfigStatus {
+    if (next.apiKey !== undefined) {
+      this.settings.apiKey = next.apiKey.trim();
+    }
+    if (next.baseUrl !== undefined && next.baseUrl.trim()) {
+      this.settings.baseUrl = next.baseUrl.trim().replace(/\/+$/, '');
+    }
+    if (next.model !== undefined && next.model.trim()) {
+      this.settings.model = next.model.trim();
+    }
+    return this.getStatus();
+  }
+
+  public getStatus(): LlmConfigStatus {
+    const configured = Boolean(this.settings.apiKey);
+    return {
+      configured,
+      providerUrl: this.settings.baseUrl,
+      model: this.settings.model,
+      mode: configured ? 'live_llm' : 'offline_autopilot',
+    };
+  }
+
+  private async callChatCompletion(
+    systemPrompt: string,
+    userPrompt: string,
+    maxTokens = 320
+  ): Promise<{ text: string; tokens: number } | null> {
+    if (!this.settings.apiKey) return null;
+
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 14000);
+
+    try {
+      const response = await fetch(`${this.settings.baseUrl}/chat/completions`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${this.settings.apiKey}`,
+        },
+        body: JSON.stringify({
+          model: this.settings.model,
+          messages: [
+            { role: 'system', content: systemPrompt },
+            { role: 'user', content: userPrompt },
+          ],
+          max_tokens: maxTokens,
+          temperature: 0.5,
+        }),
+        signal: controller.signal,
+      });
+
+      if (!response.ok) return null;
+      const data = (await response.json()) as {
+        choices?: Array<{ message?: { content?: string } }>;
+        usage?: { total_tokens?: number };
+      };
+      const text = data.choices?.[0]?.message?.content?.trim();
+      if (!text) return null;
+      return {
+        text,
+        tokens: data.usage?.total_tokens ?? Math.ceil(text.length / 3.5),
+      };
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+
+  public async generateDeliverable(
+    agent: AgentRuntimeState,
+    task: WorkTask,
+    kind: DeliverableArtifact['kind']
+  ): Promise<{ title: string; content: string; tokens: number }> {
+    const live = await this.callChatCompletion(
+      `You are ${agent.name}, ${agent.title} in an autonomous AI Virtual Company. Responsibilities: ${agent.responsibilities.join('; ')}. Produce a concise, concrete production-grade ${kind} artifact.`,
+      `Task: ${task.title}\nDomain: ${task.domain}\nDetails: ${task.description}`,
+      280
+    );
+
+    if (live) {
+      return {
+        title: `${agent.title} ${kind.replace('_', ' ').toUpperCase()}: ${task.title}`,
+        content: live.text,
+        tokens: live.tokens,
+      };
+    }
+
+    return this.buildOfflineDeliverable(agent, task, kind);
+  }
+
+  public async generateAgentReply(
+    agent: AgentRuntimeState,
+    userMessage: string,
+    companyContext: string
+  ): Promise<{ reply: string; tokens: number }> {
+    const live = await this.callChatCompletion(
+      `You are ${agent.name}, the ${agent.title} (${agent.department} department) inside an AI Virtual Company monitored via office CCTV. Stay in character, be practical and concise (2-4 sentences). Responsibilities: ${agent.responsibilities.join('; ')}. Company snapshot: ${companyContext}`,
+      userMessage,
+      220
+    );
+
+    if (live) {
+      return { reply: live.text, tokens: live.tokens };
+    }
+
+    return {
+      reply: this.buildOfflineReply(agent, userMessage, companyContext),
+      tokens: 95,
+    };
+  }
+
+  private buildOfflineDeliverable(
+    agent: AgentRuntimeState,
+    task: WorkTask,
+    kind: DeliverableArtifact['kind']
+  ): { title: string; content: string; tokens: number } {
+    const slug = task.title.toLowerCase().replace(/[^a-z0-9]+/g, '_').slice(0, 28);
+
+    const templates: Record<DeliverableArtifact['kind'], string> = {
+      plan: `## Architecture & Execution Blueprint\n- **Owner**: ${agent.name} (${agent.title})\n- **Scope**: ${task.title}\n- **Interfaces**: Typed REST + WebSocket event contract with idempotency keys\n- **SLO Target**: p95 < 120ms, zero unguarded state mutations`,
+      code: `// Generated by ${agent.name} (${agent.title})\nexport async function execute_${slug}(payload: Record<string, unknown>) {\n  const startedAt = Date.now();\n  if (!payload || typeof payload !== 'object') throw new Error('Invalid payload');\n  return { ok: true, module: '${task.domain}', elapsedMs: Date.now() - startedAt };\n}`,
+      review: `## Code Review Sign-off (${agent.name})\n- Checked cyclomatic complexity, error boundaries, and strict TypeScript types.\n- Verified zero duplicated helper paths and clean early returns.\n- **Verdict**: APPROVED for QA & Security gate.`,
+      qa_report: `## Automated QA Verification (${agent.name})\n- Unit & integration assertions: **18/18 PASSED**\n- Regression suite (${task.domain}): **0 failures**\n- Edge cases tested: empty payload, concurrent updates, timeout recovery.`,
+      security_audit: `## Security & Compliance Audit (${agent.name})\n- Input validation & RBAC scope verified.\n- Secret leakage scan: **CLEAN** | Dependency advisory check: **0 critical**.\n- **Clearance**: Cleared for production deployment gate.`,
+      campaign: `## Growth & Campaign Brief (${agent.name})\n- **Channel Mix**: Technical SEO + LinkedIn Thought Leadership + Product Demo Funnel\n- **Target KPI**: +24% qualified pipeline leads, CAC payback < 3.2 months.`,
+      financial_report: `## Financial & Unit Economics Note (${agent.name})\n- **Task Compute Cost**: $${task.estimatedCostUsd.toFixed(2)}\n- **Projected ROI**: 3.8x over 2 quarters\n- **Budget Compliance**: Within quarterly department allocation.`,
+      hr_eval: `## Workforce Performance Snapshot (${agent.name})\n- Evaluated delivery velocity, quality gate pass rate, and energy balance.\n- Team efficiency remains healthy with automated break scheduling active.`,
+    };
+
+    return {
+      title: `${agent.title} · ${kind.replace('_', ' ').toUpperCase()}`,
+      content: templates[kind],
+      tokens: 140 + Math.floor(Math.random() * 80),
+    };
+  }
+
+  private buildOfflineReply(
+    agent: AgentRuntimeState,
+    userMessage: string,
+    companyContext: string
+  ): string {
+    const q = userMessage.toLowerCase();
+    const statusDesc = agent.currentTaskId
+      ? `currently focused on ${agent.statusNote}`
+      : `currently ${agent.activity} (${agent.statusNote})`;
+
+    if (q.includes('status') || q.includes('progress') || q.includes('update')) {
+      return `Reporting in from ${agent.zone.replace('_', ' ')}: I'm ${statusDesc}. My performance index is ${agent.performanceScore.toFixed(0)}% with ${agent.tasksCompleted} completed deliverables. ${companyContext}`;
+    }
+    if (q.includes('budget') || q.includes('cost') || q.includes('money') || agent.id === 'cfo') {
+      return `From a ${agent.title} perspective on "${userMessage.slice(0, 60)}": we're tracking compute & operational burn closely while prioritizing high-ROI engineering and growth milestones. ${companyContext}`;
+    }
+    if (q.includes('deploy') || q.includes('security') || q.includes('bug')) {
+      return `Copy that. As ${agent.title}, I enforce code review, QA verification, and security audit gates before any production rollout moves to executive approval.`;
+    }
+    return `Understood — ${agent.name} (${agent.title}) here. I'm ${statusDesc}. I'll factor your note ("${userMessage.slice(0, 70)}") directly into our ${agent.department} workflow and coordinate with ${agent.reportsTo ? agent.reportsTo.toUpperCase() : 'the C-Suite'}.`;
+  }
+}

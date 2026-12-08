@@ -1,0 +1,482 @@
+import {
+  BarChart3,
+  CheckCircle2,
+  FileCode2,
+  Layers,
+  MessageSquare,
+  ShieldAlert,
+  Users,
+  XCircle,
+} from 'lucide-react';
+import { useState } from 'react';
+import type {
+  AgentMessage,
+  AgentRuntimeState,
+  ApprovalRequest,
+  CompanyDirective,
+  CompanyKpis,
+  DepartmentId,
+  FinancialSnapshot,
+  SupportTicket,
+  WorkTask,
+} from '../../../shared/types';
+
+type SidebarTab = 'comms' | 'workflows' | 'approvals' | 'org';
+
+interface RightSidebarProps {
+  agents: AgentRuntimeState[];
+  messages: AgentMessage[];
+  directives: CompanyDirective[];
+  tasks: WorkTask[];
+  approvals: ApprovalRequest[];
+  financials: FinancialSnapshot;
+  kpis: CompanyKpis;
+  tickets: SupportTicket[];
+  selectedAgentId: string | null;
+  onSelectAgent: (agentId: string) => void;
+  onDecideApproval: (id: string, decision: 'approved' | 'rejected') => void;
+  onInspectTask: (task: WorkTask) => void;
+}
+
+export function RightSidebar({
+  agents,
+  messages,
+  directives,
+  tasks,
+  approvals,
+  financials,
+  kpis,
+  tickets,
+  selectedAgentId,
+  onSelectAgent,
+  onDecideApproval,
+  onInspectTask,
+}: RightSidebarProps) {
+  const [tab, setTab] = useState<SidebarTab>('comms');
+  const [channelFilter, setChannelFilter] = useState<string>('all');
+  const [deptFilter, setDeptFilter] = useState<DepartmentId | 'all'>('all');
+
+  const pendingApprovals = approvals.filter((a) => a.status === 'pending');
+
+  const agentLookup = new Map(agents.map((a) => [a.id, a]));
+  const getAgentLabel = (id: string) => {
+    if (id === 'board_user') return 'Board Observer (You)';
+    if (id === 'all') return 'All Departments';
+    const found = agentLookup.get(id);
+    return found ? `${found.title} (${found.name.split(' ')[0]})` : id.toUpperCase();
+  };
+
+  const filteredMessages = messages
+    .filter((m) => channelFilter === 'all' || m.channel === channelFilter)
+    .slice()
+    .reverse();
+
+  const filteredAgents = agents.filter(
+    (a) => deptFilter === 'all' || a.department === deptFilter
+  );
+
+  const maxChartVal = Math.max(
+    1,
+    ...financials.revenueHistory.map((h) => Math.max(h.revenue, h.expense))
+  );
+
+  return (
+    <aside className="flex h-full w-full lg:w-[420px] xl:w-[450px] shrink-0 flex-col border-l border-slate-800 bg-slate-950">
+      {/* Tab Navigation */}
+      <nav className="grid grid-cols-4 border-b border-slate-800 bg-slate-900/60">
+        <button
+          onClick={() => setTab('comms')}
+          className={`flex items-center justify-center gap-1.5 py-2.5 text-xs font-medium border-b-2 transition cursor-pointer ${
+            tab === 'comms'
+              ? 'border-cyan-400 text-cyan-300 bg-slate-900'
+              : 'border-transparent text-slate-400 hover:text-slate-200'
+          }`}
+        >
+          <MessageSquare className="h-3.5 w-3.5" />
+          Comms
+        </button>
+
+        <button
+          onClick={() => setTab('workflows')}
+          className={`flex items-center justify-center gap-1.5 py-2.5 text-xs font-medium border-b-2 transition cursor-pointer ${
+            tab === 'workflows'
+              ? 'border-cyan-400 text-cyan-300 bg-slate-900'
+              : 'border-transparent text-slate-400 hover:text-slate-200'
+          }`}
+        >
+          <Layers className="h-3.5 w-3.5" />
+          Tasks ({tasks.filter((t) => t.status !== 'done').length})
+        </button>
+
+        <button
+          onClick={() => setTab('approvals')}
+          className={`relative flex items-center justify-center gap-1.5 py-2.5 text-xs font-medium border-b-2 transition cursor-pointer ${
+            tab === 'approvals'
+              ? 'border-cyan-400 text-cyan-300 bg-slate-900'
+              : 'border-transparent text-slate-400 hover:text-slate-200'
+          }`}
+        >
+          <ShieldAlert className="h-3.5 w-3.5" />
+          Gates
+          {pendingApprovals.length > 0 && (
+            <span className="rounded-full bg-amber-500 px-1.5 py-0.2 font-mono text-[10px] font-bold text-slate-950">
+              {pendingApprovals.length}
+            </span>
+          )}
+        </button>
+
+        <button
+          onClick={() => setTab('org')}
+          className={`flex items-center justify-center gap-1.5 py-2.5 text-xs font-medium border-b-2 transition cursor-pointer ${
+            tab === 'org'
+              ? 'border-cyan-400 text-cyan-300 bg-slate-900'
+              : 'border-transparent text-slate-400 hover:text-slate-200'
+          }`}
+        >
+          <Users className="h-3.5 w-3.5" />
+          Org & BI
+        </button>
+      </nav>
+
+      {/* Tab Body */}
+      <div className="flex-1 overflow-y-auto p-3">
+        {/* TAB 1: COMMS */}
+        {tab === 'comms' && (
+          <div className="space-y-3">
+            <div className="flex flex-wrap gap-1">
+              {['all', 'executive', 'engineering', 'business', 'operations', 'direct'].map(
+                (ch) => (
+                  <button
+                    key={ch}
+                    onClick={() => setChannelFilter(ch)}
+                    className={`rounded px-2 py-1 text-[11px] font-medium capitalize transition cursor-pointer ${
+                      channelFilter === ch
+                        ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/40'
+                        : 'bg-slate-900 text-slate-400 border border-slate-800 hover:text-slate-200'
+                    }`}
+                  >
+                    {ch}
+                  </button>
+                )
+              )}
+            </div>
+
+            <div className="space-y-2">
+              {filteredMessages.map((msg) => (
+                <div
+                  key={msg.id}
+                  className="rounded-lg border border-slate-800/90 bg-slate-900/70 p-2.5 text-xs"
+                >
+                  <div className="mb-1 flex items-center justify-between gap-2">
+                    <span className="font-semibold text-cyan-300">
+                      {getAgentLabel(msg.fromAgentId)}
+                    </span>
+                    <span className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] uppercase text-slate-400">
+                      {msg.channel}
+                    </span>
+                  </div>
+                  <p className="text-slate-200 leading-relaxed">{msg.content}</p>
+                  <div className="mt-1 flex items-center justify-between text-[10px] text-slate-500">
+                    <span>To: {getAgentLabel(msg.toAgentId)}</span>
+                    <span>{new Date(msg.timestamp).toLocaleTimeString()}</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* TAB 2: WORKFLOWS & TASKS */}
+        {tab === 'workflows' && (
+          <div className="space-y-4">
+            <div className="space-y-2">
+              <h3 className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                Company Directives
+              </h3>
+              {directives.slice(0, 4).map((dir) => (
+                <div
+                  key={dir.id}
+                  className="rounded-lg border border-slate-800 bg-slate-900/80 p-2.5"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <p className="text-xs font-semibold text-white">{dir.title}</p>
+                    <span
+                      className={`shrink-0 rounded px-1.5 py-0.5 font-mono text-[10px] uppercase ${
+                        dir.status === 'completed'
+                          ? 'bg-emerald-500/20 text-emerald-300'
+                          : 'bg-cyan-500/20 text-cyan-300'
+                      }`}
+                    >
+                      {dir.progressPct}%
+                    </span>
+                  </div>
+                  <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+                    <div
+                      className="h-full rounded-full bg-gradient-to-r from-cyan-500 to-emerald-400 transition-all"
+                      style={{ width: `${dir.progressPct}%` }}
+                    />
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div className="space-y-2">
+              <h3 className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                Autonomous Task Pipeline
+              </h3>
+              {tasks.slice(0, 30).map((task) => {
+                const assignee = agentLookup.get(task.assigneeId);
+                return (
+                  <div
+                    key={task.id}
+                    onClick={() => onInspectTask(task)}
+                    className="cursor-pointer rounded-lg border border-slate-800 bg-slate-900/60 p-2.5 transition hover:border-cyan-500/50"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <span className="text-xs font-medium text-slate-100">
+                        {task.title}
+                      </span>
+                      <span
+                        className={`shrink-0 rounded px-1.5 py-0.5 font-mono text-[10px] uppercase ${
+                          task.status === 'done'
+                            ? 'bg-emerald-500/20 text-emerald-300'
+                            : task.status === 'pending_approval'
+                              ? 'bg-amber-500/20 text-amber-300'
+                              : task.status === 'code_review' || task.status === 'qa_security'
+                                ? 'bg-purple-500/20 text-purple-300'
+                                : 'bg-sky-500/20 text-sky-300'
+                        }`}
+                      >
+                        {task.status.replace('_', ' ')}
+                      </span>
+                    </div>
+
+                    <div className="mt-1.5 flex items-center justify-between text-[11px] text-slate-400">
+                      <span>{assignee?.title ?? task.assigneeId}</span>
+                      <span className="inline-flex items-center gap-1 text-cyan-400">
+                        <FileCode2 className="h-3 w-3" />
+                        {task.deliverables.length} artifacts
+                      </span>
+                    </div>
+
+                    {task.status !== 'done' && (
+                      <div className="mt-1.5 h-1 w-full overflow-hidden rounded-full bg-slate-800">
+                        <div
+                          className="h-full bg-cyan-400 transition-all"
+                          style={{ width: `${Math.round(task.progress)}%` }}
+                        />
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* TAB 3: APPROVAL GATES */}
+        {tab === 'approvals' && (
+          <div className="space-y-2.5">
+            {approvals.length === 0 && (
+              <div className="rounded-lg border border-slate-800 bg-slate-900/50 p-4 text-center text-xs text-slate-400">
+                No approval gates queued yet. High-impact deployments & budget changes appear here when Board Gate is enabled.
+              </div>
+            )}
+            {approvals.map((apr) => (
+              <div
+                key={apr.id}
+                className={`rounded-lg border p-3 ${
+                  apr.status === 'pending'
+                    ? 'border-amber-500/50 bg-amber-950/20'
+                    : 'border-slate-800 bg-slate-900/60'
+                }`}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <span className="text-xs font-semibold text-white">{apr.title}</span>
+                  <span
+                    className={`rounded px-1.5 py-0.5 font-mono text-[10px] uppercase ${
+                      apr.status === 'pending'
+                        ? 'bg-amber-500/20 text-amber-300'
+                        : apr.status === 'approved'
+                          ? 'bg-emerald-500/20 text-emerald-300'
+                          : 'bg-red-500/20 text-red-300'
+                    }`}
+                  >
+                    {apr.status}
+                  </span>
+                </div>
+                <p className="mt-1 text-xs text-slate-300">{apr.summary}</p>
+                <div className="mt-2 flex items-center justify-between text-[11px] text-slate-400">
+                  <span>Requested by {getAgentLabel(apr.requestedBy)}</span>
+                  {apr.amountUsd !== undefined && (
+                    <span className="font-mono">${apr.amountUsd}</span>
+                  )}
+                </div>
+
+                {apr.status === 'pending' && (
+                  <div className="mt-2.5 flex gap-2">
+                    <button
+                      onClick={() => onDecideApproval(apr.id, 'approved')}
+                      className="inline-flex flex-1 items-center justify-center gap-1 rounded bg-emerald-500 py-1.5 text-xs font-bold text-slate-950 hover:bg-emerald-400 cursor-pointer"
+                    >
+                      <CheckCircle2 className="h-3.5 w-3.5" />
+                      Approve Deploy
+                    </button>
+                    <button
+                      onClick={() => onDecideApproval(apr.id, 'rejected')}
+                      className="inline-flex flex-1 items-center justify-center gap-1 rounded border border-red-500/50 bg-red-500/15 py-1.5 text-xs font-semibold text-red-300 hover:bg-red-500/25 cursor-pointer"
+                    >
+                      <XCircle className="h-3.5 w-3.5" />
+                      Reject
+                    </button>
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+
+        {/* TAB 4: ORG, HR & BI TELEMETRY */}
+        {tab === 'org' && (
+          <div className="space-y-4">
+            {/* Financial Mini-Dashboard */}
+            <div className="rounded-lg border border-slate-800 bg-slate-900/75 p-3">
+              <div className="mb-2 flex items-center justify-between">
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-white">
+                  <BarChart3 className="h-3.5 w-3.5 text-emerald-400" />
+                  CFO Financial & BI Pulse
+                </span>
+                <span className="font-mono text-[11px] text-emerald-300">
+                  Margin {financials.profitMarginPct}%
+                </span>
+              </div>
+
+              <div className="grid grid-cols-3 gap-2 text-center mb-3">
+                <div className="rounded bg-slate-950/80 p-1.5">
+                  <div className="text-[10px] text-slate-400">Monthly Burn</div>
+                  <div className="font-mono text-xs font-semibold text-rose-300">
+                    ${Math.round(financials.monthlyBurnUsd).toLocaleString()}
+                  </div>
+                </div>
+                <div className="rounded bg-slate-950/80 p-1.5">
+                  <div className="text-[10px] text-slate-400">Leads</div>
+                  <div className="font-mono text-xs font-semibold text-cyan-300">
+                    {kpis.marketingLeadsGenerated}
+                  </div>
+                </div>
+                <div className="rounded bg-slate-950/80 p-1.5">
+                  <div className="text-[10px] text-slate-400">Compute</div>
+                  <div className="font-mono text-xs font-semibold text-amber-300">
+                    ${financials.totalComputeCostUsd.toFixed(2)}
+                  </div>
+                </div>
+              </div>
+
+              {/* Revenue vs Expense Bar Chart */}
+              <div className="flex h-20 items-end justify-between gap-2 pt-2">
+                {financials.revenueHistory.map((item) => (
+                  <div key={item.label} className="flex flex-1 flex-col items-center gap-1">
+                    <div className="flex w-full items-end justify-center gap-0.5 h-14">
+                      <div
+                        className="w-2.5 rounded-t bg-emerald-400/85"
+                        style={{ height: `${(item.revenue / maxChartVal) * 100}%` }}
+                        title={`Rev: $${item.revenue}`}
+                      />
+                      <div
+                        className="w-2.5 rounded-t bg-rose-400/70"
+                        style={{ height: `${(item.expense / maxChartVal) * 100}%` }}
+                        title={`Exp: $${item.expense}`}
+                      />
+                    </div>
+                    <span className="font-mono text-[9px] text-slate-400">{item.label}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* Active Support Tickets */}
+            <div className="rounded-lg border border-slate-800 bg-slate-900/60 p-2.5">
+              <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                Customer Support Queue ({tickets.filter((t) => t.status !== 'resolved').length} active)
+              </div>
+              <div className="space-y-1.5">
+                {tickets.slice(0, 3).map((t) => (
+                  <div
+                    key={t.id}
+                    className="flex items-center justify-between rounded bg-slate-950/70 px-2 py-1 text-[11px]"
+                  >
+                    <span className="truncate text-slate-200">
+                      [{t.customerName}] {t.subject}
+                    </span>
+                    <span
+                      className={`ml-2 shrink-0 font-mono text-[10px] uppercase ${
+                        t.status === 'resolved' ? 'text-emerald-400' : 'text-amber-300'
+                      }`}
+                    >
+                      {t.status}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* Department Filter + Employee Roster */}
+            <div className="space-y-2">
+              <div className="flex gap-1">
+                {(['all', 'executive', 'engineering', 'business'] as const).map((d) => (
+                  <button
+                    key={d}
+                    onClick={() => setDeptFilter(d)}
+                    className={`flex-1 rounded py-1 text-[11px] font-medium capitalize cursor-pointer ${
+                      deptFilter === d
+                        ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/40'
+                        : 'bg-slate-900 text-slate-400 border border-slate-800'
+                    }`}
+                  >
+                    {d}
+                  </button>
+                ))}
+              </div>
+
+              <div className="space-y-1.5">
+                {filteredAgents.map((agent) => (
+                  <button
+                    key={agent.id}
+                    onClick={() => onSelectAgent(agent.id)}
+                    className={`w-full rounded-lg border p-2 text-left transition cursor-pointer ${
+                      selectedAgentId === agent.id
+                        ? 'border-cyan-400 bg-cyan-950/30'
+                        : 'border-slate-800 bg-slate-900/60 hover:border-slate-700'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-2">
+                        <span
+                          className="h-2.5 w-2.5 rounded-full"
+                          style={{ backgroundColor: agent.accentColor }}
+                        />
+                        <span className="text-xs font-semibold text-white">
+                          {agent.title}
+                        </span>
+                        <span className="text-[11px] text-slate-400">{agent.name}</span>
+                      </div>
+                      <span className="font-mono text-[10px] uppercase text-cyan-300">
+                        {agent.activity}
+                      </span>
+                    </div>
+                    <div className="mt-1 flex items-center justify-between text-[11px] text-slate-400">
+                      <span className="truncate max-w-[240px]">{agent.statusNote}</span>
+                      <span className="font-mono text-[10px]">
+                        KPI {Math.round(agent.performanceScore)}% · ⚡{Math.round(agent.energy)}%
+                      </span>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+    </aside>
+  );
+}
