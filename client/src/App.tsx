@@ -170,6 +170,7 @@ export function App() {
     paused?: boolean;
     speed?: 1 | 2 | 4;
     requireHumanBoardApproval?: boolean;
+    autopilotEnabled?: boolean;
     language?: LanguageCode;
     reset?: boolean;
   }) => {

@@ -36,6 +36,7 @@ interface TopControlBarProps {
     paused?: boolean;
     speed?: 1 | 2 | 4;
     requireHumanBoardApproval?: boolean;
+    autopilotEnabled?: boolean;
     reset?: boolean;
   }) => void;
   onOpenDirectiveModal: () => void;
@@ -198,6 +199,21 @@ export function TopControlBar({
             </button>
           ))}
         </div>
+
+        {/* Real vs Dev Visualization Mode Toggle */}
+        <button
+          onClick={() =>
+            onControl({ autopilotEnabled: !config.autopilotEnabled })
+          }
+          className={`hidden md:inline-flex items-center gap-1 rounded-md border px-2.5 py-1.5 font-mono text-[11px] font-medium transition cursor-pointer ${
+            config.autopilotEnabled
+              ? 'border-amber-500/60 bg-amber-500/15 text-amber-300'
+              : 'border-emerald-500/50 bg-emerald-500/10 text-emerald-300'
+          }`}
+          title="Real Mode: tasks only come from Board Directives. Dev Sim: auto-generates sample visualization tasks."
+        >
+          {config.autopilotEnabled ? t.simModeDev : t.simModeReal}
+        </button>
 
         {/* Approval Gate Toggle */}
         <button

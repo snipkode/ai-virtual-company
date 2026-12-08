@@ -90,7 +90,8 @@ export class CompanySimulation {
     brain: HybridAiBrain,
     broadcast: (event: WsServerEvent) => void,
     defaultRequireApproval = true,
-    workspaceDir?: string
+    workspaceDir?: string,
+    defaultAutopilot = false
   ) {
     this.db = db;
     this.brain = brain;
@@ -117,7 +118,7 @@ export class CompanySimulation {
         paused: false,
         speed: 1,
         requireHumanBoardApproval: defaultRequireApproval,
-        autopilotEnabled: true,
+        autopilotEnabled: defaultAutopilot,
         language: 'en',
         tickCount: 0,
         simTimeIso: new Date().toISOString(),
@@ -193,26 +194,31 @@ export class CompanySimulation {
       'ceo',
       'all',
       'executive',
-      this.txt(
-        'All departments online. Full Autopilot engaged — initializing Q1 Revenue & Platform Modernization directive.',
-        'Semua departemen aktif. Autopilot penuh berjalan — memulai arahan awal Modernisasi Platform & Pertumbuhan Q1.'
-      )
+      this.config.autopilotEnabled
+        ? this.txt(
+            'All departments online. Dev Visualization Mode active — running sample autopilot workflows.',
+            'Semua departemen aktif. Mode Visualisasi Dev aktif — menjalankan simulasi alur kerja contoh.'
+          )
+        : this.txt(
+            'All 22 AI employees online and standing by. Waiting for Board Observer Directives.',
+            'Seluruh 22 karyawan AI aktif dan siaga. Menunggu Arahan dari Dewan Pengawas.'
+          )
     );
 
-    // Seed initial directive and immediate movement so CCTV feeds are active on load
-    this.createDirectiveInternal(
-      'Autopilot Platform & Growth Launch',
-      'Deliver real-time billing telemetry, hardened API gateway, security audit, and automated acquisition campaign.',
-      'high',
-      9600,
-      'ceo'
-    );
-
-    // Send CTO & Architect for a quick boardroom sync, and DevOps to check server room
-    this.moveAgentTo('cto', BOARDROOM_SEATS[1], this.txt('Boardroom architecture sync', 'Sinkronisasi arsitektur di Boardroom'));
-    this.moveAgentTo('cpo', BOARDROOM_SEATS[3], this.txt('Product roadmap alignment', 'Penyelarasan roadmap produk'));
-    this.moveAgentTo('devops', SERVER_CHECK_SPOTS[1], this.txt('Inspecting cluster telemetry', 'Memeriksa telemetri server'));
-    this.moveAgentTo('chro', LOUNGE_SPOTS[0], this.txt('Checking team lounge amenities', 'Memeriksa area istirahat tim'));
+    if (this.config.autopilotEnabled) {
+      // Dev-mode visualization only: seed sample directive & office movement
+      this.createDirectiveInternal(
+        'Autopilot Platform & Growth Launch',
+        'Deliver real-time billing telemetry, hardened API gateway, security audit, and automated acquisition campaign.',
+        'high',
+        9600,
+        'ceo'
+      );
+      this.moveAgentTo('cto', BOARDROOM_SEATS[1], this.txt('Boardroom architecture sync', 'Sinkronisasi arsitektur di Boardroom'));
+      this.moveAgentTo('cpo', BOARDROOM_SEATS[3], this.txt('Product roadmap alignment', 'Penyelarasan roadmap produk'));
+      this.moveAgentTo('devops', SERVER_CHECK_SPOTS[1], this.txt('Inspecting cluster telemetry', 'Memeriksa telemetri server'));
+      this.moveAgentTo('chro', LOUNGE_SPOTS[0], this.txt('Checking team lounge amenities', 'Memeriksa area istirahat tim'));
+    }
 
     this.persist();
   }
@@ -251,7 +257,7 @@ export class CompanySimulation {
         paused: false,
         speed: 1,
         requireHumanBoardApproval: patch.requireHumanBoardApproval ?? true,
-        autopilotEnabled: true,
+        autopilotEnabled: patch.autopilotEnabled ?? false,
         language: patch.language ?? this.config.language ?? 'en',
         tickCount: 0,
         simTimeIso: new Date().toISOString(),
@@ -272,7 +278,17 @@ export class CompanySimulation {
       this.config.requireHumanBoardApproval = patch.requireHumanBoardApproval;
     }
     if (typeof patch.autopilotEnabled === 'boolean') {
+      const wasOff = !this.config.autopilotEnabled;
       this.config.autopilotEnabled = patch.autopilotEnabled;
+      if (wasOff && patch.autopilotEnabled && !this.directives.some((d) => d.status === 'active')) {
+        const nextInit = AUTONOMOUS_INITIATIVES[0];
+        this.issueDirective({
+          title: nextInit.title,
+          description: nextInit.description,
+          priority: nextInit.priority,
+          budgetUsd: nextInit.budget,
+        });
+      }
     }
     if (patch.language === 'en' || patch.language === 'id') {
       const changed = this.config.language !== patch.language;
@@ -1130,7 +1146,8 @@ export class CompanySimulation {
       }
     }
 
-    // 2. Executive Boardroom Sync scheduling
+    // 2. Executive Boardroom Sync scheduling (only when active directives exist or Dev Visualization is on)
+    const hasActiveWork = this.directives.some((d) => d.status === 'active');
     if (this.meetingActiveTicks > 0) {
       this.meetingActiveTicks -= 1;
       if (this.meetingActiveTicks === 0) {
@@ -1149,7 +1166,7 @@ export class CompanySimulation {
           )
         );
       }
-    } else {
+    } else if (hasActiveWork || this.config.autopilotEnabled) {
       this.meetingCooldownTicks -= 1;
       if (this.meetingCooldownTicks <= 0) {
         this.meetingCooldownTicks = 12;
@@ -1171,67 +1188,53 @@ export class CompanySimulation {
       }
     }
 
-    // 3. Customer Support ticket simulation & escalation
-    if (this.tickets.filter((t) => t.status !== 'resolved').length < 3) {
-      const tpl =
-        CUSTOMER_TICKET_TEMPLATES[
-          Math.floor(Math.random() * CUSTOMER_TICKET_TEMPLATES.length)
-        ];
-      const ticket: SupportTicket = {
-        id: `tkt-${randomUUID().slice(0, 6)}`,
-        customerName: tpl.customer,
-        subject: tpl.subject,
-        severity: tpl.severity,
-        status: 'investigating',
-        assignedAgentId: 'support_lead',
-        createdAt: Date.now(),
-      };
-      this.tickets.unshift(ticket);
-      this.broadcast({ type: 'ticket_upsert', payload: ticket });
+    // 3. Dev Visualization Mode only: simulated support tickets & auto-initiatives
+    if (this.config.autopilotEnabled) {
+      if (this.tickets.filter((t) => t.status !== 'resolved').length < 3) {
+        const tpl =
+          CUSTOMER_TICKET_TEMPLATES[
+            Math.floor(Math.random() * CUSTOMER_TICKET_TEMPLATES.length)
+          ];
+        const ticket: SupportTicket = {
+          id: `tkt-${randomUUID().slice(0, 6)}`,
+          customerName: tpl.customer,
+          subject: tpl.subject,
+          severity: tpl.severity,
+          status: 'investigating',
+          assignedAgentId: 'support_lead',
+          createdAt: Date.now(),
+        };
+        this.tickets.unshift(ticket);
+        this.broadcast({ type: 'ticket_upsert', payload: ticket });
 
-      if (tpl.severity === 'high') {
-        this.postMessage(
-          'support_lead',
-          'fullstack',
-          'operations',
-          this.txt(
-            `Escalated P1 customer ticket (${tpl.customer}): "${tpl.subject}".`,
-            `Eskalasi tiket pelanggan prioritas P1 (${tpl.customer}): "${tpl.subject}".`
-          )
-        );
-        const sup = this.agents.find((a) => a.id === 'support_lead');
-        const fs = this.agents.find((a) => a.id === 'fullstack');
-        if (sup && fs) {
-          this.moveAgentTo(
-            sup.id,
-            { x: fs.deskPos.x + 1.2, z: fs.deskPos.z + 0.8 },
-            this.txt('Escalating P1 ticket to Fullstack', 'Eskalasi tiket P1 ke Fullstack')
+        if (tpl.severity === 'high') {
+          this.postMessage(
+            'support_lead',
+            'fullstack',
+            'operations',
+            this.txt(
+              `Escalated P1 customer ticket (${tpl.customer}): "${tpl.subject}".`,
+              `Eskalasi tiket pelanggan prioritas P1 (${tpl.customer}): "${tpl.subject}".`
+            )
           );
+          const sup = this.agents.find((a) => a.id === 'support_lead');
+          const fs = this.agents.find((a) => a.id === 'fullstack');
+          if (sup && fs) {
+            this.moveAgentTo(
+              sup.id,
+              { x: fs.deskPos.x + 1.2, z: fs.deskPos.z + 0.8 },
+              this.txt('Escalating P1 ticket to Fullstack', 'Eskalasi tiket P1 ke Fullstack')
+            );
+          }
+        }
+      } else {
+        const openTicket = this.tickets.find((t) => t.status !== 'resolved');
+        if (openTicket) {
+          openTicket.status = 'resolved';
+          this.broadcast({ type: 'ticket_upsert', payload: openTicket });
         }
       }
-    } else {
-      const openTicket = this.tickets.find((t) => t.status !== 'resolved');
-      if (openTicket) {
-        openTicket.status = 'resolved';
-        this.broadcast({ type: 'ticket_upsert', payload: openTicket });
-      }
-    }
 
-    // 4. Financial burn & revenue tick
-    this.financials.totalComputeCostUsd += 0.35;
-    this.financials.monthlyBurnUsd = 39500 + this.tasks.filter((t) => t.status === 'in_progress').length * 420;
-    const profit = this.financials.monthlyRevenueUsd - this.financials.monthlyBurnUsd;
-    this.financials.profitMarginPct = Number(
-      ((profit / Math.max(1, this.financials.monthlyRevenueUsd)) * 100).toFixed(1)
-    );
-    const latestHist = this.financials.revenueHistory[this.financials.revenueHistory.length - 1];
-    if (latestHist) {
-      latestHist.revenue = Math.round(this.financials.monthlyRevenueUsd);
-      latestHist.expense = Math.round(this.financials.monthlyBurnUsd);
-    }
-
-    // 5. Autopilot next directive when all active directives finish
-    if (this.config.autopilotEnabled) {
       const hasActive = this.directives.some((d) => d.status === 'active');
       if (!hasActive) {
         const nextInit =
@@ -1245,6 +1248,21 @@ export class CompanySimulation {
           budgetUsd: nextInit.budget,
         });
       }
+    }
+
+    // 4. Financial burn & revenue tick
+    if (hasActiveWork) {
+      this.financials.totalComputeCostUsd += 0.35;
+    }
+    this.financials.monthlyBurnUsd = 39500 + this.tasks.filter((t) => t.status === 'in_progress').length * 420;
+    const profit = this.financials.monthlyRevenueUsd - this.financials.monthlyBurnUsd;
+    this.financials.profitMarginPct = Number(
+      ((profit / Math.max(1, this.financials.monthlyRevenueUsd)) * 100).toFixed(1)
+    );
+    const latestHist = this.financials.revenueHistory[this.financials.revenueHistory.length - 1];
+    if (latestHist) {
+      latestHist.revenue = Math.round(this.financials.monthlyRevenueUsd);
+      latestHist.expense = Math.round(this.financials.monthlyBurnUsd);
     }
   }
 

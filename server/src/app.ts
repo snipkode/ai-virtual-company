@@ -13,6 +13,7 @@ export interface ServerOptions {
   dbPath: string;
   tickMs?: number;
   requireHumanBoardApproval?: boolean;
+  defaultAutopilot?: boolean;
   llmMode?: LlmBrainMode;
   llmApiKey?: string;
   llmBaseUrl?: string;
@@ -135,7 +136,8 @@ export function createVirtualCompanyServer(
     brain,
     broadcast,
     options.requireHumanBoardApproval ?? true,
-    options.workspaceDir
+    options.workspaceDir,
+    options.defaultAutopilot ?? false
   );
 
   wss.on('connection', (socket) => {

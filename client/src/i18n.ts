@@ -15,6 +15,8 @@ export interface UiTranslations {
   gateLabel: string;
   gateBoard: string;
   gateAuto: string;
+  simModeReal: string;
+  simModeDev: string;
   directiveBtn: string;
   liveLlm: string;
   offlineRules: string;
@@ -128,6 +130,8 @@ export const TRANSLATIONS: Record<LanguageCode, UiTranslations> = {
     gateLabel: 'Gate:',
     gateBoard: 'Board',
     gateAuto: 'Auto',
+    simModeReal: 'Mode: Real',
+    simModeDev: 'Mode: Dev Sim',
     directiveBtn: 'Directive',
     liveLlm: 'Live LLM',
     offlineRules: 'Offline Rules',
@@ -238,6 +242,8 @@ export const TRANSLATIONS: Record<LanguageCode, UiTranslations> = {
     gateLabel: 'Persetujuan:',
     gateBoard: 'Dewan',
     gateAuto: 'Otomatis',
+    simModeReal: 'Mode: Nyata',
+    simModeDev: 'Mode: Sim Dev',
     directiveBtn: 'Arahan',
     liveLlm: 'LLM Aktif',
     offlineRules: 'Aturan Offline',
