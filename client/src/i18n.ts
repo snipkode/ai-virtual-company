@@ -6,7 +6,9 @@ export interface UiTranslations {
   cctvLive: string;
   reconnecting: string;
   cash: string;
+  cashHint: string;
   mrr: string;
+  mrrHint: string;
   efficiency: string;
   resume: string;
   pause: string;
@@ -117,7 +119,9 @@ export const TRANSLATIONS: Record<LanguageCode, UiTranslations> = {
     cctvLive: 'CCTV LIVE',
     reconnecting: 'RECONNECTING',
     cash: 'Cash:',
+    cashHint: 'Company bank cash balance available to fund operations.',
     mrr: 'MRR:',
+    mrrHint: 'Monthly Recurring Revenue earned each month from products & leads.',
     efficiency: 'Efficiency:',
     resume: 'Resume',
     pause: 'Pause',
@@ -225,7 +229,9 @@ export const TRANSLATIONS: Record<LanguageCode, UiTranslations> = {
     cctvLive: 'CCTV AKTIF',
     reconnecting: 'MENYAMBUNG...',
     cash: 'Kas:',
-    mrr: 'MRR:',
+    cashHint: 'Saldo uang tunai perusahaan di bank untuk membiayai operasional & gaji.',
+    mrr: 'MRR/Bln:',
+    mrrHint: 'Monthly Recurring Revenue — total pendapatan rutin perusahaan setiap bulan.',
     efficiency: 'Efisiensi:',
     resume: 'Lanjutkan',
     pause: 'Jeda',

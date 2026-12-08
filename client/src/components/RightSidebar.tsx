@@ -23,6 +23,7 @@ import type {
   SupportTicket,
   WorkTask,
 } from '../../../shared/types';
+import { formatMoney, type CurrencyCode } from '../currency';
 import type { UiTranslations } from '../i18n';
 
 type SidebarTab = 'comms' | 'workflows' | 'approvals' | 'org';
@@ -38,6 +39,7 @@ interface RightSidebarProps {
   tickets: SupportTicket[];
   projects: RealProjectState[];
   selectedAgentId: string | null;
+  currency: CurrencyCode;
   t: UiTranslations;
   onSelectAgent: (agentId: string) => void;
   onDecideApproval: (id: string, decision: 'approved' | 'rejected') => void;
@@ -56,6 +58,7 @@ export function RightSidebar({
   tickets,
   projects,
   selectedAgentId,
+  currency,
   t,
   onSelectAgent,
   onDecideApproval,
@@ -417,7 +420,9 @@ export function RightSidebar({
                     {t.requestedBy} {getAgentLabel(apr.requestedBy)}
                   </span>
                   {apr.amountUsd !== undefined && (
-                    <span className="font-mono">${apr.amountUsd}</span>
+                    <span className="font-mono">
+                      {formatMoney(apr.amountUsd, currency, true)}
+                    </span>
                   )}
                 </div>
 
@@ -463,7 +468,7 @@ export function RightSidebar({
                 <div className="rounded bg-slate-950/80 p-1.5">
                   <div className="text-[10px] text-slate-400">{t.monthlyBurn}</div>
                   <div className="font-mono text-xs font-semibold text-rose-300">
-                    ${Math.round(financials.monthlyBurnUsd).toLocaleString()}
+                    {formatMoney(financials.monthlyBurnUsd, currency, true)}
                   </div>
                 </div>
                 <div className="rounded bg-slate-950/80 p-1.5">
@@ -475,7 +480,7 @@ export function RightSidebar({
                 <div className="rounded bg-slate-950/80 p-1.5">
                   <div className="text-[10px] text-slate-400">{t.compute}</div>
                   <div className="font-mono text-xs font-semibold text-amber-300">
-                    ${financials.totalComputeCostUsd.toFixed(2)}
+                    {formatMoney(financials.totalComputeCostUsd, currency, true)}
                   </div>
                 </div>
               </div>
@@ -488,12 +493,12 @@ export function RightSidebar({
                       <div
                         className="w-2.5 rounded-t bg-emerald-400/85"
                         style={{ height: `${(item.revenue / maxChartVal) * 100}%` }}
-                        title={`Rev: $${item.revenue}`}
+                        title={`Rev: ${formatMoney(item.revenue, currency)}`}
                       />
                       <div
                         className="w-2.5 rounded-t bg-rose-400/70"
                         style={{ height: `${(item.expense / maxChartVal) * 100}%` }}
-                        title={`Exp: $${item.expense}`}
+                        title={`Exp: ${formatMoney(item.expense, currency)}`}
                       />
                     </div>
                     <span className="font-mono text-[9px] text-slate-400">{item.label}</span>

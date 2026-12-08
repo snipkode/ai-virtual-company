@@ -18,6 +18,7 @@ import type {
   LlmConfigStatus,
   SimulationConfig,
 } from '../../../shared/types';
+import { formatMoney, type CurrencyCode } from '../currency';
 import type { UiTranslations } from '../i18n';
 
 interface TopControlBarProps {
@@ -27,8 +28,10 @@ interface TopControlBarProps {
   kpis: CompanyKpis;
   wsConnected: boolean;
   language: LanguageCode;
+  currency: CurrencyCode;
   t: UiTranslations;
   onChangeLanguage: (lang: LanguageCode) => void;
+  onChangeCurrency: (curr: CurrencyCode) => void;
   onControl: (patch: {
     paused?: boolean;
     speed?: 1 | 2 | 4;
@@ -46,8 +49,10 @@ export function TopControlBar({
   kpis,
   wsConnected,
   language,
+  currency,
   t,
   onChangeLanguage,
+  onChangeCurrency,
   onControl,
   onOpenDirectiveModal,
   onOpenLlmModal,
@@ -85,18 +90,24 @@ export function TopControlBar({
 
       {/* Center Live Executive Metrics */}
       <div className="hidden lg:flex items-center gap-2.5">
-        <div className="flex items-center gap-1.5 rounded-md border border-slate-800 bg-slate-900/90 px-2.5 py-1 text-xs">
+        <div
+          className="flex items-center gap-1.5 rounded-md border border-slate-800 bg-slate-900/90 px-2.5 py-1 text-xs cursor-help"
+          title={`${t.cashHint} (${formatMoney(financials.cashBalanceUsd, currency)})`}
+        >
           <DollarSign className="h-3.5 w-3.5 text-emerald-400" />
           <span className="text-slate-400">{t.cash}</span>
           <span className="font-mono font-semibold text-emerald-300">
-            ${Math.round(financials.cashBalanceUsd).toLocaleString()}
+            {formatMoney(financials.cashBalanceUsd, currency, true)}
           </span>
         </div>
-        <div className="flex items-center gap-1.5 rounded-md border border-slate-800 bg-slate-900/90 px-2.5 py-1 text-xs">
+        <div
+          className="flex items-center gap-1.5 rounded-md border border-slate-800 bg-slate-900/90 px-2.5 py-1 text-xs cursor-help"
+          title={`${t.mrrHint} (${formatMoney(financials.monthlyRevenueUsd, currency)})`}
+        >
           <TrendingUp className="h-3.5 w-3.5 text-cyan-400" />
           <span className="text-slate-400">{t.mrr}</span>
           <span className="font-mono font-semibold text-cyan-300">
-            ${Math.round(financials.monthlyRevenueUsd).toLocaleString()}
+            {formatMoney(financials.monthlyRevenueUsd, currency, true)}
           </span>
         </div>
         <div className="flex items-center gap-1.5 rounded-md border border-slate-800 bg-slate-900/90 px-2.5 py-1 text-xs">
@@ -110,6 +121,26 @@ export function TopControlBar({
 
       {/* Right Simulation & Action Controls */}
       <div className="flex flex-wrap items-center gap-2">
+        {/* Currency IDR / USD Toggle */}
+        <div
+          className="flex items-center rounded-md border border-slate-700 bg-slate-900 p-0.5"
+          title="Currency: IDR (Rp) / USD ($)"
+        >
+          {(['IDR', 'USD'] as const).map((curr) => (
+            <button
+              key={curr}
+              onClick={() => onChangeCurrency(curr)}
+              className={`rounded px-2 py-1 font-mono text-[11px] font-semibold transition cursor-pointer ${
+                currency === curr
+                  ? 'bg-emerald-500 text-slate-950'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              {curr}
+            </button>
+          ))}
+        </div>
+
         {/* Language EN / ID Toggle */}
         <div
           className="flex items-center rounded-md border border-slate-700 bg-slate-900 p-0.5"

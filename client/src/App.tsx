@@ -8,7 +8,6 @@ import type {
   WorkTask,
   WsServerEvent,
 } from '../../shared/types';
-import { TRANSLATIONS } from './i18n';
 import { AgentInspectorDrawer } from './components/AgentInspectorDrawer';
 import { CctvMonitorPanel } from './components/CctvMonitorPanel';
 import {
@@ -19,6 +18,8 @@ import {
 } from './components/Modals';
 import { RightSidebar } from './components/RightSidebar';
 import { TopControlBar } from './components/TopControlBar';
+import type { CurrencyCode } from './currency';
+import { TRANSLATIONS } from './i18n';
 
 export function App() {
   const [state, setState] = useState<CompanyStateSnapshot | null>(null);
@@ -35,6 +36,10 @@ export function App() {
   const [language, setLanguage] = useState<LanguageCode>(() => {
     const saved = localStorage.getItem('avc_lang');
     return saved === 'id' ? 'id' : 'en';
+  });
+  const [currency, setCurrency] = useState<CurrencyCode>(() => {
+    const saved = localStorage.getItem('avc_currency');
+    return saved === 'USD' ? 'USD' : 'IDR';
   });
 
   const t = TRANSLATIONS[language];
@@ -185,6 +190,11 @@ export function App() {
     await handleControl({ language: nextLang });
   };
 
+  const handleToggleCurrency = (nextCurrency: CurrencyCode) => {
+    setCurrency(nextCurrency);
+    localStorage.setItem('avc_currency', nextCurrency);
+  };
+
   const handleIssueDirective = async (data: {
     title: string;
     description: string;
@@ -266,8 +276,10 @@ export function App() {
         kpis={state.kpis}
         wsConnected={wsConnected}
         language={language}
+        currency={currency}
         t={t}
         onChangeLanguage={handleToggleLanguage}
+        onChangeCurrency={handleToggleCurrency}
         onControl={handleControl}
         onOpenDirectiveModal={() => setShowDirectiveModal(true)}
         onOpenLlmModal={() => setShowLlmModal(true)}
@@ -306,6 +318,7 @@ export function App() {
           tickets={state.tickets}
           projects={state.projects ?? []}
           selectedAgentId={selectedAgentId}
+          currency={currency}
           t={t}
           onSelectAgent={(id) => setSelectedAgentId(id)}
           onDecideApproval={handleDecideApproval}
@@ -316,6 +329,7 @@ export function App() {
 
       {showDirectiveModal && (
         <DirectiveModal
+          currency={currency}
           t={t}
           onClose={() => setShowDirectiveModal(false)}
           onSubmit={handleIssueDirective}

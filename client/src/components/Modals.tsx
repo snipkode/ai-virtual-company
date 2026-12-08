@@ -6,13 +6,16 @@ import type {
   TaskPriority,
   WorkTask,
 } from '../../../shared/types';
+import { formatMoney, USD_TO_IDR_RATE, type CurrencyCode } from '../currency';
 import type { UiTranslations } from '../i18n';
 
 export function DirectiveModal({
+  currency,
   t,
   onClose,
   onSubmit,
 }: {
+  currency: CurrencyCode;
   t: UiTranslations;
   onClose: () => void;
   onSubmit: (data: {
@@ -113,7 +116,7 @@ export function DirectiveModal({
 
             <div>
               <label className="mb-1 block text-xs text-slate-300">
-                {t.budgetLabel}
+                {t.budgetLabel} ({currency === 'IDR' ? 'Rp' : '$'})
               </label>
               <input
                 type="number"
@@ -123,6 +126,12 @@ export function DirectiveModal({
                 onChange={(e) => setBudgetUsd(Number(e.target.value))}
                 className="w-full rounded-md border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white focus:border-cyan-400 focus:outline-none"
               />
+              {currency === 'IDR' && (
+                <p className="mt-1 font-mono text-[10px] text-emerald-400">
+                  ≈ {formatMoney(budgetUsd, 'IDR')} (1 USD = Rp{' '}
+                  {USD_TO_IDR_RATE.toLocaleString('id-ID')})
+                </p>
+              )}
             </div>
           </div>
 

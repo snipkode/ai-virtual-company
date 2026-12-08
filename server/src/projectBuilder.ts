@@ -198,14 +198,14 @@ ${featureCardsHtml}
 
       <section id="roi" class="roi-box">
         <h2>Interactive Team Savings Calculator</h2>
-        <p style="color: var(--muted)">Adjust team size to estimate monthly engineering & ops hours saved:</p>
+        <p style="color: var(--muted)">Adjust team size to estimate monthly engineering & ops savings (IDR):</p>
         <label for="teamRange">Team Size: <strong id="teamCount">12</strong> engineers</label><br />
         <input id="teamRange" type="range" min="2" max="100" value="12" style="width: 100%; max-width: 420px; margin-top: 10px" />
-        <div class="roi-result" id="roiOutput">$9,600 / month saved</div>
+        <div class="roi-result" id="roiOutput">Rp 153.600.000 / bulan</div>
       </section>
 
       <section id="pricing" style="text-align: center; margin-top: 48px;">
-        <h2>Simple Transparent Pricing</h2>
+        <h2>Simple Transparent Pricing (IDR)</h2>
         <div class="pricing-toggle">
           <button type="button" id="billMonthly" class="active">Monthly</button>
           <button type="button" id="billAnnual">Annual (-20%)</button>
@@ -213,17 +213,17 @@ ${featureCardsHtml}
         <div class="grid-3">
           <div class="card">
             <h3>Starter</h3>
-            <div class="price" data-monthly="$49" data-annual="$39">$49</div>
+            <div class="price" data-monthly="Rp 790.000" data-annual="Rp 630.000">Rp 790.000</div>
             <p>Up to 5 autonomous workflows & local Ollama Q4 support.</p>
           </div>
           <div class="card" style="border-color: var(--primary)">
             <h3>Growth</h3>
-            <div class="price" data-monthly="$149" data-annual="$119">$149</div>
+            <div class="price" data-monthly="Rp 2.390.000" data-annual="Rp 1.910.000">Rp 2.390.000</div>
             <p>Full 22-agent department suite, QA/Security gates & BI dashboards.</p>
           </div>
           <div class="card">
             <h3>Enterprise</h3>
-            <div class="price" data-monthly="$499" data-annual="$399">$499</div>
+            <div class="price" data-monthly="Rp 7.900.000" data-annual="Rp 6.300.000">Rp 7.900.000</div>
             <p>Dedicated VPC deployment, SSO, audit logs & custom SLAs.</p>
           </div>
         </div>
@@ -260,8 +260,8 @@ ${featureCardsHtml}
     teamRange.addEventListener('input', () => {
       const size = Number(teamRange.value || 12);
       teamCount.textContent = String(size);
-      const saved = size * 800;
-      roiOutput.textContent = '$' + saved.toLocaleString() + ' / month saved';
+      const savedIdr = size * 12800000;
+      roiOutput.textContent = 'Rp ' + savedIdr.toLocaleString('id-ID') + ' / bulan';
     });
   }
 
@@ -274,8 +274,8 @@ ${featureCardsHtml}
     btnAnnual?.classList.toggle('active', annual);
     priceEls.forEach((el) => {
       el.textContent = annual
-        ? el.getAttribute('data-annual') || '$39'
-        : el.getAttribute('data-monthly') || '$49';
+        ? el.getAttribute('data-annual') || 'Rp 630.000'
+        : el.getAttribute('data-monthly') || 'Rp 790.000';
     });
   };
 
