@@ -159,6 +159,10 @@ export class CompanySimulation {
     };
   }
 
+  private txt(en: string, id: string): string {
+    return this.config.language === 'id' ? id : en;
+  }
+
   private initializeFreshCompany(): void {
     this.agents = COMPANY_ROSTER.map((bp) => ({
       ...bp,
@@ -167,7 +171,7 @@ export class CompanySimulation {
       path: [],
       rotationY: bp.deskFacing,
       activity: 'idle',
-      statusNote: 'Standing by for directive',
+      statusNote: this.txt('Standing by for directive', 'Siap menerima arahan'),
       speechBubble: null,
       speechExpiresAt: 0,
       currentTaskId: null,
@@ -189,7 +193,10 @@ export class CompanySimulation {
       'ceo',
       'all',
       'executive',
-      'All departments online. Full Autopilot engaged — initializing Q1 Revenue & Platform Modernization directive.'
+      this.txt(
+        'All departments online. Full Autopilot engaged — initializing Q1 Revenue & Platform Modernization directive.',
+        'Semua departemen aktif. Autopilot penuh berjalan — memulai arahan awal Modernisasi Platform & Pertumbuhan Q1.'
+      )
     );
 
     // Seed initial directive and immediate movement so CCTV feeds are active on load
@@ -202,10 +209,10 @@ export class CompanySimulation {
     );
 
     // Send CTO & Architect for a quick boardroom sync, and DevOps to check server room
-    this.moveAgentTo('cto', BOARDROOM_SEATS[1], 'Boardroom architecture sync');
-    this.moveAgentTo('cpo', BOARDROOM_SEATS[3], 'Product roadmap alignment');
-    this.moveAgentTo('devops', SERVER_CHECK_SPOTS[1], 'Inspecting cluster telemetry');
-    this.moveAgentTo('chro', LOUNGE_SPOTS[0], 'Checking team lounge amenities');
+    this.moveAgentTo('cto', BOARDROOM_SEATS[1], this.txt('Boardroom architecture sync', 'Sinkronisasi arsitektur di Boardroom'));
+    this.moveAgentTo('cpo', BOARDROOM_SEATS[3], this.txt('Product roadmap alignment', 'Penyelarasan roadmap produk'));
+    this.moveAgentTo('devops', SERVER_CHECK_SPOTS[1], this.txt('Inspecting cluster telemetry', 'Memeriksa telemetri server'));
+    this.moveAgentTo('chro', LOUNGE_SPOTS[0], this.txt('Checking team lounge amenities', 'Memeriksa area istirahat tim'));
 
     this.persist();
   }
@@ -268,7 +275,24 @@ export class CompanySimulation {
       this.config.autopilotEnabled = patch.autopilotEnabled;
     }
     if (patch.language === 'en' || patch.language === 'id') {
+      const changed = this.config.language !== patch.language;
       this.config.language = patch.language;
+      if (changed) {
+        for (const ag of this.agents) {
+          if (ag.activity === 'idle') {
+            ag.statusNote = this.txt('Standing by for directive', 'Siap menerima arahan');
+          }
+        }
+        this.postMessage(
+          'ceo',
+          'all',
+          'executive',
+          this.txt(
+            'Communication language switched to English across all departments.',
+            'Bahasa komunikasi seluruh departemen kini beralih ke Bahasa Indonesia sesuai arahan Dewan Pengawas.'
+          )
+        );
+      }
     }
     this.persist();
     const snap = this.getSnapshot();
@@ -305,11 +329,14 @@ export class CompanySimulation {
       'ceo',
       'coo',
       'executive',
-      `New Board Directive issued: "${directive.title}".${createRealOutput ? ' Real Workspace output initialized.' : ''} COO & CPO, mobilize Engineering and Marketing immediately.`,
+      this.txt(
+        `New Board Directive issued: "${directive.title}".${createRealOutput ? ' Real Workspace output initialized.' : ''} COO & CPO, mobilize Engineering and Marketing immediately.`,
+        `Arahan Dewan Pengawas baru diterbitkan: "${directive.title}".${createRealOutput ? ' Output workspace nyata disiapkan.' : ''} COO & CPO, gerakkan tim Engineering dan Pemasaran sekarang.`
+      ),
       undefined
     );
-    this.moveAgentTo('ceo', BOARDROOM_SEATS[0], 'Leading directive kickoff');
-    this.moveAgentTo('coo', BOARDROOM_SEATS[2], 'Coordinating operations kickoff');
+    this.moveAgentTo('ceo', BOARDROOM_SEATS[0], this.txt('Leading directive kickoff', 'Memimpin kickoff arahan'));
+    this.moveAgentTo('coo', BOARDROOM_SEATS[2], this.txt('Coordinating operations kickoff', 'Mengkoordinasikan operasional kickoff'));
     this.dispatchWork();
     this.persist();
     return directive;
@@ -394,49 +421,49 @@ export class CompanySimulation {
       cost: number;
     }> = [
       {
-        title: `Product Spec & Roadmap: ${title}`,
+        title: `${this.txt('Product Spec & Roadmap', 'Spesifikasi & Roadmap Produk')}: ${title}`,
         domain: 'product',
         assigneeId: 'cpo',
         cost: 280,
       },
       {
-        title: `System Architecture Blueprint: ${title}`,
+        title: `${this.txt('System Architecture Blueprint', 'Blueprint Arsitektur Sistem')}: ${title}`,
         domain: 'architecture',
         assigneeId: 'architect',
         cost: 420,
       },
       {
-        title: `UX Flow & Design System: ${title}`,
+        title: `${this.txt('UX Flow & Design System', 'Alur UX & Sistem Desain')}: ${title}`,
         domain: 'design',
         assigneeId: 'uiux',
         cost: 340,
       },
       {
-        title: `Schema & Indexing Migration: ${title}`,
+        title: `${this.txt('Schema & Indexing Migration', 'Migrasi Skema & Indeks DB')}: ${title}`,
         domain: 'database',
         assigneeId: 'db_engineer',
         cost: 390,
       },
       {
-        title: `Core API & Service Layer: ${title}`,
+        title: `${this.txt('Core API & Service Layer', 'API Inti & Service Layer')}: ${title}`,
         domain: 'backend',
         assigneeId: 'backend',
         cost: 510,
       },
       {
-        title: `Interactive Dashboard & Client UI: ${title}`,
+        title: `${this.txt('Interactive Dashboard & Client UI', 'Antarmuka Web & UI Interaktif')}: ${title}`,
         domain: 'frontend',
         assigneeId: 'frontend',
         cost: 480,
       },
       {
-        title: `Go-To-Market & SEO Campaign: ${title}`,
+        title: `${this.txt('Go-To-Market & SEO Campaign', 'Kampanye Pemasaran & SEO')}: ${title}`,
         domain: 'marketing',
         assigneeId: 'digital_marketer',
         cost: 360,
       },
       {
-        title: `ROI & Unit Economics Forecast: ${title}`,
+        title: `${this.txt('ROI & Unit Economics Forecast', 'Proyeksi ROI & Keuangan')}: ${title}`,
         domain: 'finance',
         assigneeId: 'bi_finance',
         cost: 240,
@@ -606,7 +633,10 @@ export class CompanySimulation {
       'digital_marketer',
       'cmo',
       'business',
-      `New LIVE lead captured on "${project.title}" (${email}). Total project leads: ${project.leadsCaptured}.`
+      this.txt(
+        `New LIVE lead captured on "${project.title}" (${email}). Total project leads: ${project.leadsCaptured}.`,
+        `Prospek BARU masuk secara langsung di "${project.title}" (${email}). Total prospek proyek: ${project.leadsCaptured}.`
+      )
     );
     this.persist();
     return project;
@@ -634,7 +664,10 @@ export class CompanySimulation {
             'ceo',
             'devops',
             'operations',
-            `Approval GRANTED (${decidedBy}) for "${task.title}". DevOps, proceed to production rollout!`,
+            this.txt(
+              `Approval GRANTED (${decidedBy}) for "${task.title}". DevOps, proceed to production rollout!`,
+              `Persetujuan DIBERIKAN (${decidedBy}) untuk "${task.title}". DevOps, lanjutkan deploy ke produksi!`
+            ),
             task.id
           );
         } else {
@@ -646,7 +679,10 @@ export class CompanySimulation {
             'ceo',
             task.assigneeId,
             'engineering',
-            `Approval REJECTED (${decidedBy}) for "${task.title}". Returning to engineering for revision.`,
+            this.txt(
+              `Approval REJECTED (${decidedBy}) for "${task.title}". Returning to engineering for revision.`,
+              `Persetujuan DITOLAK (${decidedBy}) untuk "${task.title}". Dikembalikan ke tim engineering untuk revisi.`
+            ),
             task.id
           );
         }
@@ -776,7 +812,7 @@ export class CompanySimulation {
       if (agent.activity === 'break') {
         agent.energy = Math.min(100, agent.energy + 6 * dt);
         if (agent.energy >= 92) {
-          this.moveAgentTo(agent.id, agent.deskPos, 'Returning to workstation');
+          this.moveAgentTo(agent.id, agent.deskPos, this.txt('Returning to workstation', 'Kembali ke meja kerja'));
         }
       } else if (agent.activity === 'working' || agent.activity === 'reviewing') {
         agent.energy = Math.max(15, agent.energy - 0.55 * dt);
@@ -859,13 +895,16 @@ export class CompanySimulation {
             task.reviewerId = 'code_reviewer';
             worker.currentTaskId = null;
             worker.tasksCompleted += 1;
-            worker.statusNote = 'Code handed off to AI Code Reviewer';
+            worker.statusNote = this.txt('Code handed off to AI Code Reviewer', 'Kode diserahkan ke AI Code Reviewer');
             this.syncRealProjectProgress(task, 'build');
             this.postMessage(
               worker.id,
               'code_reviewer',
               'engineering',
-              `PR ready for "${task.title}". Walking over to sync if needed.`,
+              this.txt(
+                `PR ready for "${task.title}". Walking over to sync if needed.`,
+                `PR siap direview untuk "${task.title}". Saya menuju meja reviewer untuk sinkronisasi.`
+              ),
               task.id
             );
             // Physical collaboration: developer briefly walks near Code Reviewer
@@ -874,7 +913,7 @@ export class CompanySimulation {
               this.moveAgentTo(
                 worker.id,
                 { x: rev.deskPos.x - 1.2, z: rev.deskPos.z - 0.8 },
-                'Syncing PR with Code Reviewer'
+                this.txt('Syncing PR with Code Reviewer', 'Sinkronisasi PR dengan Code Reviewer')
               );
             }
           } else {
@@ -891,7 +930,7 @@ export class CompanySimulation {
           reviewer.currentTaskId = task.id;
           if (reviewer.activity !== 'walking') {
             reviewer.activity = 'reviewing';
-            reviewer.statusNote = `Reviewing ${task.title.slice(0, 26)}`;
+            reviewer.statusNote = `${this.txt('Reviewing', 'Mereview')} ${task.title.slice(0, 26)}`;
             task.progress = Math.min(100, task.progress + 18 * dt);
             task.updatedAt = Date.now();
 
@@ -902,12 +941,15 @@ export class CompanySimulation {
               task.progress = 0;
               reviewer.currentTaskId = null;
               reviewer.tasksCompleted += 1;
-              this.moveAgentTo(reviewer.id, reviewer.deskPos, 'Review complete');
+              this.moveAgentTo(reviewer.id, reviewer.deskPos, this.txt('Review complete', 'Review selesai'));
               this.postMessage(
                 'code_reviewer',
                 'qa',
                 'engineering',
-                `Code Review PASSED for "${task.title}". Handing off to QA & Security.`,
+                this.txt(
+                  `Code Review PASSED for "${task.title}". Handing off to QA & Security.`,
+                  `Review Kode LULUS untuk "${task.title}". Diteruskan ke tim QA & Keamanan.`
+                ),
                 task.id
               );
               this.broadcast({ type: 'task_upsert', payload: task });
@@ -923,9 +965,9 @@ export class CompanySimulation {
           qa.currentTaskId = task.id;
           sec.currentTaskId = task.id;
           qa.activity = 'reviewing';
-          qa.statusNote = `Testing ${task.title.slice(0, 28)}`;
+          qa.statusNote = `${this.txt('Testing', 'Menguji')} ${task.title.slice(0, 28)}`;
           sec.activity = 'reviewing';
-          sec.statusNote = `Auditing ${task.title.slice(0, 28)}`;
+          sec.statusNote = `${this.txt('Auditing', 'Mengaudit')} ${task.title.slice(0, 28)}`;
 
           task.progress = Math.min(100, task.progress + 16 * dt);
           task.updatedAt = Date.now();
@@ -952,8 +994,11 @@ export class CompanySimulation {
               const approval: ApprovalRequest = {
                 id: `apr-${randomUUID().slice(0, 8)}`,
                 type: 'deployment',
-                title: `Deploy Gate: ${task.title}`,
-                summary: `QA & Security cleared "${task.title}". Ready for production deployment by AI DevOps.`,
+                title: this.txt(`Deploy Gate: ${task.title}`, `Izin Deploy: ${task.title}`),
+                summary: this.txt(
+                  `QA & Security cleared "${task.title}". Ready for production deployment by AI DevOps.`,
+                  `Tim QA & Keamanan telah meloloskan "${task.title}". Siap dideploy oleh AI DevOps.`
+                ),
                 requestedBy: 'cto',
                 relatedTaskId: task.id,
                 amountUsd: Math.round(task.actualCostUsd),
@@ -968,7 +1013,10 @@ export class CompanySimulation {
                 'cto',
                 'ceo',
                 'executive',
-                `Deployment approval requested for "${task.title}" (QA + Security green).`,
+                this.txt(
+                  `Deployment approval requested for "${task.title}" (QA + Security green).`,
+                  `Permintaan izin deploy diajukan untuk "${task.title}" (QA + Keamanan aman).`
+                ),
                 task.id
               );
             } else {
@@ -995,10 +1043,10 @@ export class CompanySimulation {
 
     // Send DevOps engineer to the Server Room to deploy!
     const spot = SERVER_CHECK_SPOTS[Math.floor(Math.random() * SERVER_CHECK_SPOTS.length)];
-    this.moveAgentTo('devops', spot, `Deploying ${task.title.slice(0, 24)}`);
+    this.moveAgentTo('devops', spot, `${this.txt('Deploying', 'Mendeploy')} ${task.title.slice(0, 24)}`);
     const devops = this.agents.find((a) => a.id === 'devops');
     if (devops) {
-      devops.speechBubble = `Deployed: ${task.title.slice(0, 26)}`;
+      devops.speechBubble = `${this.txt('Deployed:', 'Terpasang:')} ${task.title.slice(0, 24)}`;
       devops.speechExpiresAt = Date.now() + 5000;
     }
 
@@ -1006,7 +1054,10 @@ export class CompanySimulation {
       'devops',
       'all',
       'operations',
-      `Production deployment succeeded for "${task.title}". Telemetry nominal.`,
+      this.txt(
+        `Production deployment succeeded for "${task.title}". Telemetry nominal.`,
+        `Deploy produksi berhasil untuk "${task.title}". Telemetri server normal.`
+      ),
       task.id
     );
     this.broadcast({ type: 'task_upsert', payload: task });
@@ -1032,7 +1083,10 @@ export class CompanySimulation {
       worker.id,
       worker.reportsTo ?? 'ceo',
       'business',
-      `Completed "${task.title}". Deliverable published to company workspace.`,
+      this.txt(
+        `Completed "${task.title}". Deliverable published to company workspace.`,
+        `Menyelesaikan "${task.title}". Hasil kerja sudah dipublikasikan ke workspace perusahaan.`
+      ),
       task.id
     );
   }
@@ -1045,7 +1099,7 @@ export class CompanySimulation {
         Math.hypot(agent.position.x - agent.deskPos.x, agent.position.z - agent.deskPos.z) > 1.2 &&
         this.meetingActiveTicks <= 0
       ) {
-        this.moveAgentTo(agent.id, agent.deskPos, 'Returning to workstation');
+        this.moveAgentTo(agent.id, agent.deskPos, this.txt('Returning to workstation', 'Kembali ke meja kerja'));
       }
     }
 
@@ -1058,8 +1112,8 @@ export class CompanySimulation {
       task.status = 'in_progress';
       task.updatedAt = Date.now();
 
-      this.moveAgentTo(assignee.id, assignee.deskPos, `Working: ${task.title.slice(0, 26)}`);
-      assignee.speechBubble = `Starting: ${task.title.slice(0, 28)}`;
+      this.moveAgentTo(assignee.id, assignee.deskPos, `${this.txt('Working:', 'Mengerjakan:')} ${task.title.slice(0, 26)}`);
+      assignee.speechBubble = `${this.txt('Starting:', 'Memulai:')} ${task.title.slice(0, 26)}`;
       assignee.speechExpiresAt = Date.now() + 4500;
       this.broadcast({ type: 'task_upsert', payload: task });
     }
@@ -1070,8 +1124,8 @@ export class CompanySimulation {
     for (const agent of this.agents) {
       if (agent.energy < 28 && agent.activity !== 'break' && agent.activity !== 'walking') {
         const spot = LOUNGE_SPOTS[Math.floor(Math.random() * LOUNGE_SPOTS.length)];
-        this.moveAgentTo(agent.id, spot, 'Coffee break (CHRO wellness)');
-        agent.speechBubble = 'Grabbing espresso';
+        this.moveAgentTo(agent.id, spot, this.txt('Coffee break (CHRO wellness)', 'Istirahat kopi (kebijakan CHRO)'));
+        agent.speechBubble = this.txt('Grabbing espresso', 'Ambil kopi dulu');
         agent.speechExpiresAt = Date.now() + 4000;
       }
     }
@@ -1083,13 +1137,16 @@ export class CompanySimulation {
         const execIds = ['ceo', 'coo', 'cto', 'cfo', 'cmo', 'chro', 'cpo'];
         for (const id of execIds) {
           const ag = this.agents.find((a) => a.id === id);
-          if (ag) this.moveAgentTo(id, ag.deskPos, 'Resuming executive duties');
+          if (ag) this.moveAgentTo(id, ag.deskPos, this.txt('Resuming executive duties', 'Kembali ke tugas eksekutif'));
         }
         this.postMessage(
           'coo',
           'all',
           'executive',
-          'Executive Boardroom Sync concluded. Priorities aligned across Engineering, Growth & Finance.'
+          this.txt(
+            'Executive Boardroom Sync concluded. Priorities aligned across Engineering, Growth & Finance.',
+            'Rapat Eksekutif Boardroom selesai. Prioritas tim Engineering, Pemasaran & Keuangan sudah selaras.'
+          )
         );
       }
     } else {
@@ -1100,13 +1157,16 @@ export class CompanySimulation {
         const execIds = ['ceo', 'coo', 'cto', 'cfo', 'cmo', 'chro', 'cpo'];
         execIds.forEach((id, idx) => {
           const seat = BOARDROOM_SEATS[idx % BOARDROOM_SEATS.length];
-          this.moveAgentTo(id, seat, 'Executive Boardroom Sync');
+          this.moveAgentTo(id, seat, this.txt('Executive Boardroom Sync', 'Rapat Eksekutif Boardroom'));
         });
         this.postMessage(
           'ceo',
           'all',
           'executive',
-          'Calling C-Suite strategy sync in the Glass Boardroom.'
+          this.txt(
+            'Calling C-Suite strategy sync in the Glass Boardroom.',
+            'Mengundang jajaran C-Suite untuk sinkronisasi strategi di Glass Boardroom.'
+          )
         );
       }
     }
@@ -1134,7 +1194,10 @@ export class CompanySimulation {
           'support_lead',
           'fullstack',
           'operations',
-          `Escalated P1 customer ticket (${tpl.customer}): "${tpl.subject}".`
+          this.txt(
+            `Escalated P1 customer ticket (${tpl.customer}): "${tpl.subject}".`,
+            `Eskalasi tiket pelanggan prioritas P1 (${tpl.customer}): "${tpl.subject}".`
+          )
         );
         const sup = this.agents.find((a) => a.id === 'support_lead');
         const fs = this.agents.find((a) => a.id === 'fullstack');
@@ -1142,7 +1205,7 @@ export class CompanySimulation {
           this.moveAgentTo(
             sup.id,
             { x: fs.deskPos.x + 1.2, z: fs.deskPos.z + 0.8 },
-            'Escalating P1 ticket to Fullstack'
+            this.txt('Escalating P1 ticket to Fullstack', 'Eskalasi tiket P1 ke Fullstack')
           );
         }
       }
@@ -1210,7 +1273,10 @@ export class CompanySimulation {
           'ceo',
           'all',
           'executive',
-          `MILESTONE ACHIEVED: Directive "${dir.title}" is 100% completed across all departments!`
+          this.txt(
+            `MILESTONE ACHIEVED: Directive "${dir.title}" is 100% completed across all departments!`,
+            `TARGET TERCAPAI: Arahan "${dir.title}" telah selesai 100% di semua departemen!`
+          )
         );
       }
     }
@@ -1233,7 +1299,7 @@ export class CompanySimulation {
     this.inFlightArtifacts.add(key);
 
     void this.brain
-      .generateDeliverable(agent, task, kind)
+      .generateDeliverable(agent, task, kind, this.config.language)
       .then((res) => {
         const artifact: DeliverableArtifact = {
           id: `art-${randomUUID().slice(0, 8)}`,

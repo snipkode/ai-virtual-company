@@ -89,6 +89,12 @@ test('REST API and WebSocket telemetry endpoints work end-to-end', async () => {
     };
     assert.equal(ctrlData.config.speed, 2);
     assert.equal(ctrlData.config.language, 'id');
+    assert.ok(
+      (ctrlData as unknown as { messages: Array<{ content: string }> }).messages.some(
+        (m) => m.content.includes('Bahasa Indonesia')
+      ),
+      'Expected CEO language switch announcement in Indonesian'
+    );
 
     // 6. Indonesian offline chat reply check
     const idChatRes = await fetch(`${baseUrl}/api/agents/ceo/chat`, {
