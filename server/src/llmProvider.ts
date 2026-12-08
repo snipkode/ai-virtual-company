@@ -276,7 +276,11 @@ export class HybridAiBrain {
     }
 
     const controller = new AbortController();
-    const timeoutMs = isLocal ? 45000 : Math.max(18000, maxTokens > 1000 ? 45000 : 18000);
+    const timeoutMs = isLocal
+      ? maxTokens > 1000
+        ? 120000
+        : 45000
+      : Math.max(18000, maxTokens > 1000 ? 65000 : 18000);
     const timeout = setTimeout(() => controller.abort(), timeoutMs);
     this.activeCalls += 1;
 
@@ -465,82 +469,90 @@ export class HybridAiBrain {
     description: string,
     language: LanguageCode = 'en'
   ): Promise<{
-    source: 'claude_api' | 'ollama_q4' | 'live_llm' | 'offline_scaffold';
-    files: {
-      schemaSql: string;
-      domainMjs: string;
-      serverMjs: string;
-      testMjs: string;
-      indexHtml: string;
-      stylesCss: string;
-      appJs: string;
-    };
+    source: 'claude_api' | 'ollama_q4' | 'live_llm';
+    techStack: 'nodejs' | 'python';
+    files: Record<string, string>;
   } | null> {
     if (this.settings.mode === 'offline_autopilot') return null;
 
     const uiLang = language === 'id' ? 'Bahasa Indonesia' : 'English';
-    const systemPrompt = `You are an autonomous Senior Fullstack Engineering team building a REAL, working web application tailored specifically to the Directive.
-DO NOT return a generic SaaS marketing landing page unless the directive specifically asks for a landing page/marketing site.
-For apps (POS, dashboard, booking, CRM, tracker, calculator, tool, portal, etc.), build an actual working interactive web UI for that exact domain!
-Return ONLY valid JSON with exact string keys:
-- "schemaSql": SQLite DDL schema tailored to the domain
-- "domainMjs": ESM module exporting class AppStore with domain CRUD methods (no external npm deps)
-- "serverMjs": ESM module using only node:http, node:fs, node:path and ./domain.mjs, exporting createProductServer() with /api/health + domain routes and serving index.html, styles.css, app.js
-- "testMjs": ESM test using node:test and node:assert/strict testing createProductServer() on port 0 and closing server cleanly
-- "indexHtml": Complete HTML5 document with <meta name="viewport" ...>, <title>${title}</title>, <link rel="stylesheet" href="./styles.css" />, and <script src="./app.js"></script>
-- "stylesCss": Modern dark/clean responsive CSS (>250 chars)
-- "appJs": Client-side interactive JavaScript using DOM APIs (textContent/createElement, NEVER innerHTML =, NEVER eval()) so all interactive features work immediately in static preview AND with backend.
-Write UI labels in ${uiLang}.`;
+    const preferPython = /\b(python|fastapi|flask|chatbot|llm|ml|ai|nlp|bot|data)\b/i.test(
+      `${title} ${description}`
+    );
+    const stackGuidance = preferPython
+      ? `Use Python 3.12 stdlib (http.server, json, sqlite3, urllib) so it runs in python:3.12-alpine container with ZERO pip install needed. Required files:
+- Dockerfile (FROM python:3.12-alpine, WORKDIR /app, COPY . ., EXPOSE 3000, CMD ["python", "src/server.py"])
+- src/server.py (HTTP server on PORT env default 3000, serving GET / -> index.html, /styles.css, /app.js, GET /api/health, plus domain APIs)
+- tests/test_app.py (unittest.TestCase testing domain logic & health)
+- index.html, styles.css, app.js`
+      : `Use Node.js 22 ESM stdlib (node:http, node:fs, node:path) or Python 3.12 stdlib. Required files:
+- Dockerfile
+- src/server.mjs (exporting createProductServer() serving GET /api/health + domain APIs + static files)
+- tests/app.test.mjs (node:test + node:assert/strict)
+- index.html, styles.css, app.js`;
+
+    const systemPrompt = `You are an autonomous Senior Fullstack Engineering team building a REAL, bespoke, containerized application for the Directive.
+NEVER build a generic SaaS marketing landing page unless explicitly requested. Build the actual interactive application requested (e.g. for a Chatbot MVP: real chat conversation UI, model/persona selector, message history, and live backend /api/chat endpoint).
+${stackGuidance}
+Safety rules: in app.js use textContent/createElement (NEVER innerHTML =, NEVER eval()).
+Write UI text in ${uiLang}.
+Output each file strictly using this delimiter format (no extra commentary outside file blocks):
+===FILE: index.html===
+...content...
+===END_FILE===`;
 
     const userPrompt = `Directive Title: ${title}
 Directive Details: ${description}
 Project Slug: ${slug}
-Build the complete bespoke multi-file application JSON now.`;
+Generate all required project files using ===FILE: <path>=== ... ===END_FILE=== blocks.`;
 
-    const live = await this.callChatCompletion(systemPrompt, userPrompt, 3200, true);
+    const live = await this.callChatCompletion(systemPrompt, userPrompt, 3600, true);
     if (!live) return null;
 
-    try {
-      const match = live.text.match(/\{[\s\S]*\}/);
-      if (!match) return null;
-      const parsed = JSON.parse(match[0]) as Partial<{
-        schemaSql: string;
-        domainMjs: string;
-        serverMjs: string;
-        testMjs: string;
-        indexHtml: string;
-        stylesCss: string;
-        appJs: string;
-      }>;
+    const files = this.parseDelimitedFiles(live.text);
+    const hasHtml =
+      typeof files['index.html'] === 'string' && files['index.html'].includes('<html');
+    const hasCss =
+      typeof files['styles.css'] === 'string' && files['styles.css'].length > 80;
+    const hasJs =
+      typeof files['app.js'] === 'string' && files['app.js'].length > 50;
 
-      if (
-        typeof parsed.indexHtml === 'string' &&
-        parsed.indexHtml.includes('<html') &&
-        typeof parsed.stylesCss === 'string' &&
-        parsed.stylesCss.length > 100 &&
-        typeof parsed.appJs === 'string' &&
-        typeof parsed.domainMjs === 'string' &&
-        typeof parsed.serverMjs === 'string' &&
-        typeof parsed.testMjs === 'string' &&
-        typeof parsed.schemaSql === 'string'
-      ) {
-        return {
-          source: this.settings.mode,
-          files: {
-            schemaSql: parsed.schemaSql,
-            domainMjs: parsed.domainMjs,
-            serverMjs: parsed.serverMjs,
-            testMjs: parsed.testMjs,
-            indexHtml: parsed.indexHtml,
-            stylesCss: parsed.stylesCss,
-            appJs: parsed.appJs,
-          },
-        };
-      }
-      return null;
-    } catch {
+    if (!hasHtml || !hasCss || !hasJs) {
       return null;
     }
+
+    const techStack: 'nodejs' | 'python' =
+      files['src/server.py'] || files['Dockerfile']?.includes('python:')
+        ? 'python'
+        : 'nodejs';
+
+    return {
+      source: this.settings.mode,
+      techStack,
+      files,
+    };
+  }
+
+  private parseDelimitedFiles(rawText: string): Record<string, string> {
+    const out: Record<string, string> = {};
+    const regex = /===FILE:\s*([^\n=]+?)===\s*\r?\n([\s\S]*?)===END_FILE===/g;
+    let match: RegExpExecArray | null;
+    while ((match = regex.exec(rawText)) !== null) {
+      const relPath = match[1]
+        .trim()
+        .replace(/\\/g, '/')
+        .split('/')
+        .filter((s) => s && s !== '.' && s !== '..')
+        .join('/');
+      if (!relPath) continue;
+      let content = match[2].trim();
+      // Strip accidental markdown code fences inside file block
+      content = content
+        .replace(/^```[a-zA-Z0-9_-]*\r?\n/, '')
+        .replace(/\r?\n```$/, '');
+      out[relPath] = content;
+    }
+    return out;
   }
 
   private buildOfflineDeliverable(

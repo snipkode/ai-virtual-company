@@ -284,6 +284,8 @@ export interface RealProjectState {
   slug: string;
   title: string;
   template: 'landing_page' | 'digital_product' | 'fullstack_app';
+  techStack?: 'nodejs' | 'python';
+  codegenStatus?: 'generating' | 'ai_ready' | 'scaffold_ready';
   stage: 'planning' | 'design_copy' | 'building' | 'verifying' | 'pending_deploy' | 'live';
   generationSource?: 'claude_api' | 'ollama_q4' | 'live_llm' | 'offline_scaffold';
   previewUrl: string;

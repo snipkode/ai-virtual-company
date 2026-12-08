@@ -257,9 +257,16 @@ export function RightSidebar({
                         {prj.title}
                       </span>
                       <div className="flex items-center gap-1">
+                        {prj.techStack && (
+                          <span className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[9px] uppercase text-amber-300">
+                            {prj.techStack}
+                          </span>
+                        )}
                         {prj.generationSource && (
                           <span className="rounded bg-indigo-500/20 px-1.5 py-0.5 font-mono text-[9px] uppercase text-indigo-300">
-                            {prj.generationSource.replace('_', ' ')}
+                            {prj.codegenStatus === 'generating'
+                              ? 'AI WRITING...'
+                              : prj.generationSource.replace('_', ' ')}
                           </span>
                         )}
                         <span

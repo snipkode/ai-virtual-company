@@ -160,6 +160,48 @@ test('Board Directive Software Factory builds multi-file app, runs real node --t
     const posHtml = await posHtmlRes.text();
     assert.match(posHtml, /Keranjang & Pembayaran/);
     assert.ok(!posHtml.includes('Interactive Team Savings Calculator'));
+
+    // Verify Chatbot MVP directive builds a Python 3.12 container & passes python unittest
+    const chatRes = await fetch(`${baseUrl}/api/directives`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        title: 'Buatkan Chatbot MVP',
+        description: 'Asisten chat interaktif berbasis Python dengan API /api/chat.',
+        priority: 'high',
+        budgetUsd: 6500,
+        createRealOutput: true,
+      }),
+    });
+    assert.equal(chatRes.status, 201);
+    const chatData = (await chatRes.json()) as {
+      project: { slug: string; previewUrl: string; techStack: string };
+    };
+    assert.equal(chatData.project.techStack, 'python');
+
+    const chatVerify = await fetch(
+      `${baseUrl}/api/projects/${chatData.project.slug}/verify`,
+      { method: 'POST' }
+    );
+    assert.equal(chatVerify.status, 200);
+    const chatVerified = (await chatVerify.json()) as {
+      techStack: string;
+      buildPassed: boolean;
+      qaPassed: boolean;
+      securityPassed: boolean;
+      testSummary: string;
+      files: Array<{ filename: string }>;
+    };
+    assert.equal(chatVerified.techStack, 'python');
+    assert.equal(chatVerified.buildPassed, true);
+    assert.equal(chatVerified.qaPassed, true);
+    assert.equal(chatVerified.securityPassed, true);
+    assert.match(chatVerified.testSummary, /python unittest/);
+    assert.ok(chatVerified.files.some((f) => f.filename === 'src/server.py'));
+    assert.ok(chatVerified.files.some((f) => f.filename === 'tests/test_app.py'));
+
+    const chatHtml = await (await fetch(`${baseUrl}${chatData.project.previewUrl}`)).text();
+    assert.match(chatHtml, /PYTHON CHATBOT MVP/);
   } finally {
     await srv.close();
     rmSync(tmpWorkspace, { recursive: true, force: true });

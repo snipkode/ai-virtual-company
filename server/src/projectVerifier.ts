@@ -21,12 +21,16 @@ export class ProjectSandboxVerifier {
     slug: string
   ): Promise<VerificationResult> {
     const files = this.collectFiles(projectDir);
+    const pyFiles = files.filter((f) => f.endsWith('.py'));
     const jsFiles = files.filter(
       (f) => f.endsWith('.js') || f.endsWith('.mjs')
     );
+    const isPythonProject =
+      files.includes('src/server.py') || pyFiles.some((f) => f.startsWith('src/'));
 
-    // 1. Real Node syntax check (`node --check`) on every generated JS/MJS module
+    // 1. Real Syntax Check (`node --check` and/or `python -m py_compile`)
     const syntaxResults: Array<{ file: string; ok: boolean; err?: string }> = [];
+
     for (const relPath of jsFiles) {
       try {
         await execFileAsync(process.execPath, ['--check', join(projectDir, relPath)], {
@@ -41,20 +45,57 @@ export class ProjectSandboxVerifier {
         });
       }
     }
+
+    const pyCmd = process.platform === 'win32' ? 'python' : 'python3';
+    for (const relPath of pyFiles) {
+      try {
+        await execFileAsync(pyCmd, ['-m', 'py_compile', join(projectDir, relPath)], {
+          timeout: 5000,
+        });
+        syntaxResults.push({ file: relPath, ok: true });
+      } catch (err) {
+        syntaxResults.push({
+          file: relPath,
+          ok: false,
+          err: err instanceof Error ? err.message : 'Python syntax error',
+        });
+      }
+    }
+
     const buildPassed =
       syntaxResults.length > 0 && syntaxResults.every((r) => r.ok);
 
-    // 2. Real automated test execution (`node --test`) against generated project tests
-    const testFiles = files.filter((f) => f.endsWith('.test.mjs'));
+    // 2. Real Automated Test Execution (`python -m unittest` or `node --test`)
+    const pyTests = files.filter((f) => f.endsWith('.py') && f.includes('test'));
+    const jsTests = files.filter((f) => f.endsWith('.test.mjs'));
     let testPassed = false;
     let testSummary = 'No test files found';
     let testStdout = '';
 
-    if (testFiles.length > 0 && buildPassed) {
+    if (isPythonProject && pyTests.length > 0 && buildPassed) {
+      try {
+        const { stdout, stderr } = await execFileAsync(
+          pyCmd,
+          ['-m', 'unittest', 'discover', '-s', 'tests', '-p', '*test*.py'],
+          {
+            cwd: projectDir,
+            timeout: 12000,
+          }
+        );
+        testStdout = (stderr || stdout || '').trim();
+        testPassed = true;
+        const ranMatch = testStdout.match(/Ran\s+(\d+)\s+test/i);
+        testSummary = `${ranMatch?.[1] ?? '1+'} passed, 0 failed (python unittest)`;
+      } catch (err) {
+        testPassed = false;
+        testStdout = err instanceof Error ? err.message.slice(0, 500) : String(err);
+        testSummary = 'python unittest failed';
+      }
+    } else if (jsTests.length > 0 && buildPassed) {
       try {
         const { stdout, stderr } = await execFileAsync(
           process.execPath,
-          ['--test', ...testFiles.map((tf) => join(projectDir, tf))],
+          ['--test', ...jsTests.map((tf) => join(projectDir, tf))],
           {
             cwd: projectDir,
             timeout: 12000,
@@ -64,18 +105,15 @@ export class ProjectSandboxVerifier {
         testPassed = true;
         const passMatch = testStdout.match(/pass\s+(\d+)/i);
         const failMatch = testStdout.match(/fail\s+(\d+)/i);
-        const pCount = passMatch?.[1] ?? '1+';
-        const fCount = failMatch?.[1] ?? '0';
-        testSummary = `${pCount} passed, ${fCount} failed (node --test)`;
+        testSummary = `${passMatch?.[1] ?? '1+'} passed, ${failMatch?.[1] ?? '0'} failed (node --test)`;
       } catch (err) {
         testPassed = false;
-        const msg = err instanceof Error ? err.message : String(err);
-        testStdout = msg.slice(0, 500);
+        testStdout = err instanceof Error ? err.message.slice(0, 500) : String(err);
         testSummary = 'node --test failed';
       }
     }
 
-    // 3. Static HTML/CSS/DOM checks (app-agnostic for any web product or landing page)
+    // 3. Static HTML/CSS/DOM checks (app-agnostic)
     const html = this.safeRead(join(projectDir, 'index.html'));
     const css = this.safeRead(join(projectDir, 'styles.css'));
     const js = this.safeRead(join(projectDir, 'app.js'));
@@ -105,15 +143,16 @@ export class ProjectSandboxVerifier {
     const securityPassed = findings.length === 0;
 
     const reviewReport = `# Automated Code Review (${slug})
-- **Files Inspected**: ${files.length} files (${jsFiles.length} JS/MJS modules)
-- **Syntax Check (\`node --check\`)**:
+- **Stack**: ${isPythonProject ? 'Python 3.12 + Web' : 'Node.js 22 + Web'}
+- **Files Inspected**: ${files.length} files (${jsFiles.length} JS/MJS, ${pyFiles.length} Python)
+- **Syntax Check**:
 ${syntaxResults.map((r) => `  - \`${r.file}\`: **${r.ok ? 'PASS' : `FAIL (${r.err})`}**`).join('\n')}
 - **Verdict**: **${buildPassed ? 'APPROVED' : 'NEEDS REVISION'}**
 `;
 
     const qaReport = `# Real Automated QA & Test Verification (${slug})
 - **Build / Syntax Gate**: **${buildPassed ? 'PASS' : 'FAIL'}**
-- **Test Runner (\`node --test\`)**: **${testPassed ? 'PASS' : 'FAIL'}** (${testSummary})
+- **Test Runner**: **${testPassed ? 'PASS' : 'FAIL'}** (${testSummary})
 - **HTML Viewport & Title Valid**: **${hasViewport && hasTitle ? 'PASS' : 'FAIL'}**
 - **Interactive Client JS & Stylesheet**: **${hasInteractiveApp && hasCss ? 'PASS' : 'FAIL'}**
 
@@ -149,6 +188,7 @@ ${findings.map((f) => `- Flagged: \`${f}\``).join('\n')}
       const rel = prefix ? `${prefix}/${entry}` : entry;
       const st = statSync(full);
       if (st.isDirectory()) {
+        if (entry === '__pycache__') continue;
         out.push(...this.collectFiles(full, rel));
       } else {
         out.push(rel);
