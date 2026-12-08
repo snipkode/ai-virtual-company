@@ -1,28 +1,72 @@
 import type {
   AgentRuntimeState,
   DeliverableArtifact,
+  LlmBrainMode,
   LlmConfigStatus,
   WorkTask,
 } from '../../shared/types.js';
 
 interface LlmRuntimeSettings {
+  mode: LlmBrainMode;
   apiKey: string;
   baseUrl: string;
   model: string;
 }
 
+export interface OllamaModelInfo {
+  name: string;
+  sizeBytes: number;
+  quantization: string;
+  parameterSize: string;
+}
+
 export class HybridAiBrain {
   private settings: LlmRuntimeSettings;
+  private activeCalls = 0;
+  private readonly maxConcurrentCalls = 2;
 
   constructor(initial?: Partial<LlmRuntimeSettings>) {
+    const baseUrl = (
+      initial?.baseUrl?.trim() || 'http://localhost:11434/v1'
+    ).replace(/\/+$/, '');
+    const apiKey = initial?.apiKey?.trim() ?? '';
+    const model = initial?.model?.trim() || 'qwen2.5-coder:3b';
+
+    let mode: LlmBrainMode = initial?.mode ?? 'ollama_q4';
+    if (!initial?.mode) {
+      if (apiKey && !this.isLocalUrl(baseUrl)) {
+        mode = 'live_llm';
+      } else {
+        mode = 'ollama_q4';
+      }
+    }
+
     this.settings = {
-      apiKey: initial?.apiKey?.trim() ?? '',
-      baseUrl: (initial?.baseUrl?.trim() || 'https://api.openai.com/v1').replace(/\/+$/, ''),
-      model: initial?.model?.trim() || 'gpt-4o-mini',
+      mode,
+      apiKey,
+      baseUrl,
+      model,
     };
   }
 
+  private isLocalUrl(url: string): boolean {
+    try {
+      const parsed = new URL(url);
+      return (
+        parsed.hostname === 'localhost' ||
+        parsed.hostname === '127.0.0.1' ||
+        parsed.hostname === 'host.docker.internal' ||
+        parsed.hostname === 'ollama'
+      );
+    } catch {
+      return false;
+    }
+  }
+
   public updateSettings(next: Partial<LlmRuntimeSettings>): LlmConfigStatus {
+    if (next.mode) {
+      this.settings.mode = next.mode;
+    }
     if (next.apiKey !== undefined) {
       this.settings.apiKey = next.apiKey.trim();
     }
@@ -36,32 +80,89 @@ export class HybridAiBrain {
   }
 
   public getStatus(): LlmConfigStatus {
-    const configured = Boolean(this.settings.apiKey);
+    const configured =
+      this.settings.mode === 'ollama_q4' ||
+      (this.settings.mode === 'live_llm' &&
+        (Boolean(this.settings.apiKey) || this.isLocalUrl(this.settings.baseUrl)));
+
     return {
       configured,
       providerUrl: this.settings.baseUrl,
       model: this.settings.model,
-      mode: configured ? 'live_llm' : 'offline_autopilot',
+      mode: this.settings.mode,
     };
+  }
+
+  public async listOllamaModels(): Promise<{
+    reachable: boolean;
+    models: OllamaModelInfo[];
+  }> {
+    try {
+      const origin = new URL(this.settings.baseUrl).origin;
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 3000);
+      try {
+        const res = await fetch(`${origin}/api/tags`, {
+          signal: controller.signal,
+        });
+        if (!res.ok) return { reachable: false, models: [] };
+        const data = (await res.json()) as {
+          models?: Array<{
+            name: string;
+            size?: number;
+            details?: {
+              quantization_level?: string;
+              parameter_size?: string;
+            };
+          }>;
+        };
+        const models = (data.models ?? []).map((m) => ({
+          name: m.name,
+          sizeBytes: m.size ?? 0,
+          quantization: m.details?.quantization_level ?? 'Q4',
+          parameterSize: m.details?.parameter_size ?? '',
+        }));
+        return { reachable: true, models };
+      } finally {
+        clearTimeout(timeout);
+      }
+    } catch {
+      return { reachable: false, models: [] };
+    }
   }
 
   private async callChatCompletion(
     systemPrompt: string,
     userPrompt: string,
-    maxTokens = 320
+    maxTokens = 320,
+    isInteractive = false
   ): Promise<{ text: string; tokens: number } | null> {
-    if (!this.settings.apiKey) return null;
+    if (this.settings.mode === 'offline_autopilot') return null;
+
+    const isLocal = this.isLocalUrl(this.settings.baseUrl);
+    if (!this.settings.apiKey && !isLocal) return null;
+
+    // Prevent background task bursts from saturating local Ollama inference
+    if (!isInteractive && this.activeCalls >= this.maxConcurrentCalls) {
+      return null;
+    }
 
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 14000);
+    const timeoutMs = isLocal ? 45000 : 15000;
+    const timeout = setTimeout(() => controller.abort(), timeoutMs);
+    this.activeCalls += 1;
 
     try {
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+      };
+      if (this.settings.apiKey || isLocal) {
+        headers.Authorization = `Bearer ${this.settings.apiKey || 'ollama'}`;
+      }
+
       const response = await fetch(`${this.settings.baseUrl}/chat/completions`, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${this.settings.apiKey}`,
-        },
+        headers,
         body: JSON.stringify({
           model: this.settings.model,
           messages: [
@@ -69,7 +170,8 @@ export class HybridAiBrain {
             { role: 'user', content: userPrompt },
           ],
           max_tokens: maxTokens,
-          temperature: 0.5,
+          temperature: 0.45,
+          stream: false,
         }),
         signal: controller.signal,
       });
@@ -89,6 +191,7 @@ export class HybridAiBrain {
       return null;
     } finally {
       clearTimeout(timeout);
+      this.activeCalls = Math.max(0, this.activeCalls - 1);
     }
   }
 
@@ -100,7 +203,8 @@ export class HybridAiBrain {
     const live = await this.callChatCompletion(
       `You are ${agent.name}, ${agent.title} in an autonomous AI Virtual Company. Responsibilities: ${agent.responsibilities.join('; ')}. Produce a concise, concrete production-grade ${kind} artifact.`,
       `Task: ${task.title}\nDomain: ${task.domain}\nDetails: ${task.description}`,
-      280
+      280,
+      false
     );
 
     if (live) {
@@ -118,20 +222,22 @@ export class HybridAiBrain {
     agent: AgentRuntimeState,
     userMessage: string,
     companyContext: string
-  ): Promise<{ reply: string; tokens: number }> {
+  ): Promise<{ reply: string; tokens: number; source: 'llm' | 'fallback' }> {
     const live = await this.callChatCompletion(
       `You are ${agent.name}, the ${agent.title} (${agent.department} department) inside an AI Virtual Company monitored via office CCTV. Stay in character, be practical and concise (2-4 sentences). Responsibilities: ${agent.responsibilities.join('; ')}. Company snapshot: ${companyContext}`,
       userMessage,
-      220
+      220,
+      true
     );
 
     if (live) {
-      return { reply: live.text, tokens: live.tokens };
+      return { reply: live.text, tokens: live.tokens, source: 'llm' };
     }
 
     return {
       reply: this.buildOfflineReply(agent, userMessage, companyContext),
       tokens: 95,
+      source: 'fallback',
     };
   }
 

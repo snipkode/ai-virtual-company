@@ -4,7 +4,7 @@ import { resolve } from 'node:path';
 import cors from 'cors';
 import express from 'express';
 import { WebSocket, WebSocketServer } from 'ws';
-import type { TaskPriority, WsServerEvent } from '../../shared/types.js';
+import type { LlmBrainMode, TaskPriority, WsServerEvent } from '../../shared/types.js';
 import { CompanyDatabase } from './database.js';
 import { HybridAiBrain } from './llmProvider.js';
 import { CompanySimulation } from './simulation.js';
@@ -13,6 +13,7 @@ export interface ServerOptions {
   dbPath: string;
   tickMs?: number;
   requireHumanBoardApproval?: boolean;
+  llmMode?: LlmBrainMode;
   llmApiKey?: string;
   llmBaseUrl?: string;
   llmModel?: string;
@@ -51,6 +52,7 @@ export function createVirtualCompanyServer(
 
   const db = new CompanyDatabase(options.dbPath);
   const brain = new HybridAiBrain({
+    mode: options.llmMode,
     apiKey: options.llmApiKey,
     baseUrl: options.llmBaseUrl,
     model: options.llmModel,
@@ -153,8 +155,14 @@ export function createVirtualCompanyServer(
     res.json(snapshot);
   });
 
+  app.get('/api/settings/llm/models', async (_req, res) => {
+    const info = await brain.listOllamaModels();
+    res.json(info);
+  });
+
   app.post('/api/settings/llm', (req, res) => {
     const body = (req.body ?? {}) as {
+      mode?: LlmBrainMode;
       apiKey?: string;
       baseUrl?: string;
       model?: string;

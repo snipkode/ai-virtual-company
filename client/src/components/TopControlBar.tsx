@@ -162,14 +162,20 @@ export function TopControlBar({
         <button
           onClick={onOpenLlmModal}
           className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium transition cursor-pointer ${
-            llmStatus.configured
-              ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-300'
-              : 'border-slate-700 bg-slate-900 text-slate-300 hover:border-slate-600'
+            llmStatus.mode === 'ollama_q4'
+              ? 'border-emerald-500/60 bg-emerald-500/15 text-emerald-300'
+              : llmStatus.mode === 'live_llm'
+                ? 'border-cyan-500/50 bg-cyan-500/15 text-cyan-300'
+                : 'border-slate-700 bg-slate-900 text-slate-300 hover:border-slate-600'
           }`}
-          title="Configure external OpenAI-compatible LLM or Offline Autopilot"
+          title={`AI Brain: ${llmStatus.mode} (${llmStatus.model})`}
         >
           <Cpu className="h-3.5 w-3.5" />
-          {llmStatus.configured ? 'Live LLM' : 'Offline AI'}
+          {llmStatus.mode === 'ollama_q4'
+            ? `Ollama Q4 · ${llmStatus.model}`
+            : llmStatus.mode === 'live_llm'
+              ? 'Live LLM'
+              : 'Offline Rules'}
         </button>
 
         {/* Issue Directive */}

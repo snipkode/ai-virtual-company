@@ -6,7 +6,7 @@ import { CompanySimulation } from '../src/simulation.js';
 
 test('CompanySimulation progresses directives, walks agents, and gates deployments', async () => {
   const db = new CompanyDatabase(':memory:');
-  const brain = new HybridAiBrain();
+  const brain = new HybridAiBrain({ mode: 'offline_autopilot' });
   const events: string[] = [];
 
   const sim = new CompanySimulation(

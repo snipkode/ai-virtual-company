@@ -191,11 +191,13 @@ export interface CctvCameraPreset {
   fov: number;
 }
 
+export type LlmBrainMode = 'ollama_q4' | 'live_llm' | 'offline_autopilot';
+
 export interface LlmConfigStatus {
   configured: boolean;
   providerUrl: string;
   model: string;
-  mode: 'live_llm' | 'offline_autopilot';
+  mode: LlmBrainMode;
 }
 
 export interface SimulationConfig {

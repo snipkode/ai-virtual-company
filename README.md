@@ -17,9 +17,10 @@ A production-ready full-stack autonomous AI company simulation with a **3D Offli
   - Board Directives automatically decompose into Product, Architecture, UX, Database, Backend, Frontend, Marketing, and Finance tasks.
   - Engineering deliverables progress through **Implementation → Code Review → QA & Security Audit → Board/Executive Approval Gate → DevOps Server Room Deployment**.
   - Agents physically walk along A* pathfinding routes between desks, the Glass Boardroom, the Data Center Server Room, and the Coffee Lounge.
-- **Hybrid AI Brain (Offline Zero-Config + Live LLM)**
-  - Works 100% offline out-of-the-box with deterministic domain deliverable generation and interactive chat.
-  - Optionally connect any OpenAI-compatible endpoint (OpenAI, OpenRouter, Groq, Gemini OpenAI compat, Ollama) via `.env` or the **Offline AI / Live LLM** button in the top bar.
+- **Hybrid AI Brain (Local Ollama Q4 + Offline Fallback + Live LLM)**
+  - Configured out-of-the-box on branch `feat/ollama-q4` for **local Ollama Q4 models** (`http://localhost:11434/v1`, default `qwen2.5-coder:3b` Q4_K_M — also supports `qwen2.5-coder:7b`, `qwen3-vl:2b-q4_k_m`, or `gemma3-1b-iq4xs:latest`).
+  - Automatically detects installed Ollama models via `/api/settings/llm/models` in the **Ollama Q4** modal and requires **no API key** for `localhost`.
+  - Gracefully falls back to deterministic offline deliverables/chat if Ollama is stopped.
 
 ## Quick Start (Development)
 

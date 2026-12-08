@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import type {
   CompanyStateSnapshot,
+  LlmBrainMode,
   TaskPriority,
   WorkTask,
   WsServerEvent,
@@ -182,6 +183,7 @@ export function App() {
   };
 
   const handleSaveLlm = async (data: {
+    mode: LlmBrainMode;
     apiKey: string;
     baseUrl: string;
     model: string;

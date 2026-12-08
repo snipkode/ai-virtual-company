@@ -9,6 +9,9 @@ test('REST API and WebSocket telemetry endpoints work end-to-end', async () => {
     dbPath: ':memory:',
     tickMs: 100,
     requireHumanBoardApproval: true,
+    llmMode: 'ollama_q4',
+    llmBaseUrl: 'http://localhost:11434/v1',
+    llmModel: 'qwen2.5-coder:3b',
   });
 
   await new Promise<void>((resolve) => srv.httpServer.listen(0, resolve));
@@ -21,7 +24,21 @@ test('REST API and WebSocket telemetry endpoints work end-to-end', async () => {
     assert.equal(healthRes.status, 200);
     const health = (await healthRes.json()) as { ok: boolean; llmMode: string };
     assert.equal(health.ok, true);
-    assert.equal(health.llmMode, 'offline_autopilot');
+    assert.equal(health.llmMode, 'ollama_q4');
+
+    // 1b. Switch brain settings cleanly between ollama_q4 and offline_autopilot
+    const llmUpdateRes = await fetch(`${baseUrl}/api/settings/llm`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        mode: 'offline_autopilot',
+        model: 'qwen2.5-coder:3b',
+      }),
+    });
+    assert.equal(llmUpdateRes.status, 200);
+    const llmStatus = (await llmUpdateRes.json()) as { mode: string; model: string };
+    assert.equal(llmStatus.mode, 'offline_autopilot');
+    assert.equal(llmStatus.model, 'qwen2.5-coder:3b');
 
     // 2. WebSocket initial snapshot
     const wsSnapshot = await new Promise<{ type: string }>((resolve, reject) => {

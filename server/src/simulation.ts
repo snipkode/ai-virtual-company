@@ -438,7 +438,7 @@ export class CompanySimulation {
   public async chatWithAgent(
     agentId: string,
     userMessage: string
-  ): Promise<{ agent: AgentRuntimeState; reply: string } | null> {
+  ): Promise<{ agent: AgentRuntimeState; reply: string; source: 'llm' | 'fallback' } | null> {
     const agent = this.agents.find((a) => a.id === agentId);
     if (!agent) return null;
 
@@ -446,7 +446,7 @@ export class CompanySimulation {
     const context = `Active tasks: ${activeTasks}, Completed: ${this.kpis.completedTasksCount}, Cash: $${Math.round(this.financials.cashBalanceUsd).toLocaleString()}, Monthly Rev: $${Math.round(this.financials.monthlyRevenueUsd).toLocaleString()}.`;
 
     this.postMessage('board_user', agent.id, 'direct', userMessage);
-    const { reply, tokens } = await this.brain.generateAgentReply(
+    const { reply, tokens, source } = await this.brain.generateAgentReply(
       agent,
       userMessage,
       context
@@ -457,7 +457,7 @@ export class CompanySimulation {
 
     this.postMessage(agent.id, 'board_user', 'direct', reply);
     this.persist();
-    return { agent: { ...agent }, reply };
+    return { agent: { ...agent }, reply, source };
   }
 
   public step(baseDtSeconds: number): void {
