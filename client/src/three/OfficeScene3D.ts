@@ -13,10 +13,17 @@ interface CharacterRig {
   id: string;
   root: THREE.Group;
   bodyGroup: THREE.Group;
+  torsoGroup: THREE.Group;
+  headGroup: THREE.Group;
   leftLeg: THREE.Group;
   rightLeg: THREE.Group;
+  leftKnee: THREE.Group;
+  rightKnee: THREE.Group;
   leftArm: THREE.Group;
   rightArm: THREE.Group;
+  leftElbow: THREE.Group;
+  rightElbow: THREE.Group;
+  coffeeCup: THREE.Group;
   statusRing: THREE.Mesh;
   monitorScreens: THREE.Mesh[];
   labelSprite: THREE.Sprite;
@@ -505,7 +512,33 @@ export class OfficeScene3D {
   }
 
   private buildCharacters(): void {
-    for (const bp of COMPANY_ROSTER) {
+    const femaleHairIds = new Set([
+      'ceo',
+      'cto',
+      'cmo',
+      'frontend',
+      'fullstack',
+      'uiux',
+      'devops',
+      'security',
+      'biz_analyst',
+      'digital_marketer',
+      'support_lead',
+    ]);
+    const glassesIds = new Set([
+      'cto',
+      'cfo',
+      'architect',
+      'code_reviewer',
+      'bi_finance',
+      'security',
+    ]);
+
+    for (let idx = 0; idx < COMPANY_ROSTER.length; idx++) {
+      const bp = COMPANY_ROSTER[idx];
+      const isFemale = femaleHairIds.has(bp.id);
+      const hasGlasses = glassesIds.has(bp.id);
+
       const monitorScreens = this.createDeskForAgent(
         bp.deskPos.x,
         bp.deskPos.z,
@@ -518,7 +551,7 @@ export class OfficeScene3D {
       root.rotation.y = bp.deskFacing;
 
       const statusRing = new THREE.Mesh(
-        new THREE.RingGeometry(0.32, 0.42, 24),
+        new THREE.RingGeometry(0.32, 0.42, 28),
         new THREE.MeshBasicMaterial({
           color: ACTIVITY_COLORS.idle,
           side: THREE.DoubleSide,
@@ -533,87 +566,362 @@ export class OfficeScene3D {
       const bodyGroup = new THREE.Group();
       root.add(bodyGroup);
 
-      const pantsMat = new THREE.MeshStandardMaterial({ color: '#0f172a', roughness: 0.8 });
-      const shirtMat = new THREE.MeshStandardMaterial({ color: bp.shirtColor, roughness: 0.65 });
-      const skinMat = new THREE.MeshStandardMaterial({ color: bp.skinColor, roughness: 0.6 });
-      const hairMat = new THREE.MeshStandardMaterial({ color: bp.hairColor, roughness: 0.75 });
+      const pantsMat = new THREE.MeshStandardMaterial({
+        color: '#111827',
+        roughness: 0.78,
+        metalness: 0.05,
+      });
+      const shoeMat = new THREE.MeshStandardMaterial({
+        color: '#09090b',
+        roughness: 0.35,
+        metalness: 0.25,
+      });
+      const jacketMat = new THREE.MeshStandardMaterial({
+        color: bp.shirtColor,
+        roughness: 0.68,
+        metalness: 0.06,
+      });
+      const innerShirtMat = new THREE.MeshStandardMaterial({
+        color: '#f1f5f9',
+        roughness: 0.55,
+      });
+      const skinMat = new THREE.MeshStandardMaterial({
+        color: bp.skinColor,
+        roughness: 0.52,
+        metalness: 0.02,
+      });
+      const hairMat = new THREE.MeshStandardMaterial({
+        color: bp.hairColor,
+        roughness: 0.7,
+        metalness: 0.08,
+      });
       const accentMat = new THREE.MeshStandardMaterial({
         color: bp.accentColor,
         emissive: bp.accentColor,
-        emissiveIntensity: 0.25,
+        emissiveIntensity: 0.22,
+        roughness: 0.35,
+      });
+      const metalMat = new THREE.MeshStandardMaterial({
+        color: '#cbd5e1',
+        metalness: 0.85,
+        roughness: 0.2,
       });
 
-      // Legs
+      const registerPick = (mesh: THREE.Object3D) => {
+        mesh.userData.agentId = bp.id;
+        this.pickMeshes.push(mesh);
+      };
+
+      // Articulated Legs (Hip -> Thigh -> Knee -> Calf -> Shoe)
       const makeLeg = (offsetX: number) => {
-        const pivot = new THREE.Group();
-        pivot.position.set(offsetX, 0.65, 0);
-        const legMesh = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.62, 0.16), pantsMat);
-        legMesh.position.y = -0.31;
-        legMesh.castShadow = true;
-        legMesh.userData.agentId = bp.id;
-        this.pickMeshes.push(legMesh);
-        pivot.add(legMesh);
-        return pivot;
+        const hipPivot = new THREE.Group();
+        hipPivot.position.set(offsetX, 0.76, 0);
+
+        const thigh = new THREE.Mesh(
+          new THREE.CapsuleGeometry(0.072, 0.24, 6, 12),
+          pantsMat
+        );
+        thigh.position.y = -0.18;
+        thigh.castShadow = true;
+        registerPick(thigh);
+        hipPivot.add(thigh);
+
+        const kneePivot = new THREE.Group();
+        kneePivot.position.set(0, -0.37, 0);
+        hipPivot.add(kneePivot);
+
+        const calf = new THREE.Mesh(
+          new THREE.CapsuleGeometry(0.058, 0.25, 6, 12),
+          pantsMat
+        );
+        calf.position.y = -0.17;
+        calf.castShadow = true;
+        registerPick(calf);
+        kneePivot.add(calf);
+
+        const shoe = new THREE.Mesh(
+          new THREE.CapsuleGeometry(0.052, 0.1, 6, 10),
+          shoeMat
+        );
+        shoe.rotation.x = Math.PI / 2;
+        shoe.position.set(0, -0.36, 0.045);
+        shoe.scale.set(1.05, 1.0, 0.75);
+        shoe.castShadow = true;
+        kneePivot.add(shoe);
+
+        return { hipPivot, kneePivot };
       };
-      const leftLeg = makeLeg(-0.1);
-      const rightLeg = makeLeg(0.1);
-      bodyGroup.add(leftLeg, rightLeg);
+      const leftLegParts = makeLeg(-0.095);
+      const rightLegParts = makeLeg(0.095);
+      bodyGroup.add(leftLegParts.hipPivot, rightLegParts.hipPivot);
 
-      // Torso
-      const torso = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.56, 0.24), shirtMat);
-      torso.position.y = 0.94;
-      torso.castShadow = true;
-      torso.userData.agentId = bp.id;
-      this.pickMeshes.push(torso);
-      bodyGroup.add(torso);
+      // Pelvis / Belt
+      const pelvis = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.165, 0.16, 0.12, 16),
+        pantsMat
+      );
+      pelvis.position.y = 0.79;
+      pelvis.scale.set(1.12, 1, 0.76);
+      pelvis.castShadow = true;
+      registerPick(pelvis);
+      bodyGroup.add(pelvis);
 
-      // Role Accent Lanyard / Tie
-      const tie = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.36, 0.03), accentMat);
-      tie.position.set(0, 0.95, 0.13);
-      bodyGroup.add(tie);
+      const belt = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.168, 0.168, 0.035, 16),
+        shoeMat
+      );
+      belt.position.y = 0.84;
+      belt.scale.set(1.12, 1, 0.77);
+      bodyGroup.add(belt);
 
-      // Arms
+      const buckle = new THREE.Mesh(
+        new THREE.BoxGeometry(0.055, 0.038, 0.02),
+        metalMat
+      );
+      buckle.position.set(0, 0.84, 0.13);
+      bodyGroup.add(buckle);
+
+      // Torso Group (allows natural stride twist & leaning)
+      const torsoGroup = new THREE.Group();
+      torsoGroup.position.set(0, 0.85, 0);
+      bodyGroup.add(torsoGroup);
+
+      // Sculpted Tapered Blazer Torso
+      const chest = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.205, 0.162, 0.48, 18),
+        jacketMat
+      );
+      chest.position.y = 0.25;
+      chest.scale.set(1.08, 1, 0.68);
+      chest.castShadow = true;
+      registerPick(chest);
+      torsoGroup.add(chest);
+
+      // Crisp Inner Dress Shirt V-Front
+      const shirtInsert = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.085, 0.035, 0.25, 10),
+        innerShirtMat
+      );
+      shirtInsert.position.set(0, 0.36, 0.095);
+      shirtInsert.scale.set(1.1, 1, 0.45);
+      torsoGroup.add(shirtInsert);
+
+      // Role Accent Tie / Lanyard + ID Card
+      const tie = new THREE.Mesh(
+        new THREE.ConeGeometry(0.032, 0.27, 4),
+        accentMat
+      );
+      tie.rotation.z = Math.PI;
+      tie.position.set(0, 0.3, 0.125);
+      tie.scale.set(1, 1, 0.4);
+      torsoGroup.add(tie);
+
+      const idBadge = new THREE.Mesh(
+        new THREE.BoxGeometry(0.06, 0.08, 0.012),
+        innerShirtMat
+      );
+      idBadge.position.set(0.1, 0.24, 0.125);
+      torsoGroup.add(idBadge);
+
+      // Articulated Arms (Shoulder Cap -> Upper Arm -> Elbow -> Forearm -> Hand)
       const makeArm = (offsetX: number) => {
-        const pivot = new THREE.Group();
-        pivot.position.set(offsetX, 1.18, 0);
-        const sleeve = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.46, 0.13), shirtMat);
-        sleeve.position.y = -0.22;
-        sleeve.castShadow = true;
-        sleeve.userData.agentId = bp.id;
-        this.pickMeshes.push(sleeve);
-        pivot.add(sleeve);
+        const shoulderPivot = new THREE.Group();
+        shoulderPivot.position.set(offsetX, 0.46, 0);
 
-        const hand = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.1, 0.1), skinMat);
-        hand.position.y = -0.46;
-        pivot.add(hand);
-        return pivot;
+        const shoulderCap = new THREE.Mesh(
+          new THREE.SphereGeometry(0.068, 12, 10),
+          jacketMat
+        );
+        shoulderPivot.add(shoulderCap);
+
+        const upperArm = new THREE.Mesh(
+          new THREE.CapsuleGeometry(0.052, 0.18, 6, 10),
+          jacketMat
+        );
+        upperArm.position.y = -0.13;
+        upperArm.castShadow = true;
+        registerPick(upperArm);
+        shoulderPivot.add(upperArm);
+
+        const elbowPivot = new THREE.Group();
+        elbowPivot.position.set(0, -0.25, 0);
+        shoulderPivot.add(elbowPivot);
+
+        const forearm = new THREE.Mesh(
+          new THREE.CapsuleGeometry(0.044, 0.17, 6, 10),
+          jacketMat
+        );
+        forearm.position.y = -0.11;
+        forearm.castShadow = true;
+        registerPick(forearm);
+        elbowPivot.add(forearm);
+
+        const hand = new THREE.Mesh(
+          new THREE.SphereGeometry(0.042, 10, 10),
+          skinMat
+        );
+        hand.position.y = -0.23;
+        hand.scale.set(0.9, 1.2, 0.75);
+        elbowPivot.add(hand);
+
+        return { shoulderPivot, elbowPivot };
       };
-      const leftArm = makeArm(-0.28);
-      const rightArm = makeArm(0.28);
-      bodyGroup.add(leftArm, rightArm);
 
-      // Head + Hair
-      const head = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.28, 0.28), skinMat);
-      head.position.y = 1.4;
-      head.castShadow = true;
-      head.userData.agentId = bp.id;
-      this.pickMeshes.push(head);
-      bodyGroup.add(head);
+      const leftArmParts = makeArm(-0.245);
+      const rightArmParts = makeArm(0.245);
+      torsoGroup.add(leftArmParts.shoulderPivot, rightArmParts.shoulderPivot);
 
-      const hair = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.1, 0.3), hairMat);
-      hair.position.y = 1.54;
-      bodyGroup.add(hair);
+      // Coffee Cup attached to Right Hand (shown during coffee breaks)
+      const coffeeCup = new THREE.Group();
+      coffeeCup.position.set(0, -0.24, 0.05);
+      const mug = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.036, 0.03, 0.075, 10),
+        innerShirtMat
+      );
+      coffeeCup.add(mug);
+      coffeeCup.visible = false;
+      rightArmParts.elbowPivot.add(coffeeCup);
+
+      // Neck & Sculpted Head Group
+      const neck = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.052, 0.06, 0.09, 12),
+        skinMat
+      );
+      neck.position.set(0, 0.52, 0);
+      torsoGroup.add(neck);
+
+      const headGroup = new THREE.Group();
+      headGroup.position.set(0, 0.66, 0);
+      torsoGroup.add(headGroup);
+
+      const skull = new THREE.Mesh(
+        new THREE.SphereGeometry(0.138, 18, 16),
+        skinMat
+      );
+      skull.scale.set(0.92, 1.07, 0.96);
+      skull.castShadow = true;
+      registerPick(skull);
+      headGroup.add(skull);
+
+      // Ears & Nose
+      for (const side of [-1, 1]) {
+        const ear = new THREE.Mesh(
+          new THREE.SphereGeometry(0.026, 8, 8),
+          skinMat
+        );
+        ear.position.set(side * 0.125, -0.01, -0.005);
+        ear.scale.set(0.55, 1.1, 0.75);
+        headGroup.add(ear);
+      }
+      const nose = new THREE.Mesh(
+        new THREE.ConeGeometry(0.018, 0.045, 6),
+        skinMat
+      );
+      nose.rotation.x = Math.PI * 0.42;
+      nose.position.set(0, -0.015, 0.136);
+      headGroup.add(nose);
+
+      // Expressive Eyes & Brows
+      const eyeWhiteMat = new THREE.MeshBasicMaterial({ color: '#f8fafc' });
+      const pupilMat = new THREE.MeshBasicMaterial({ color: '#0f172a' });
+      for (const side of [-1, 1]) {
+        const eye = new THREE.Mesh(
+          new THREE.SphereGeometry(0.019, 8, 8),
+          eyeWhiteMat
+        );
+        eye.position.set(side * 0.044, 0.018, 0.118);
+        eye.scale.set(1.0, 0.85, 0.55);
+        headGroup.add(eye);
+
+        const pupil = new THREE.Mesh(
+          new THREE.SphereGeometry(0.01, 8, 8),
+          pupilMat
+        );
+        pupil.position.set(side * 0.044, 0.018, 0.126);
+        headGroup.add(pupil);
+
+        const brow = new THREE.Mesh(
+          new THREE.BoxGeometry(0.036, 0.008, 0.01),
+          hairMat
+        );
+        brow.position.set(side * 0.044, 0.045, 0.122);
+        brow.rotation.z = side * -0.08;
+        headGroup.add(brow);
+      }
+
+      // Glasses for select specialists
+      if (hasGlasses) {
+        const glassMat = new THREE.MeshStandardMaterial({
+          color: '#0f172a',
+          metalness: 0.85,
+          roughness: 0.2,
+        });
+        for (const side of [-1, 1]) {
+          const rim = new THREE.Mesh(
+            new THREE.TorusGeometry(0.028, 0.004, 6, 16),
+            glassMat
+          );
+          rim.position.set(side * 0.044, 0.018, 0.134);
+          headGroup.add(rim);
+        }
+        const bridge = new THREE.Mesh(
+          new THREE.BoxGeometry(0.032, 0.005, 0.006),
+          glassMat
+        );
+        bridge.position.set(0, 0.02, 0.134);
+        headGroup.add(bridge);
+      }
+
+      // Varied Hairstyles
+      const hairCap = new THREE.Mesh(
+        new THREE.SphereGeometry(0.144, 16, 14, 0, Math.PI * 2, 0, Math.PI * 0.58),
+        hairMat
+      );
+      hairCap.scale.set(0.95, 1.05, 0.99);
+      hairCap.rotation.x = -0.18;
+      hairCap.position.y = 0.012;
+      headGroup.add(hairCap);
+
+      if (isFemale) {
+        if (idx % 2 === 0) {
+          // Sleek back bob / shoulder hair
+          const backHair = new THREE.Mesh(
+            new THREE.CapsuleGeometry(0.09, 0.13, 6, 12),
+            hairMat
+          );
+          backHair.position.set(0, -0.04, -0.075);
+          backHair.scale.set(1.25, 1, 0.72);
+          headGroup.add(backHair);
+        } else {
+          // Executive bun
+          const bun = new THREE.Mesh(
+            new THREE.SphereGeometry(0.062, 12, 10),
+            hairMat
+          );
+          bun.position.set(0, 0.06, -0.145);
+          headGroup.add(bun);
+        }
+      } else {
+        // Modern swept front volume
+        const frontSweep = new THREE.Mesh(
+          new THREE.BoxGeometry(0.18, 0.045, 0.09),
+          hairMat
+        );
+        frontSweep.position.set(0, 0.125, 0.045);
+        frontSweep.rotation.x = -0.15;
+        headGroup.add(frontSweep);
+      }
 
       // Role Label Sprite
       const labelSprite = this.createBadgeSprite(bp.title, bp.accentColor);
-      labelSprite.position.set(0, 1.95, 0);
+      labelSprite.position.set(0, 1.98, 0);
       root.add(labelSprite);
 
       // Speech Bubble Sprite (hidden until needed)
       const speechSprite = new THREE.Sprite(
         new THREE.SpriteMaterial({ transparent: true, depthTest: false })
       );
-      speechSprite.position.set(0, 2.38, 0);
+      speechSprite.position.set(0, 2.42, 0);
       speechSprite.scale.set(2.8, 0.65, 1);
       speechSprite.visible = false;
       root.add(speechSprite);
@@ -624,10 +932,17 @@ export class OfficeScene3D {
         id: bp.id,
         root,
         bodyGroup,
-        leftLeg,
-        rightLeg,
-        leftArm,
-        rightArm,
+        torsoGroup,
+        headGroup,
+        leftLeg: leftLegParts.hipPivot,
+        rightLeg: rightLegParts.hipPivot,
+        leftKnee: leftLegParts.kneePivot,
+        rightKnee: rightLegParts.kneePivot,
+        leftArm: leftArmParts.shoulderPivot,
+        rightArm: rightArmParts.shoulderPivot,
+        leftElbow: leftArmParts.elbowPivot,
+        rightElbow: rightArmParts.elbowPivot,
+        coffeeCup,
         statusRing,
         monitorScreens,
         labelSprite,
@@ -842,24 +1157,68 @@ export class OfficeScene3D {
       while (diff < -Math.PI) diff += Math.PI * 2;
       rig.root.rotation.y += diff * Math.min(1, dt * 10);
 
+      rig.coffeeCup.visible = rig.activity === 'break';
+
       if (rig.activity === 'walking') {
-        const swing = Math.sin(rig.walkPhase) * 0.62;
+        const swing = Math.sin(rig.walkPhase) * 0.56;
         rig.leftLeg.rotation.x = swing;
         rig.rightLeg.rotation.x = -swing;
-        rig.leftArm.rotation.x = -swing * 0.75;
-        rig.rightArm.rotation.x = swing * 0.75;
-        rig.bodyGroup.position.y = Math.abs(Math.cos(rig.walkPhase)) * 0.05;
+        rig.leftKnee.rotation.x = Math.max(0, -Math.cos(rig.walkPhase) * 0.55);
+        rig.rightKnee.rotation.x = Math.max(0, Math.cos(rig.walkPhase) * 0.55);
+
+        rig.leftArm.rotation.x = -swing * 0.65;
+        rig.rightArm.rotation.x = swing * 0.65;
+        rig.leftElbow.rotation.x = -0.28;
+        rig.rightElbow.rotation.x = -0.28;
+
+        rig.torsoGroup.rotation.y = Math.sin(rig.walkPhase) * 0.08;
+        rig.torsoGroup.rotation.x = 0.05;
+        rig.headGroup.rotation.y = -rig.torsoGroup.rotation.y * 0.6;
+        rig.bodyGroup.position.y = Math.abs(Math.cos(rig.walkPhase)) * 0.045;
       } else if (rig.activity === 'working' || rig.activity === 'reviewing') {
-        rig.leftLeg.rotation.x = -0.35;
-        rig.rightLeg.rotation.x = -0.35;
-        rig.leftArm.rotation.x = -0.75 + Math.sin(now * 0.012) * 0.06;
-        rig.rightArm.rotation.x = -0.75 + Math.cos(now * 0.012) * 0.06;
-        rig.bodyGroup.position.y = -0.14;
+        // Seated ergonomic typing posture
+        rig.leftLeg.rotation.x = -1.32;
+        rig.rightLeg.rotation.x = -1.32;
+        rig.leftKnee.rotation.x = 1.32;
+        rig.rightKnee.rotation.x = 1.32;
+
+        rig.leftArm.rotation.x = -0.35;
+        rig.rightArm.rotation.x = -0.35;
+        rig.leftElbow.rotation.x = -0.92 + Math.sin(now * 0.015) * 0.07;
+        rig.rightElbow.rotation.x = -0.92 + Math.cos(now * 0.015) * 0.07;
+
+        rig.torsoGroup.rotation.y = 0;
+        rig.torsoGroup.rotation.x = 0.06;
+        rig.headGroup.rotation.y = Math.sin(now * 0.0014) * 0.14;
+        rig.bodyGroup.position.y = -0.26;
+      } else if (rig.activity === 'break') {
+        rig.leftLeg.rotation.x = 0;
+        rig.rightLeg.rotation.x = 0;
+        rig.leftKnee.rotation.x = 0;
+        rig.rightKnee.rotation.x = 0;
+        rig.leftArm.rotation.x = 0.05;
+        rig.leftElbow.rotation.x = -0.15;
+        rig.rightArm.rotation.x = -0.45;
+        rig.rightElbow.rotation.x = -0.85 + Math.sin(now * 0.0025) * 0.08;
+        rig.torsoGroup.rotation.y = Math.sin(now * 0.0015) * 0.06;
+        rig.torsoGroup.rotation.x = 0;
+        rig.headGroup.rotation.y = Math.sin(now * 0.002) * 0.12;
+        rig.bodyGroup.position.y = Math.sin(now * 0.003) * 0.012;
       } else {
         rig.leftLeg.rotation.x = 0;
         rig.rightLeg.rotation.x = 0;
+        rig.leftKnee.rotation.x = 0;
+        rig.rightKnee.rotation.x = 0;
         rig.leftArm.rotation.x = Math.sin(now * 0.002) * 0.04;
         rig.rightArm.rotation.x = -Math.sin(now * 0.002) * 0.04;
+        rig.leftElbow.rotation.x = -0.12;
+        rig.rightElbow.rotation.x =
+          rig.activity === 'meeting'
+            ? -0.35 + Math.sin(now * 0.004) * 0.12
+            : -0.12;
+        rig.torsoGroup.rotation.y = 0;
+        rig.torsoGroup.rotation.x = 0;
+        rig.headGroup.rotation.y = Math.sin(now * 0.0015) * 0.1;
         rig.bodyGroup.position.y = Math.sin(now * 0.003) * 0.015;
       }
     }
