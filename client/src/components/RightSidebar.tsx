@@ -1,9 +1,12 @@
 import {
   BarChart3,
   CheckCircle2,
+  ExternalLink,
   FileCode2,
+  FolderCode,
   Layers,
   MessageSquare,
+  Rocket,
   ShieldAlert,
   Users,
   XCircle,
@@ -17,9 +20,11 @@ import type {
   CompanyKpis,
   DepartmentId,
   FinancialSnapshot,
+  RealProjectState,
   SupportTicket,
   WorkTask,
 } from '../../../shared/types';
+import type { UiTranslations } from '../i18n';
 
 type SidebarTab = 'comms' | 'workflows' | 'approvals' | 'org';
 
@@ -32,10 +37,14 @@ interface RightSidebarProps {
   financials: FinancialSnapshot;
   kpis: CompanyKpis;
   tickets: SupportTicket[];
+  projects: RealProjectState[];
   selectedAgentId: string | null;
+  t: UiTranslations;
   onSelectAgent: (agentId: string) => void;
   onDecideApproval: (id: string, decision: 'approved' | 'rejected') => void;
   onInspectTask: (task: WorkTask) => void;
+  onLaunchRealProject: () => void;
+  onInspectProjectFile: (slug: string, filename: string) => void;
 }
 
 export function RightSidebar({
@@ -47,10 +56,14 @@ export function RightSidebar({
   financials,
   kpis,
   tickets,
+  projects,
   selectedAgentId,
+  t,
   onSelectAgent,
   onDecideApproval,
   onInspectTask,
+  onLaunchRealProject,
+  onInspectProjectFile,
 }: RightSidebarProps) {
   const [tab, setTab] = useState<SidebarTab>('comms');
   const [channelFilter, setChannelFilter] = useState<string>('all');
@@ -60,8 +73,8 @@ export function RightSidebar({
 
   const agentLookup = new Map(agents.map((a) => [a.id, a]));
   const getAgentLabel = (id: string) => {
-    if (id === 'board_user') return 'Board Observer (You)';
-    if (id === 'all') return 'All Departments';
+    if (id === 'board_user') return t.boardObserver;
+    if (id === 'all') return t.allDepartments;
     const found = agentLookup.get(id);
     return found ? `${found.title} (${found.name.split(' ')[0]})` : id.toUpperCase();
   };
@@ -93,7 +106,7 @@ export function RightSidebar({
           }`}
         >
           <MessageSquare className="h-3.5 w-3.5" />
-          Comms
+          {t.tabComms}
         </button>
 
         <button
@@ -105,7 +118,7 @@ export function RightSidebar({
           }`}
         >
           <Layers className="h-3.5 w-3.5" />
-          Tasks ({tasks.filter((t) => t.status !== 'done').length})
+          {t.tabTasks} ({tasks.filter((t) => t.status !== 'done').length})
         </button>
 
         <button
@@ -117,7 +130,7 @@ export function RightSidebar({
           }`}
         >
           <ShieldAlert className="h-3.5 w-3.5" />
-          Gates
+          {t.tabGates}
           {pendingApprovals.length > 0 && (
             <span className="rounded-full bg-amber-500 px-1.5 py-0.2 font-mono text-[10px] font-bold text-slate-950">
               {pendingApprovals.length}
@@ -134,7 +147,7 @@ export function RightSidebar({
           }`}
         >
           <Users className="h-3.5 w-3.5" />
-          Org & BI
+          {t.tabOrgBi}
         </button>
       </nav>
 
@@ -189,9 +202,106 @@ export function RightSidebar({
         {/* TAB 2: WORKFLOWS & TASKS */}
         {tab === 'workflows' && (
           <div className="space-y-4">
+            {/* Real Digital Product / Landing Page Outputs */}
+            <div className="space-y-2 rounded-lg border border-emerald-500/30 bg-emerald-950/15 p-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-emerald-300">
+                  <FolderCode className="h-3.5 w-3.5" />
+                  {t.realProjectsTitle}
+                </h3>
+                <button
+                  onClick={onLaunchRealProject}
+                  className="inline-flex items-center gap-1 rounded bg-emerald-500 px-2 py-1 text-[10px] font-bold text-slate-950 hover:bg-emerald-400 cursor-pointer"
+                >
+                  <Rocket className="h-3 w-3" />
+                  {t.launchLandingDemo}
+                </button>
+              </div>
+
+              {projects.map((prj) => {
+                const hasHtml = prj.files.some((f) => f.filename === 'index.html');
+                return (
+                  <div
+                    key={prj.id}
+                    className="rounded-md border border-slate-800 bg-slate-950/90 p-2.5 space-y-2"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-white">
+                        {prj.title}
+                      </span>
+                      <span
+                        className={`rounded px-1.5 py-0.5 font-mono text-[10px] uppercase ${
+                          prj.stage === 'live'
+                            ? 'bg-emerald-500/20 text-emerald-300'
+                            : 'bg-cyan-500/20 text-cyan-300'
+                        }`}
+                      >
+                        {prj.stage.replace('_', ' ')}
+                      </span>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 text-[10px] font-mono">
+                      <span
+                        className={
+                          prj.qaPassed ? 'text-emerald-400' : 'text-slate-500'
+                        }
+                      >
+                        {t.qaBadge}: {prj.qaPassed ? 'PASS' : 'PENDING'}
+                      </span>
+                      <span
+                        className={
+                          prj.securityPassed
+                            ? 'text-emerald-400'
+                            : 'text-slate-500'
+                        }
+                      >
+                        {t.secBadge}: {prj.securityPassed ? 'CLEAR' : 'PENDING'}
+                      </span>
+                      <span className="text-cyan-300">
+                        {t.leadsCapturedLabel} {prj.leadsCaptured}
+                      </span>
+                    </div>
+
+                    {prj.files.length > 0 && (
+                      <div>
+                        <div className="mb-1 text-[10px] text-slate-400">
+                          {t.generatedFilesLabel}
+                        </div>
+                        <div className="flex flex-wrap gap-1">
+                          {prj.files.map((f) => (
+                            <button
+                              key={f.filename}
+                              onClick={() =>
+                                onInspectProjectFile(prj.slug, f.filename)
+                              }
+                              className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 font-mono text-[10px] text-cyan-300 hover:border-cyan-400 cursor-pointer"
+                            >
+                              {f.filename}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {hasHtml && (
+                      <a
+                        href={prj.previewUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex w-full items-center justify-center gap-1.5 rounded bg-cyan-500 py-1.5 text-xs font-bold text-slate-950 hover:bg-cyan-400 transition"
+                      >
+                        <ExternalLink className="h-3.5 w-3.5" />
+                        {t.openLivePreview}
+                      </a>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+
             <div className="space-y-2">
               <h3 className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                Company Directives
+                {t.companyDirectives}
               </h3>
               {directives.slice(0, 4).map((dir) => (
                 <div
@@ -222,7 +332,7 @@ export function RightSidebar({
 
             <div className="space-y-2">
               <h3 className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                Autonomous Task Pipeline
+                {t.taskPipeline}
               </h3>
               {tasks.slice(0, 30).map((task) => {
                 const assignee = agentLookup.get(task.assigneeId);
@@ -255,7 +365,7 @@ export function RightSidebar({
                       <span>{assignee?.title ?? task.assigneeId}</span>
                       <span className="inline-flex items-center gap-1 text-cyan-400">
                         <FileCode2 className="h-3 w-3" />
-                        {task.deliverables.length} artifacts
+                        {task.deliverables.length} {t.artifactsSuffix}
                       </span>
                     </div>
 
@@ -279,7 +389,7 @@ export function RightSidebar({
           <div className="space-y-2.5">
             {approvals.length === 0 && (
               <div className="rounded-lg border border-slate-800 bg-slate-900/50 p-4 text-center text-xs text-slate-400">
-                No approval gates queued yet. High-impact deployments & budget changes appear here when Board Gate is enabled.
+                {t.noApprovals}
               </div>
             )}
             {approvals.map((apr) => (
@@ -307,7 +417,9 @@ export function RightSidebar({
                 </div>
                 <p className="mt-1 text-xs text-slate-300">{apr.summary}</p>
                 <div className="mt-2 flex items-center justify-between text-[11px] text-slate-400">
-                  <span>Requested by {getAgentLabel(apr.requestedBy)}</span>
+                  <span>
+                    {t.requestedBy} {getAgentLabel(apr.requestedBy)}
+                  </span>
                   {apr.amountUsd !== undefined && (
                     <span className="font-mono">${apr.amountUsd}</span>
                   )}
@@ -320,14 +432,14 @@ export function RightSidebar({
                       className="inline-flex flex-1 items-center justify-center gap-1 rounded bg-emerald-500 py-1.5 text-xs font-bold text-slate-950 hover:bg-emerald-400 cursor-pointer"
                     >
                       <CheckCircle2 className="h-3.5 w-3.5" />
-                      Approve Deploy
+                      {t.approveDeploy}
                     </button>
                     <button
                       onClick={() => onDecideApproval(apr.id, 'rejected')}
                       className="inline-flex flex-1 items-center justify-center gap-1 rounded border border-red-500/50 bg-red-500/15 py-1.5 text-xs font-semibold text-red-300 hover:bg-red-500/25 cursor-pointer"
                     >
                       <XCircle className="h-3.5 w-3.5" />
-                      Reject
+                      {t.reject}
                     </button>
                   </div>
                 )}
@@ -344,28 +456,28 @@ export function RightSidebar({
               <div className="mb-2 flex items-center justify-between">
                 <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-white">
                   <BarChart3 className="h-3.5 w-3.5 text-emerald-400" />
-                  CFO Financial & BI Pulse
+                  {t.cfoPulse}
                 </span>
                 <span className="font-mono text-[11px] text-emerald-300">
-                  Margin {financials.profitMarginPct}%
+                  {t.margin} {financials.profitMarginPct}%
                 </span>
               </div>
 
               <div className="grid grid-cols-3 gap-2 text-center mb-3">
                 <div className="rounded bg-slate-950/80 p-1.5">
-                  <div className="text-[10px] text-slate-400">Monthly Burn</div>
+                  <div className="text-[10px] text-slate-400">{t.monthlyBurn}</div>
                   <div className="font-mono text-xs font-semibold text-rose-300">
                     ${Math.round(financials.monthlyBurnUsd).toLocaleString()}
                   </div>
                 </div>
                 <div className="rounded bg-slate-950/80 p-1.5">
-                  <div className="text-[10px] text-slate-400">Leads</div>
+                  <div className="text-[10px] text-slate-400">{t.leads}</div>
                   <div className="font-mono text-xs font-semibold text-cyan-300">
                     {kpis.marketingLeadsGenerated}
                   </div>
                 </div>
                 <div className="rounded bg-slate-950/80 p-1.5">
-                  <div className="text-[10px] text-slate-400">Compute</div>
+                  <div className="text-[10px] text-slate-400">{t.compute}</div>
                   <div className="font-mono text-xs font-semibold text-amber-300">
                     ${financials.totalComputeCostUsd.toFixed(2)}
                   </div>
@@ -397,7 +509,7 @@ export function RightSidebar({
             {/* Active Support Tickets */}
             <div className="rounded-lg border border-slate-800 bg-slate-900/60 p-2.5">
               <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                Customer Support Queue ({tickets.filter((t) => t.status !== 'resolved').length} active)
+                {t.supportQueue} ({tickets.filter((tk) => tk.status !== 'resolved').length} {t.activeSuffix})
               </div>
               <div className="space-y-1.5">
                 {tickets.slice(0, 3).map((t) => (

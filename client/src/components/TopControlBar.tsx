@@ -3,9 +3,11 @@ import {
   Bot,
   Cpu,
   DollarSign,
+  Languages,
   Pause,
   Play,
   Plus,
+  Rocket,
   RotateCcw,
   ShieldCheck,
   TrendingUp,
@@ -13,9 +15,11 @@ import {
 import type {
   CompanyKpis,
   FinancialSnapshot,
+  LanguageCode,
   LlmConfigStatus,
   SimulationConfig,
 } from '../../../shared/types';
+import type { UiTranslations } from '../i18n';
 
 interface TopControlBarProps {
   config: SimulationConfig;
@@ -23,6 +27,9 @@ interface TopControlBarProps {
   financials: FinancialSnapshot;
   kpis: CompanyKpis;
   wsConnected: boolean;
+  language: LanguageCode;
+  t: UiTranslations;
+  onChangeLanguage: (lang: LanguageCode) => void;
   onControl: (patch: {
     paused?: boolean;
     speed?: 1 | 2 | 4;
@@ -31,6 +38,7 @@ interface TopControlBarProps {
   }) => void;
   onOpenDirectiveModal: () => void;
   onOpenLlmModal: () => void;
+  onLaunchRealProject: () => void;
 }
 
 export function TopControlBar({
@@ -39,9 +47,13 @@ export function TopControlBar({
   financials,
   kpis,
   wsConnected,
+  language,
+  t,
+  onChangeLanguage,
   onControl,
   onOpenDirectiveModal,
   onOpenLlmModal,
+  onLaunchRealProject,
 }: TopControlBarProps) {
   return (
     <header className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 bg-slate-950 px-4 py-2.5">
@@ -53,7 +65,7 @@ export function TopControlBar({
         <div>
           <div className="flex items-center gap-2">
             <h1 className="text-sm font-bold tracking-wide text-white">
-              AI VIRTUAL COMPANY
+              {t.appTitle}
             </h1>
             <span
               className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-mono text-[10px] font-semibold ${
@@ -67,12 +79,10 @@ export function TopControlBar({
                   wsConnected ? 'bg-emerald-400 animate-pulse' : 'bg-red-400'
                 }`}
               />
-              {wsConnected ? 'CCTV LIVE' : 'RECONNECTING'}
+              {wsConnected ? t.cctvLive : t.reconnecting}
             </span>
           </div>
-          <p className="text-[11px] text-slate-400">
-            Full Autopilot Operations · 22 Autonomous AI Employees
-          </p>
+          <p className="text-[11px] text-slate-400">{t.appSubtitle}</p>
         </div>
       </div>
 
@@ -80,21 +90,21 @@ export function TopControlBar({
       <div className="hidden lg:flex items-center gap-2.5">
         <div className="flex items-center gap-1.5 rounded-md border border-slate-800 bg-slate-900/90 px-2.5 py-1 text-xs">
           <DollarSign className="h-3.5 w-3.5 text-emerald-400" />
-          <span className="text-slate-400">Cash:</span>
+          <span className="text-slate-400">{t.cash}</span>
           <span className="font-mono font-semibold text-emerald-300">
             ${Math.round(financials.cashBalanceUsd).toLocaleString()}
           </span>
         </div>
         <div className="flex items-center gap-1.5 rounded-md border border-slate-800 bg-slate-900/90 px-2.5 py-1 text-xs">
           <TrendingUp className="h-3.5 w-3.5 text-cyan-400" />
-          <span className="text-slate-400">MRR:</span>
+          <span className="text-slate-400">{t.mrr}</span>
           <span className="font-mono font-semibold text-cyan-300">
             ${Math.round(financials.monthlyRevenueUsd).toLocaleString()}
           </span>
         </div>
         <div className="flex items-center gap-1.5 rounded-md border border-slate-800 bg-slate-900/90 px-2.5 py-1 text-xs">
           <Activity className="h-3.5 w-3.5 text-amber-400" />
-          <span className="text-slate-400">Efficiency:</span>
+          <span className="text-slate-400">{t.efficiency}</span>
           <span className="font-mono font-semibold text-amber-300">
             {kpis.overallEfficiencyPct}%
           </span>
@@ -103,6 +113,27 @@ export function TopControlBar({
 
       {/* Right Simulation & Action Controls */}
       <div className="flex flex-wrap items-center gap-2">
+        {/* Language EN / ID Toggle */}
+        <div
+          className="flex items-center rounded-md border border-slate-700 bg-slate-900 p-0.5"
+          title="Switch Language / Ganti Bahasa"
+        >
+          <Languages className="mx-1.5 h-3.5 w-3.5 text-slate-400" />
+          {(['en', 'id'] as const).map((lang) => (
+            <button
+              key={lang}
+              onClick={() => onChangeLanguage(lang)}
+              className={`rounded px-2 py-1 font-mono text-[11px] font-semibold uppercase transition cursor-pointer ${
+                language === lang
+                  ? 'bg-cyan-500 text-slate-950'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              {lang}
+            </button>
+          ))}
+        </div>
+
         {/* Play / Pause */}
         <button
           onClick={() => onControl({ paused: !config.paused })}
@@ -114,11 +145,11 @@ export function TopControlBar({
         >
           {config.paused ? (
             <>
-              <Play className="h-3.5 w-3.5" /> Resume
+              <Play className="h-3.5 w-3.5" /> {t.resume}
             </>
           ) : (
             <>
-              <Pause className="h-3.5 w-3.5" /> Pause
+              <Pause className="h-3.5 w-3.5" /> {t.pause}
             </>
           )}
         </button>
@@ -152,10 +183,10 @@ export function TopControlBar({
               ? 'border-indigo-500/60 bg-indigo-500/15 text-indigo-200'
               : 'border-slate-700 bg-slate-900 text-slate-400'
           }`}
-          title="Require Board Observer approval before critical production deployments"
         >
           <ShieldCheck className="h-3.5 w-3.5" />
-          Gate: {config.requireHumanBoardApproval ? 'Board' : 'Auto'}
+          {t.gateLabel}{' '}
+          {config.requireHumanBoardApproval ? t.gateBoard : t.gateAuto}
         </button>
 
         {/* AI Brain Config */}
@@ -174,8 +205,17 @@ export function TopControlBar({
           {llmStatus.mode === 'ollama_q4'
             ? `Ollama Q4 · ${llmStatus.model}`
             : llmStatus.mode === 'live_llm'
-              ? 'Live LLM'
-              : 'Offline Rules'}
+              ? t.liveLlm
+              : t.offlineRules}
+        </button>
+
+        {/* Launch Real Project Simulation */}
+        <button
+          onClick={onLaunchRealProject}
+          className="inline-flex items-center gap-1.5 rounded-md border border-emerald-500/60 bg-emerald-500/15 px-2.5 py-1.5 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/25 transition cursor-pointer"
+        >
+          <Rocket className="h-3.5 w-3.5" />
+          {t.launchRealProjectBtn}
         </button>
 
         {/* Issue Directive */}
@@ -184,14 +224,14 @@ export function TopControlBar({
           className="inline-flex items-center gap-1.5 rounded-md bg-cyan-500 px-3 py-1.5 text-xs font-bold text-slate-950 shadow-sm shadow-cyan-500/30 hover:bg-cyan-400 transition cursor-pointer"
         >
           <Plus className="h-3.5 w-3.5" />
-          Directive
+          {t.directiveBtn}
         </button>
 
         {/* Reset Company */}
         <button
           onClick={() => onControl({ reset: true })}
           className="inline-flex items-center justify-center rounded-md border border-slate-700 bg-slate-900 p-1.5 text-slate-400 hover:border-red-500/50 hover:text-red-300 transition cursor-pointer"
-          title="Reset Virtual Company State"
+          title={t.resetTooltip}
         >
           <RotateCcw className="h-3.5 w-3.5" />
         </button>

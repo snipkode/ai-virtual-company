@@ -191,6 +191,8 @@ export interface CctvCameraPreset {
   fov: number;
 }
 
+export type LanguageCode = 'en' | 'id';
+
 export type LlmBrainMode = 'ollama_q4' | 'live_llm' | 'offline_autopilot';
 
 export interface LlmConfigStatus {
@@ -205,8 +207,32 @@ export interface SimulationConfig {
   speed: 1 | 2 | 4;
   requireHumanBoardApproval: boolean;
   autopilotEnabled: boolean;
+  language: LanguageCode;
   tickCount: number;
   simTimeIso: string;
+}
+
+export interface ProjectGeneratedFile {
+  filename: string;
+  authorId: string;
+  stage: string;
+  sizeBytes: number;
+  updatedAt: number;
+}
+
+export interface RealProjectState {
+  id: string;
+  directiveId: string;
+  slug: string;
+  title: string;
+  template: 'landing_page' | 'digital_product';
+  stage: 'planning' | 'design_copy' | 'building' | 'verifying' | 'pending_deploy' | 'live';
+  previewUrl: string;
+  files: ProjectGeneratedFile[];
+  leadsCaptured: number;
+  qaPassed: boolean;
+  securityPassed: boolean;
+  deployedAt: number | null;
 }
 
 export interface CompanyStateSnapshot {
@@ -221,6 +247,7 @@ export interface CompanyStateSnapshot {
   tickets: SupportTicket[];
   kpis: CompanyKpis;
   cameras: CctvCameraPreset[];
+  projects: RealProjectState[];
 }
 
 export type WsServerEvent =
@@ -257,4 +284,5 @@ export type WsServerEvent =
   | { type: 'directive_upsert'; payload: CompanyDirective }
   | { type: 'approval_upsert'; payload: ApprovalRequest }
   | { type: 'ticket_upsert'; payload: SupportTicket }
+  | { type: 'project_upsert'; payload: RealProjectState }
   | { type: 'llm_status'; payload: LlmConfigStatus };

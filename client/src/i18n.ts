@@ -1,0 +1,317 @@
+import type { LanguageCode } from '../../shared/types';
+
+export interface UiTranslations {
+  appTitle: string;
+  appSubtitle: string;
+  cctvLive: string;
+  reconnecting: string;
+  cash: string;
+  mrr: string;
+  efficiency: string;
+  resume: string;
+  pause: string;
+  gateLabel: string;
+  gateBoard: string;
+  gateAuto: string;
+  directiveBtn: string;
+  liveLlm: string;
+  offlineRules: string;
+  resetTooltip: string;
+  loadingTelemetry: string;
+
+  // CCTV Panel
+  quadMatrixHud: string;
+  quadBtn: string;
+  ptzTracking: string;
+  trackEmployee: string;
+  rgbMode: string;
+  nightMode: string;
+  contrastMode: string;
+  crtBtn: string;
+  walkingLabel: string;
+  activeWorkLabel: string;
+  meetingLabel: string;
+  lockedLabel: string;
+  cctvHint: string;
+
+  // Sidebar Tabs & Sections
+  tabComms: string;
+  tabTasks: string;
+  tabGates: string;
+  tabOrgBi: string;
+  companyDirectives: string;
+  taskPipeline: string;
+  artifactsSuffix: string;
+  noApprovals: string;
+  requestedBy: string;
+  approveDeploy: string;
+  reject: string;
+  cfoPulse: string;
+  margin: string;
+  monthlyBurn: string;
+  leads: string;
+  compute: string;
+  supportQueue: string;
+  activeSuffix: string;
+
+  // Agent Inspector
+  stateLabel: string;
+  energyLabel: string;
+  doneLabel: string;
+  currentFocus: string;
+  chatEmptyHint: string;
+  messagePlaceholder: string;
+
+  // Modals
+  directiveModalTitle: string;
+  directiveTitleLabel: string;
+  directiveTitlePlaceholder: string;
+  directiveObjLabel: string;
+  directiveObjPlaceholder: string;
+  priorityLabel: string;
+  budgetLabel: string;
+  cancel: string;
+  dispatching: string;
+  dispatchBtn: string;
+
+  llmModalTitle: string;
+  modeOllama: string;
+  modeRemote: string;
+  modeOffline: string;
+  ollamaStatusLabel: string;
+  checkingOllama: string;
+  connectedLabel: string;
+  modelsSuffix: string;
+  unreachableFallback: string;
+  endpointUrlLabel: string;
+  modelNameLabel: string;
+  apiKeyLabel: string;
+  saving: string;
+  saveBrainBtn: string;
+
+  statusPrefix: string;
+  domainPrefix: string;
+  noDeliverables: string;
+  boardObserver: string;
+  allDepartments: string;
+  allFilter: string;
+
+  // Real Project Simulation
+  launchRealProjectBtn: string;
+  realProjectsTitle: string;
+  launchLandingDemo: string;
+  openLivePreview: string;
+  leadsCapturedLabel: string;
+  generatedFilesLabel: string;
+  qaBadge: string;
+  secBadge: string;
+}
+
+export const TRANSLATIONS: Record<LanguageCode, UiTranslations> = {
+  en: {
+    appTitle: 'AI VIRTUAL COMPANY',
+    appSubtitle: 'Full Autopilot Operations · 22 Autonomous AI Employees',
+    cctvLive: 'CCTV LIVE',
+    reconnecting: 'RECONNECTING',
+    cash: 'Cash:',
+    mrr: 'MRR:',
+    efficiency: 'Efficiency:',
+    resume: 'Resume',
+    pause: 'Pause',
+    gateLabel: 'Gate:',
+    gateBoard: 'Board',
+    gateAuto: 'Auto',
+    directiveBtn: 'Directive',
+    liveLlm: 'Live LLM',
+    offlineRules: 'Offline Rules',
+    resetTooltip: 'Reset Virtual Company State',
+    loadingTelemetry: 'INITIALIZING CCTV SURVEILLANCE & AI WORKFORCE TELEMETRY...',
+
+    quadMatrixHud: 'QUAD MATRIX // 4-CH LIVE',
+    quadBtn: 'Quad 2x2',
+    ptzTracking: 'PTZ Tracking',
+    trackEmployee: 'Track Employee',
+    rgbMode: 'RGB',
+    nightMode: 'IR Night',
+    contrastMode: 'Contrast',
+    crtBtn: 'CRT',
+    walkingLabel: 'WALKING:',
+    activeWorkLabel: 'ACTIVE WORK:',
+    meetingLabel: 'MEETING:',
+    lockedLabel: 'LOCKED:',
+    cctvHint: 'Drag to Pan/Tilt · Scroll to Zoom · Click any AI Employee to Inspect',
+
+    tabComms: 'Comms',
+    tabTasks: 'Tasks',
+    tabGates: 'Gates',
+    tabOrgBi: 'Org & BI',
+    companyDirectives: 'Company Directives',
+    taskPipeline: 'Autonomous Task Pipeline',
+    artifactsSuffix: 'artifacts',
+    noApprovals:
+      'No approval gates queued yet. High-impact deployments & budget changes appear here when Board Gate is enabled.',
+    requestedBy: 'Requested by',
+    approveDeploy: 'Approve Deploy',
+    reject: 'Reject',
+    cfoPulse: 'CFO Financial & BI Pulse',
+    margin: 'Margin',
+    monthlyBurn: 'Monthly Burn',
+    leads: 'Leads',
+    compute: 'Compute',
+    supportQueue: 'Customer Support Queue',
+    activeSuffix: 'active',
+
+    stateLabel: 'STATE',
+    energyLabel: 'ENERGY',
+    doneLabel: 'DONE',
+    currentFocus: 'Current Focus:',
+    chatEmptyHint: 'Send a direct instruction or ask for a live status report.',
+    messagePlaceholder: 'Message',
+
+    directiveModalTitle: 'Issue New Company Directive',
+    directiveTitleLabel: 'Directive Title',
+    directiveTitlePlaceholder: 'e.g. Launch Enterprise Billing Portal v2',
+    directiveObjLabel: 'Strategic Objectives',
+    directiveObjPlaceholder: 'Scope for Engineering, UI/UX, Security, QA, Marketing & Finance...',
+    priorityLabel: 'Priority',
+    budgetLabel: 'Budget Allocation ($)',
+    cancel: 'Cancel',
+    dispatching: 'Dispatching...',
+    dispatchBtn: 'Dispatch to C-Suite',
+
+    llmModalTitle: 'AI Brain & Local Ollama Q4 Configuration',
+    modeOllama: 'Ollama Q4 Local',
+    modeRemote: 'Remote API',
+    modeOffline: 'Offline Rules',
+    ollamaStatusLabel: 'Local Ollama Status',
+    checkingOllama: 'Checking localhost:11434...',
+    connectedLabel: 'CONNECTED',
+    modelsSuffix: 'models',
+    unreachableFallback: 'UNREACHABLE (fallback active)',
+    endpointUrlLabel: 'Endpoint Base URL',
+    modelNameLabel: 'Model Name (Q4 default: qwen2.5-coder:3b or qwen2.5-coder:7b)',
+    apiKeyLabel: 'API Key',
+    saving: 'Applying...',
+    saveBrainBtn: 'Save Brain Config',
+
+    statusPrefix: 'Status:',
+    domainPrefix: 'Domain:',
+    noDeliverables:
+      'Deliverable artifacts are generated automatically as the assigned AI specialists complete implementation, code review, QA, and security gates.',
+    boardObserver: 'Board Observer (You)',
+    allDepartments: 'All Departments',
+    allFilter: 'all',
+
+    launchRealProjectBtn: 'Real Project',
+    realProjectsTitle: 'Real Project Outputs (Live Disk Workspace)',
+    launchLandingDemo: '+ Build SaaS Landing Page',
+    openLivePreview: 'Open Live Preview',
+    leadsCapturedLabel: 'Leads Captured:',
+    generatedFilesLabel: 'Generated Files:',
+    qaBadge: 'QA',
+    secBadge: 'SEC',
+  },
+  id: {
+    appTitle: 'PERUSAHAAN VIRTUAL AI',
+    appSubtitle: 'Operasional Autopilot Penuh · 22 Karyawan AI Otonom',
+    cctvLive: 'CCTV AKTIF',
+    reconnecting: 'MENYAMBUNG...',
+    cash: 'Kas:',
+    mrr: 'MRR:',
+    efficiency: 'Efisiensi:',
+    resume: 'Lanjutkan',
+    pause: 'Jeda',
+    gateLabel: 'Persetujuan:',
+    gateBoard: 'Dewan',
+    gateAuto: 'Otomatis',
+    directiveBtn: 'Arahan',
+    liveLlm: 'LLM Aktif',
+    offlineRules: 'Aturan Offline',
+    resetTooltip: 'Reset Status Perusahaan Virtual',
+    loadingTelemetry: 'MENYIAPKAN PENGAWASAN CCTV & TELEMETRI KARYAWAN AI...',
+
+    quadMatrixHud: 'MATRIKS QUAD // 4-KAMERA LANGSUNG',
+    quadBtn: 'Quad 2x2',
+    ptzTracking: 'Melacak PTZ',
+    trackEmployee: 'Lacak Karyawan',
+    rgbMode: 'RGB',
+    nightMode: 'IR Malam',
+    contrastMode: 'Kontras',
+    crtBtn: 'CRT',
+    walkingLabel: 'BERJALAN:',
+    activeWorkLabel: 'BEKERJA:',
+    meetingLabel: 'RAPAT:',
+    lockedLabel: 'TERKUNCI:',
+    cctvHint: 'Seret untuk Geser/Miring · Gulir untuk Zoom · Klik Karyawan AI untuk Inspeksi',
+
+    tabComms: 'Komunikasi',
+    tabTasks: 'Tugas',
+    tabGates: 'Izin',
+    tabOrgBi: 'Org & BI',
+    companyDirectives: 'Arahan Perusahaan',
+    taskPipeline: 'Alur Tugas Otonom',
+    artifactsSuffix: 'artefak',
+    noApprovals:
+      'Belum ada antrean persetujuan. Deployment berisiko tinggi & perubahan anggaran muncul di sini saat Gate Dewan aktif.',
+    requestedBy: 'Diajukan oleh',
+    approveDeploy: 'Setujui Deploy',
+    reject: 'Tolak',
+    cfoPulse: 'Laporan Keuangan CFO & BI',
+    margin: 'Margin',
+    monthlyBurn: 'Biaya/Bln',
+    leads: 'Prospek',
+    compute: 'Komputasi',
+    supportQueue: 'Antrean Layanan Pelanggan',
+    activeSuffix: 'aktif',
+
+    stateLabel: 'STATUS',
+    energyLabel: 'ENERGI',
+    doneLabel: 'SELESAI',
+    currentFocus: 'Fokus Saat Ini:',
+    chatEmptyHint: 'Kirim instruksi langsung atau minta laporan status terkini.',
+    messagePlaceholder: 'Pesan ke',
+
+    directiveModalTitle: 'Buat Arahan Perusahaan Baru',
+    directiveTitleLabel: 'Judul Arahan',
+    directiveTitlePlaceholder: 'mis. Luncurkan Portal Billing Enterprise v2',
+    directiveObjLabel: 'Target Strategis',
+    directiveObjPlaceholder: 'Cakupan untuk Engineering, UI/UX, Keamanan, QA, Pemasaran & Keuangan...',
+    priorityLabel: 'Prioritas',
+    budgetLabel: 'Alokasi Anggaran ($)',
+    cancel: 'Batal',
+    dispatching: 'Mengirim...',
+    dispatchBtn: 'Kirim ke C-Suite',
+
+    llmModalTitle: 'Konfigurasi Otak AI & Ollama Q4 Lokal',
+    modeOllama: 'Ollama Q4 Lokal',
+    modeRemote: 'API Jarak Jauh',
+    modeOffline: 'Aturan Offline',
+    ollamaStatusLabel: 'Status Ollama Lokal',
+    checkingOllama: 'Memeriksa localhost:11434...',
+    connectedLabel: 'TERHUBUNG',
+    modelsSuffix: 'model',
+    unreachableFallback: 'TIDAK TERJANGKAU (mode cadangan aktif)',
+    endpointUrlLabel: 'URL Endpoint Dasar',
+    modelNameLabel: 'Nama Model (default Q4: qwen2.5-coder:3b atau qwen2.5-coder:7b)',
+    apiKeyLabel: 'API Key',
+    saving: 'Menyimpan...',
+    saveBrainBtn: 'Simpan Konfigurasi AI',
+
+    statusPrefix: 'Status:',
+    domainPrefix: 'Domain:',
+    noDeliverables:
+      'Artefak hasil kerja dibuat otomatis saat spesialis AI menyelesaikan implementasi, review kode, QA, dan audit keamanan.',
+    boardObserver: 'Pengawas Dewan (Anda)',
+    allDepartments: 'Semua Departemen',
+    allFilter: 'semua',
+
+    launchRealProjectBtn: 'Proyek Real',
+    realProjectsTitle: 'Output Proyek Real (File Workspace Aktif)',
+    launchLandingDemo: '+ Buat Landing Page SaaS',
+    openLivePreview: 'Buka Live Preview',
+    leadsCapturedLabel: 'Prospek Masuk:',
+    generatedFilesLabel: 'File Dihasilkan:',
+    qaBadge: 'QA',
+    secBadge: 'SEC',
+  },
+};

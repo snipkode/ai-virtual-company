@@ -4,7 +4,7 @@ import { resolve } from 'node:path';
 import cors from 'cors';
 import express from 'express';
 import { WebSocket, WebSocketServer } from 'ws';
-import type { LlmBrainMode, TaskPriority, WsServerEvent } from '../../shared/types.js';
+import type { LanguageCode, LlmBrainMode, TaskPriority, WsServerEvent } from '../../shared/types.js';
 import { CompanyDatabase } from './database.js';
 import { HybridAiBrain } from './llmProvider.js';
 import { CompanySimulation } from './simulation.js';
@@ -18,6 +18,7 @@ export interface ServerOptions {
   llmBaseUrl?: string;
   llmModel?: string;
   staticDir?: string;
+  workspaceDir?: string;
 }
 
 export interface VirtualCompanyServer {
@@ -62,7 +63,8 @@ export function createVirtualCompanyServer(
     db,
     brain,
     broadcast,
-    options.requireHumanBoardApproval ?? true
+    options.requireHumanBoardApproval ?? true,
+    options.workspaceDir
   );
 
   wss.on('connection', (socket) => {
@@ -130,12 +132,19 @@ export function createVirtualCompanyServer(
   });
 
   app.post('/api/agents/:id/chat', async (req, res) => {
-    const { message } = (req.body ?? {}) as { message?: string };
+    const { message, language } = (req.body ?? {}) as {
+      message?: string;
+      language?: LanguageCode;
+    };
     if (!message || !message.trim()) {
       res.status(400).json({ error: 'message is required.' });
       return;
     }
-    const result = await simulation.chatWithAgent(req.params.id, message.trim());
+    const result = await simulation.chatWithAgent(
+      req.params.id,
+      message.trim(),
+      language
+    );
     if (!result) {
       res.status(404).json({ error: 'Agent not found.' });
       return;
@@ -149,6 +158,7 @@ export function createVirtualCompanyServer(
       speed?: 1 | 2 | 4;
       requireHumanBoardApproval?: boolean;
       autopilotEnabled?: boolean;
+      language?: LanguageCode;
       reset?: boolean;
     };
     const snapshot = simulation.updateControl(body);
@@ -171,6 +181,45 @@ export function createVirtualCompanyServer(
     broadcast({ type: 'llm_status', payload: status });
     res.json(status);
   });
+
+  // Real Digital Product / Landing Page Project Endpoints
+  app.post('/api/projects/launch', (req, res) => {
+    const body = (req.body ?? {}) as {
+      title?: string;
+      template?: 'landing_page' | 'digital_product';
+    };
+    const result = simulation.launchRealProject(body);
+    res.status(201).json(result);
+  });
+
+  app.get('/api/projects/:slug/files/:filename', (req, res) => {
+    const content = simulation.workspace.readProjectFile(
+      req.params.slug,
+      req.params.filename
+    );
+    if (content === null) {
+      res.status(404).json({ error: 'Generated project file not found.' });
+      return;
+    }
+    res.json({ filename: req.params.filename, content });
+  });
+
+  app.post('/api/projects/:slug/leads', (req, res) => {
+    const { email } = (req.body ?? {}) as { email?: string };
+    if (!email || !email.includes('@')) {
+      res.status(400).json({ error: 'Valid email is required.' });
+      return;
+    }
+    const updated = simulation.captureProjectLead(req.params.slug, email.trim());
+    if (!updated) {
+      res.status(404).json({ error: 'Project not found.' });
+      return;
+    }
+    res.status(201).json({ ok: true, leadsCaptured: updated.leadsCaptured });
+  });
+
+  // Serve generated project previews live at /preview/<slug>/index.html
+  app.use('/preview', express.static(simulation.workspace.getRootDir()));
 
   // Serve built Vite client in production
   const staticDir =

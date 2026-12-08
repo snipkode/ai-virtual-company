@@ -77,15 +77,28 @@ test('REST API and WebSocket telemetry endpoints work end-to-end', async () => {
     const chatData = (await chatRes.json()) as { reply: string };
     assert.ok(chatData.reply.length > 0);
 
-    // 5. Simulation speed control
+    // 5. Simulation speed & language toggle control
     const ctrlRes = await fetch(`${baseUrl}/api/simulation/control`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ speed: 2, paused: false }),
+      body: JSON.stringify({ speed: 2, paused: false, language: 'id' }),
     });
     assert.equal(ctrlRes.status, 200);
-    const ctrlData = (await ctrlRes.json()) as { config: { speed: number } };
+    const ctrlData = (await ctrlRes.json()) as {
+      config: { speed: number; language: string };
+    };
     assert.equal(ctrlData.config.speed, 2);
+    assert.equal(ctrlData.config.language, 'id');
+
+    // 6. Indonesian offline chat reply check
+    const idChatRes = await fetch(`${baseUrl}/api/agents/ceo/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message: 'Bagaimana status perusahaan?', language: 'id' }),
+    });
+    assert.equal(idChatRes.status, 200);
+    const idChatData = (await idChatRes.json()) as { reply: string };
+    assert.match(idChatData.reply, /Laporan langsung/);
   } finally {
     await srv.close();
   }

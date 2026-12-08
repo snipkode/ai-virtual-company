@@ -6,11 +6,14 @@ import type {
   TaskPriority,
   WorkTask,
 } from '../../../shared/types';
+import type { UiTranslations } from '../i18n';
 
 export function DirectiveModal({
+  t,
   onClose,
   onSubmit,
 }: {
+  t: UiTranslations;
   onClose: () => void;
   onSubmit: (data: {
     title: string;
@@ -47,7 +50,7 @@ export function DirectiveModal({
       <div className="w-full max-w-md rounded-xl border border-slate-700 bg-slate-950 p-5 shadow-2xl">
         <div className="flex items-center justify-between border-b border-slate-800 pb-3">
           <h2 className="text-sm font-bold text-white">
-            Issue New Company Directive
+            {t.directiveModalTitle}
           </h2>
           <button
             onClick={onClose}
@@ -60,26 +63,26 @@ export function DirectiveModal({
         <form onSubmit={handleSubmit} className="mt-4 space-y-3">
           <div>
             <label className="mb-1 block text-xs text-slate-300">
-              Directive Title
+              {t.directiveTitleLabel}
             </label>
             <input
               required
               value={title}
               onChange={(e) => setTitle(e.target.value)}
-              placeholder="e.g. Launch Enterprise Billing Portal v2"
+              placeholder={t.directiveTitlePlaceholder}
               className="w-full rounded-md border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white focus:border-cyan-400 focus:outline-none"
             />
           </div>
 
           <div>
             <label className="mb-1 block text-xs text-slate-300">
-              Strategic Objectives
+              {t.directiveObjLabel}
             </label>
             <textarea
               rows={3}
               value={description}
               onChange={(e) => setDescription(e.target.value)}
-              placeholder="Scope for Engineering, UI/UX, Security, QA, Marketing & Finance..."
+              placeholder={t.directiveObjPlaceholder}
               className="w-full rounded-md border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white focus:border-cyan-400 focus:outline-none"
             />
           </div>
@@ -87,7 +90,7 @@ export function DirectiveModal({
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="mb-1 block text-xs text-slate-300">
-                Priority
+                {t.priorityLabel}
               </label>
               <select
                 value={priority}
@@ -103,7 +106,7 @@ export function DirectiveModal({
 
             <div>
               <label className="mb-1 block text-xs text-slate-300">
-                Budget Allocation ($)
+                {t.budgetLabel}
               </label>
               <input
                 type="number"
@@ -122,14 +125,14 @@ export function DirectiveModal({
               onClick={onClose}
               className="rounded-md border border-slate-700 px-3 py-1.5 text-xs text-slate-300 hover:bg-slate-900 cursor-pointer"
             >
-              Cancel
+              {t.cancel}
             </button>
             <button
               type="submit"
               disabled={submitting}
               className="rounded-md bg-cyan-500 px-4 py-1.5 text-xs font-bold text-slate-950 hover:bg-cyan-400 disabled:opacity-50 cursor-pointer"
             >
-              {submitting ? 'Dispatching...' : 'Dispatch to C-Suite'}
+              {submitting ? t.dispatching : t.dispatchBtn}
             </button>
           </div>
         </form>
@@ -147,10 +150,12 @@ interface DetectedOllamaModel {
 
 export function LlmSettingsModal({
   status,
+  t,
   onClose,
   onSave,
 }: {
   status: LlmConfigStatus;
+  t: UiTranslations;
   onClose: () => void;
   onSave: (data: {
     mode: LlmBrainMode;
@@ -223,9 +228,7 @@ export function LlmSettingsModal({
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
       <div className="w-full max-w-lg rounded-xl border border-slate-700 bg-slate-950 p-5 shadow-2xl">
         <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-          <h2 className="text-sm font-bold text-white">
-            AI Brain & Local Ollama Q4 Configuration
-          </h2>
+          <h2 className="text-sm font-bold text-white">{t.llmModalTitle}</h2>
           <button
             onClick={onClose}
             className="text-slate-400 hover:text-white cursor-pointer"
@@ -238,9 +241,9 @@ export function LlmSettingsModal({
         <div className="mt-3 grid grid-cols-3 gap-1.5 rounded-lg border border-slate-800 bg-slate-900 p-1">
           {(
             [
-              { id: 'ollama_q4', label: 'Ollama Q4 Local' },
-              { id: 'live_llm', label: 'Remote API' },
-              { id: 'offline_autopilot', label: 'Offline Rules' },
+              { id: 'ollama_q4', label: t.modeOllama },
+              { id: 'live_llm', label: t.modeRemote },
+              { id: 'offline_autopilot', label: t.modeOffline },
             ] as const
           ).map((item) => (
             <button
@@ -263,7 +266,7 @@ export function LlmSettingsModal({
           <div className="mt-3 rounded-lg border border-slate-800 bg-slate-900/80 p-2.5">
             <div className="flex items-center justify-between text-[11px]">
               <span className="font-semibold text-slate-300">
-                Local Ollama Status
+                {t.ollamaStatusLabel}
               </span>
               <span
                 className={`font-mono ${
@@ -275,10 +278,10 @@ export function LlmSettingsModal({
                 }`}
               >
                 {!ollamaProbe.checked
-                  ? 'Checking localhost:11434...'
+                  ? t.checkingOllama
                   : ollamaProbe.reachable
-                    ? `CONNECTED (${ollamaProbe.models.length} models)`
-                    : 'UNREACHABLE (fallback active)'}
+                    ? `${t.connectedLabel} (${ollamaProbe.models.length} ${t.modelsSuffix})`
+                    : t.unreachableFallback}
               </span>
             </div>
 
@@ -308,7 +311,7 @@ export function LlmSettingsModal({
             <>
               <div>
                 <label className="mb-1 block text-xs text-slate-300">
-                  Endpoint Base URL
+                  {t.endpointUrlLabel}
                 </label>
                 <input
                   value={baseUrl}
@@ -320,7 +323,7 @@ export function LlmSettingsModal({
 
               <div>
                 <label className="mb-1 block text-xs text-slate-300">
-                  Model Name (Q4 default: qwen2.5-coder:3b or qwen2.5-coder:7b)
+                  {t.modelNameLabel}
                 </label>
                 <input
                   value={model}
@@ -335,7 +338,7 @@ export function LlmSettingsModal({
           {mode === 'live_llm' && (
             <div>
               <label className="mb-1 block text-xs text-slate-300">
-                API Key
+                {t.apiKeyLabel}
               </label>
               <input
                 type="password"
@@ -353,14 +356,14 @@ export function LlmSettingsModal({
               onClick={onClose}
               className="rounded-md border border-slate-700 px-3 py-1.5 text-xs text-slate-300 hover:bg-slate-900 cursor-pointer"
             >
-              Cancel
+              {t.cancel}
             </button>
             <button
               type="submit"
               disabled={saving}
               className="rounded-md bg-cyan-500 px-4 py-1.5 text-xs font-bold text-slate-950 hover:bg-cyan-400 disabled:opacity-50 cursor-pointer"
             >
-              {saving ? 'Applying...' : 'Save Brain Config'}
+              {saving ? t.saving : t.saveBrainBtn}
             </button>
           </div>
         </form>
@@ -371,9 +374,11 @@ export function LlmSettingsModal({
 
 export function TaskDeliverablesModal({
   task,
+  t,
   onClose,
 }: {
   task: WorkTask;
+  t: UiTranslations;
   onClose: () => void;
 }) {
   return (
@@ -383,7 +388,8 @@ export function TaskDeliverablesModal({
           <div>
             <h2 className="text-sm font-bold text-white">{task.title}</h2>
             <p className="font-mono text-[11px] uppercase text-cyan-400">
-              Status: {task.status.replace('_', ' ')} · Domain: {task.domain}
+              {t.statusPrefix} {task.status.replace('_', ' ')} · {t.domainPrefix}{' '}
+              {task.domain}
             </p>
           </div>
           <button
@@ -396,9 +402,7 @@ export function TaskDeliverablesModal({
 
         <div className="flex-1 space-y-3 overflow-y-auto p-5">
           {task.deliverables.length === 0 ? (
-            <p className="text-xs text-slate-400">
-              Deliverable artifacts are generated automatically as the assigned AI specialists complete implementation, code review, QA, and security gates.
-            </p>
+            <p className="text-xs text-slate-400">{t.noDeliverables}</p>
           ) : (
             task.deliverables.map((art) => (
               <div
@@ -419,6 +423,39 @@ export function TaskDeliverablesModal({
               </div>
             ))
           )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function ProjectFilePreviewModal({
+  file,
+  onClose,
+}: {
+  file: { slug: string; filename: string; content: string };
+  onClose: () => void;
+}) {
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
+      <div className="flex max-h-[85vh] w-full max-w-3xl flex-col rounded-xl border border-slate-700 bg-slate-950 shadow-2xl">
+        <div className="flex items-center justify-between border-b border-slate-800 px-5 py-3.5">
+          <div>
+            <h2 className="font-mono text-sm font-bold text-white">
+              workspace_outputs/{file.slug}/{file.filename}
+            </h2>
+          </div>
+          <button
+            onClick={onClose}
+            className="text-slate-400 hover:text-white cursor-pointer"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+        <div className="flex-1 overflow-y-auto p-5">
+          <pre className="whitespace-pre-wrap rounded bg-slate-900 p-4 font-mono text-[11px] text-slate-200 overflow-x-auto">
+            {file.content}
+          </pre>
         </div>
       </div>
     </div>

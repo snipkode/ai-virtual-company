@@ -1,6 +1,7 @@
 import type {
   AgentRuntimeState,
   DeliverableArtifact,
+  LanguageCode,
   LlmBrainMode,
   LlmConfigStatus,
   WorkTask,
@@ -221,10 +222,16 @@ export class HybridAiBrain {
   public async generateAgentReply(
     agent: AgentRuntimeState,
     userMessage: string,
-    companyContext: string
+    companyContext: string,
+    language: LanguageCode = 'en'
   ): Promise<{ reply: string; tokens: number; source: 'llm' | 'fallback' }> {
+    const langInstruction =
+      language === 'id'
+        ? 'Reply in natural, professional Bahasa Indonesia.'
+        : 'Reply in concise, professional English.';
+
     const live = await this.callChatCompletion(
-      `You are ${agent.name}, the ${agent.title} (${agent.department} department) inside an AI Virtual Company monitored via office CCTV. Stay in character, be practical and concise (2-4 sentences). Responsibilities: ${agent.responsibilities.join('; ')}. Company snapshot: ${companyContext}`,
+      `You are ${agent.name}, the ${agent.title} (${agent.department} department) inside an AI Virtual Company monitored via office CCTV. ${langInstruction} Stay in character, be practical and concise (2-4 sentences). Responsibilities: ${agent.responsibilities.join('; ')}. Company snapshot: ${companyContext}`,
       userMessage,
       220,
       true
@@ -235,7 +242,7 @@ export class HybridAiBrain {
     }
 
     return {
-      reply: this.buildOfflineReply(agent, userMessage, companyContext),
+      reply: this.buildOfflineReply(agent, userMessage, companyContext, language),
       tokens: 95,
       source: 'fallback',
     };
@@ -269,12 +276,26 @@ export class HybridAiBrain {
   private buildOfflineReply(
     agent: AgentRuntimeState,
     userMessage: string,
-    companyContext: string
+    companyContext: string,
+    language: LanguageCode = 'en'
   ): string {
     const q = userMessage.toLowerCase();
     const statusDesc = agent.currentTaskId
       ? `currently focused on ${agent.statusNote}`
       : `currently ${agent.activity} (${agent.statusNote})`;
+
+    if (language === 'id') {
+      if (q.includes('status') || q.includes('progres') || q.includes('update') || q.includes('kabar')) {
+        return `Laporan langsung dari ${agent.zone.replace('_', ' ')}: saya sedang ${agent.activity} (${agent.statusNote}). Skor performa saya ${agent.performanceScore.toFixed(0)}% dengan ${agent.tasksCompleted} deliverable selesai. ${companyContext}`;
+      }
+      if (q.includes('budget') || q.includes('biaya') || q.includes('anggaran') || agent.id === 'cfo') {
+        return `Dari perspektif ${agent.title} terkait "${userMessage.slice(0, 60)}": kami memantau biaya operasional & compute dengan ketat sambil memprioritaskan milestone berdampak ROI tinggi. ${companyContext}`;
+      }
+      if (q.includes('deploy') || q.includes('security') || q.includes('keamanan') || q.includes('bug')) {
+        return `Siap. Sebagai ${agent.title}, saya memastikan gate code review, verifikasi QA, dan audit keamanan terpenuhi sebelum rilis ke produksi.`;
+      }
+      return `Siap dimengerti — ${agent.name} (${agent.title}) di sini. Saat ini saya sedang ${agent.activity} (${agent.statusNote}). Catatan Anda ("${userMessage.slice(0, 70)}") langsung saya koordinasikan di alur kerja ${agent.department}.`;
+    }
 
     if (q.includes('status') || q.includes('progress') || q.includes('update')) {
       return `Reporting in from ${agent.zone.replace('_', ' ')}: I'm ${statusDesc}. My performance index is ${agent.performanceScore.toFixed(0)}% with ${agent.tasksCompleted} completed deliverables. ${companyContext}`;

@@ -15,6 +15,8 @@ import type {
   CompanyStateSnapshot,
   DeliverableArtifact,
   FinancialSnapshot,
+  LanguageCode,
+  RealProjectState,
   SimulationConfig,
   SupportTicket,
   TaskDomain,
@@ -26,6 +28,7 @@ import type {
 import type { CompanyDatabase } from './database.js';
 import type { HybridAiBrain } from './llmProvider.js';
 import { OfficePathfinder } from './pathfinding.js';
+import { RealProjectWorkspace } from './projectBuilder.js';
 
 const AUTONOMOUS_INITIATIVES = [
   {
@@ -65,6 +68,7 @@ export class CompanySimulation {
   private readonly brain: HybridAiBrain;
   private readonly broadcast: (event: WsServerEvent) => void;
   private readonly inFlightArtifacts = new Set<string>();
+  public readonly workspace: RealProjectWorkspace;
 
   private config: SimulationConfig;
   private agents: AgentRuntimeState[] = [];
@@ -75,6 +79,7 @@ export class CompanySimulation {
   private financials: FinancialSnapshot;
   private tickets: SupportTicket[] = [];
   private kpis: CompanyKpis;
+  private projects: RealProjectState[] = [];
 
   private meetingCooldownTicks = 60;
   private meetingActiveTicks = 0;
@@ -84,15 +89,20 @@ export class CompanySimulation {
     db: CompanyDatabase,
     brain: HybridAiBrain,
     broadcast: (event: WsServerEvent) => void,
-    defaultRequireApproval = true
+    defaultRequireApproval = true,
+    workspaceDir?: string
   ) {
     this.db = db;
     this.brain = brain;
     this.broadcast = broadcast;
+    this.workspace = new RealProjectWorkspace(workspaceDir);
 
     const saved = this.db.loadState();
     if (saved) {
-      this.config = saved.config;
+      this.config = {
+        ...saved.config,
+        language: saved.config.language ?? 'en',
+      };
       this.agents = saved.agents;
       this.directives = saved.directives;
       this.tasks = saved.tasks;
@@ -101,12 +111,14 @@ export class CompanySimulation {
       this.financials = saved.financials;
       this.tickets = saved.tickets;
       this.kpis = saved.kpis;
+      this.projects = saved.projects ?? [];
     } else {
       this.config = {
         paused: false,
         speed: 1,
         requireHumanBoardApproval: defaultRequireApproval,
         autopilotEnabled: true,
+        language: 'en',
         tickCount: 0,
         simTimeIso: new Date().toISOString(),
       };
@@ -171,6 +183,7 @@ export class CompanySimulation {
     this.messages = [];
     this.approvals = [];
     this.tickets = [];
+    this.projects = [];
 
     this.postMessage(
       'ceo',
@@ -213,6 +226,7 @@ export class CompanySimulation {
       tickets: this.tickets.slice(0, 30),
       kpis: { ...this.kpis },
       cameras: CCTV_CAMERAS,
+      projects: this.projects.slice(0, 12),
     };
   }
 
@@ -221,6 +235,7 @@ export class CompanySimulation {
     speed?: 1 | 2 | 4;
     requireHumanBoardApproval?: boolean;
     autopilotEnabled?: boolean;
+    language?: LanguageCode;
     reset?: boolean;
   }): CompanyStateSnapshot {
     if (patch.reset) {
@@ -230,6 +245,7 @@ export class CompanySimulation {
         speed: 1,
         requireHumanBoardApproval: patch.requireHumanBoardApproval ?? true,
         autopilotEnabled: true,
+        language: patch.language ?? this.config.language ?? 'en',
         tickCount: 0,
         simTimeIso: new Date().toISOString(),
       };
@@ -250,6 +266,9 @@ export class CompanySimulation {
     }
     if (typeof patch.autopilotEnabled === 'boolean') {
       this.config.autopilotEnabled = patch.autopilotEnabled;
+    }
+    if (patch.language === 'en' || patch.language === 'id') {
+      this.config.language = patch.language;
     }
     this.persist();
     const snap = this.getSnapshot();
@@ -389,6 +408,148 @@ export class CompanySimulation {
     return directive;
   }
 
+  public launchRealProject(input?: {
+    title?: string;
+    template?: 'landing_page' | 'digital_product';
+  }): { directive: CompanyDirective; project: RealProjectState } {
+    const template = input?.template ?? 'landing_page';
+    const title =
+      input?.title?.trim() ||
+      (template === 'landing_page'
+        ? 'NovaPulse AI SaaS Landing Page'
+        : 'FlowMetric Digital Product Suite');
+    const slugBase = title
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '')
+      .slice(0, 26);
+    const slug = `${slugBase}-${randomUUID().slice(0, 4)}`;
+
+    const directive: CompanyDirective = {
+      id: `dir-${randomUUID().slice(0, 8)}`,
+      title: `[REAL PROJECT] ${title}`,
+      description: `Build, review, QA-test, security-scan, and deploy a working ${template.replace('_', ' ')} to live preview.`,
+      issuedBy: 'ceo',
+      priority: 'high',
+      status: 'active',
+      progressPct: 0,
+      budgetAllocatedUsd: 6500,
+      budgetSpentUsd: 0,
+      createdAt: Date.now(),
+      completedAt: null,
+    };
+    this.directives.unshift(directive);
+    this.broadcast({ type: 'directive_upsert', payload: directive });
+
+    const project: RealProjectState = {
+      id: `prj-${randomUUID().slice(0, 8)}`,
+      directiveId: directive.id,
+      slug,
+      title,
+      template,
+      stage: 'planning',
+      previewUrl: `/preview/${slug}/index.html`,
+      files: [],
+      leadsCaptured: 0,
+      qaPassed: false,
+      securityPassed: false,
+      deployedAt: null,
+    };
+    this.projects.unshift(project);
+    this.broadcast({ type: 'project_upsert', payload: project });
+
+    const projectSteps: Array<{
+      title: string;
+      domain: TaskDomain;
+      assigneeId: string;
+      cost: number;
+    }> = [
+      {
+        title: `1. Product Spec: ${title}`,
+        domain: 'product',
+        assigneeId: 'cpo',
+        cost: 220,
+      },
+      {
+        title: `2. UI/UX Design System: ${title}`,
+        domain: 'design',
+        assigneeId: 'uiux',
+        cost: 300,
+      },
+      {
+        title: `3. Growth Copy & SEO: ${title}`,
+        domain: 'marketing',
+        assigneeId: 'digital_marketer',
+        cost: 260,
+      },
+      {
+        title: `4. Build Interactive App (HTML/CSS/JS): ${title}`,
+        domain: 'frontend',
+        assigneeId: 'frontend',
+        cost: 490,
+      },
+    ];
+
+    for (const step of projectSteps) {
+      const task: WorkTask = {
+        id: `tsk-${randomUUID().slice(0, 8)}`,
+        directiveId: directive.id,
+        title: step.title,
+        description: directive.description,
+        domain: step.domain,
+        priority: 'high',
+        status: 'backlog',
+        assigneeId: step.assigneeId,
+        reviewerId: null,
+        progress: 0,
+        estimatedCostUsd: step.cost,
+        actualCostUsd: 0,
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+        completedAt: null,
+        deliverables: [],
+      };
+      this.tasks.unshift(task);
+      this.broadcast({ type: 'task_upsert', payload: task });
+    }
+
+    this.postMessage(
+      'ceo',
+      'all',
+      'executive',
+      `Launched REAL PROJECT "${title}" -> Workspace /preview/${slug}/index.html. CPO, UI/UX, Marketing & Frontend: execute!`,
+      undefined
+    );
+    this.moveAgentTo('ceo', BOARDROOM_SEATS[0], 'Kickoff: Real Project');
+    this.moveAgentTo('cpo', BOARDROOM_SEATS[1], 'Scoping Real Project');
+    this.dispatchWork();
+    this.persist();
+    return { directive, project };
+  }
+
+  public captureProjectLead(
+    slug: string,
+    email: string
+  ): RealProjectState | null {
+    const project = this.projects.find((p) => p.slug === slug);
+    if (!project) return null;
+
+    project.leadsCaptured += 1;
+    this.kpis.marketingLeadsGenerated += 1;
+    this.financials.monthlyRevenueUsd += 149;
+    this.financials.cashBalanceUsd += 149;
+    this.broadcast({ type: 'project_upsert', payload: project });
+
+    this.postMessage(
+      'digital_marketer',
+      'cmo',
+      'business',
+      `New LIVE lead captured on "${project.title}" (${email}). Total project leads: ${project.leadsCaptured}.`
+    );
+    this.persist();
+    return project;
+  }
+
   public decideApproval(
     approvalId: string,
     decision: 'approved' | 'rejected',
@@ -437,7 +598,8 @@ export class CompanySimulation {
 
   public async chatWithAgent(
     agentId: string,
-    userMessage: string
+    userMessage: string,
+    languageOverride?: LanguageCode
   ): Promise<{ agent: AgentRuntimeState; reply: string; source: 'llm' | 'fallback' } | null> {
     const agent = this.agents.find((a) => a.id === agentId);
     if (!agent) return null;
@@ -449,7 +611,8 @@ export class CompanySimulation {
     const { reply, tokens, source } = await this.brain.generateAgentReply(
       agent,
       userMessage,
-      context
+      context,
+      languageOverride ?? this.config.language
     );
     agent.tokensUsed += tokens;
     agent.speechBubble = reply.slice(0, 72) + (reply.length > 72 ? '...' : '');
@@ -635,6 +798,7 @@ export class CompanySimulation {
             worker.currentTaskId = null;
             worker.tasksCompleted += 1;
             worker.statusNote = 'Code handed off to AI Code Reviewer';
+            this.syncRealProjectProgress(task, 'build');
             this.postMessage(
               worker.id,
               'code_reviewer',
@@ -652,6 +816,7 @@ export class CompanySimulation {
               );
             }
           } else {
+            this.syncRealProjectProgress(task, 'non_eng');
             this.finalizeNonEngineeringTask(worker, task);
           }
           this.broadcast({ type: 'task_upsert', payload: task });
@@ -670,6 +835,7 @@ export class CompanySimulation {
 
             if (task.progress >= 100) {
               this.triggerArtifactGeneration(reviewer, task, 'review');
+              this.syncRealProjectProgress(task, 'review_qa');
               task.status = 'qa_security';
               task.progress = 0;
               reviewer.currentTaskId = null;
@@ -720,6 +886,7 @@ export class CompanySimulation {
             if (needsApproval) {
               task.status = 'pending_approval';
               task.progress = 100;
+              this.syncRealProjectProgress(task, 'pending_deploy');
               const approval: ApprovalRequest = {
                 id: `apr-${randomUUID().slice(0, 8)}`,
                 type: 'deployment',
@@ -761,6 +928,8 @@ export class CompanySimulation {
     this.kpis.sprintVelocity += 2;
     this.financials.monthlyRevenueUsd += 1450;
     this.financials.cashBalanceUsd += 1450;
+
+    this.syncRealProjectProgress(task, 'deploy');
 
     // Send DevOps engineer to the Server Room to deploy!
     const spot = SERVER_CHECK_SPOTS[Math.floor(Math.random() * SERVER_CHECK_SPOTS.length)];
@@ -1065,6 +1234,130 @@ export class CompanySimulation {
     this.broadcast({ type: 'message', payload: msg });
   }
 
+  private syncRealProjectProgress(
+    task: WorkTask,
+    phase: 'non_eng' | 'build' | 'review_qa' | 'pending_deploy' | 'deploy'
+  ): void {
+    const project = this.projects.find((p) => p.directiveId === task.directiveId);
+    if (!project) return;
+
+    if (phase === 'non_eng' && task.domain === 'product') {
+      const spec = this.workspace.generateProductSpec(
+        project.title,
+        task.description
+      );
+      this.workspace.writeProjectFile(
+        project,
+        '01-product-spec.md',
+        spec,
+        task.assigneeId,
+        'Product Spec'
+      );
+      project.stage = 'design_copy';
+    } else if (phase === 'non_eng' && task.domain === 'marketing') {
+      const copyJson = JSON.stringify(
+        {
+          headline: `${project.title}: Ship Faster With Autonomous AI Teams`,
+          subheadline:
+            'Coordinate Engineering, QA, Security, Marketing, and Finance from one real-time 3D CCTV command center.',
+          cta: 'Join Early Access',
+          seoKeywords: ['ai virtual company', 'autonomous agents', 'local ollama q4'],
+        },
+        null,
+        2
+      );
+      this.workspace.writeProjectFile(
+        project,
+        '02-marketing-copy.json',
+        copyJson,
+        task.assigneeId,
+        'Growth Copy'
+      );
+    } else if (phase === 'build' && task.domain === 'design') {
+      const css = this.workspace.generateDesignSystemCss();
+      this.workspace.writeProjectFile(
+        project,
+        'styles.css',
+        css,
+        task.assigneeId,
+        'UI/UX Design'
+      );
+      project.stage = 'building';
+    } else if (phase === 'build' && task.domain === 'frontend') {
+      if (!this.workspace.readProjectFile(project.slug, 'styles.css')) {
+        this.workspace.writeProjectFile(
+          project,
+          'styles.css',
+          this.workspace.generateDesignSystemCss(),
+          'uiux',
+          'UI/UX Design'
+        );
+      }
+      const html = this.workspace.generateLandingPageHtml(
+        project.slug,
+        project.title,
+        `${project.title}: Autonomous AI Workforce in Action`,
+        'Designed by UI/UX, engineered by Frontend/Backend, audited by QA & Security, and deployed by DevOps.'
+      );
+      const js = this.workspace.generateLandingPageJs();
+      this.workspace.writeProjectFile(
+        project,
+        'index.html',
+        html,
+        task.assigneeId,
+        'Frontend Build'
+      );
+      this.workspace.writeProjectFile(
+        project,
+        'app.js',
+        js,
+        'backend',
+        'Interactive JS & API Wiring'
+      );
+      project.stage = 'verifying';
+    } else if (phase === 'review_qa' && task.domain === 'frontend') {
+      const checks = this.workspace.runRealCodeReviewAndQa(project);
+      this.workspace.writeProjectFile(
+        project,
+        '04-code-review.md',
+        checks.reviewReport,
+        'code_reviewer',
+        'Code Review'
+      );
+      this.workspace.writeProjectFile(
+        project,
+        '05-qa-report.md',
+        checks.qaReport,
+        'qa',
+        'Real QA Suite'
+      );
+      this.workspace.writeProjectFile(
+        project,
+        '06-security-audit.md',
+        checks.securityReport,
+        'security',
+        'Security Scan'
+      );
+      project.qaPassed = checks.qaPassed;
+      project.securityPassed = checks.securityPassed;
+    } else if (phase === 'pending_deploy' && task.domain === 'frontend') {
+      project.stage = 'pending_deploy';
+    } else if (phase === 'deploy' && task.domain === 'frontend') {
+      if (!this.workspace.readProjectFile(project.slug, '05-qa-report.md')) {
+        const checks = this.workspace.runRealCodeReviewAndQa(project);
+        this.workspace.writeProjectFile(project, '04-code-review.md', checks.reviewReport, 'code_reviewer', 'Code Review');
+        this.workspace.writeProjectFile(project, '05-qa-report.md', checks.qaReport, 'qa', 'Real QA Suite');
+        this.workspace.writeProjectFile(project, '06-security-audit.md', checks.securityReport, 'security', 'Security Scan');
+        project.qaPassed = checks.qaPassed;
+        project.securityPassed = checks.securityPassed;
+      }
+      project.stage = 'live';
+      project.deployedAt = Date.now();
+    }
+
+    this.broadcast({ type: 'project_upsert', payload: project });
+  }
+
   private persist(): void {
     this.db.saveState({
       config: this.config,
@@ -1076,6 +1369,7 @@ export class CompanySimulation {
       financials: this.financials,
       tickets: this.tickets.slice(0, 40),
       kpis: this.kpis,
+      projects: this.projects.slice(0, 20),
     });
   }
 }

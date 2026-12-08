@@ -1,6 +1,7 @@
 node_modules
 dist
 data
+workspace_outputs
 *.db
 *.db-wal
 *.db-shm

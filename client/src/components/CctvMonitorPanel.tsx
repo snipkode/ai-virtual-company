@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { AgentRuntimeState, CctvCameraPreset } from '../../../shared/types';
+import type { UiTranslations } from '../i18n';
 import { OfficeScene3D } from '../three/OfficeScene3D';
 
 interface CctvMonitorPanelProps {
@@ -17,6 +18,7 @@ interface CctvMonitorPanelProps {
   agents: AgentRuntimeState[];
   simTimeIso: string;
   selectedAgentId: string | null;
+  t: UiTranslations;
   onSelectAgent: (id: string | null) => void;
 }
 
@@ -27,6 +29,7 @@ export function CctvMonitorPanel({
   agents,
   simTimeIso,
   selectedAgentId,
+  t,
   onSelectAgent,
 }: CctvMonitorPanelProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
@@ -153,7 +156,7 @@ export function CctvMonitorPanel({
           <span className="text-slate-600">|</span>
           <span className="font-mono text-xs font-semibold text-cyan-300">
             {quadMode
-              ? 'QUAD MATRIX // 4-CH LIVE'
+              ? t.quadMatrixHud
               : `${activePreset?.code ?? 'CAM-01'} // ${activePreset?.label ?? 'OVERVIEW'}`}
           </span>
           <span className="text-slate-600">|</span>
@@ -162,17 +165,17 @@ export function CctvMonitorPanel({
 
         <div className="flex flex-wrap items-center gap-1.5 font-mono text-[11px]">
           <span className="rounded bg-slate-950/80 border border-slate-800 px-2 py-0.5 text-sky-300">
-            WALKING: {walkingCount}
+            {t.walkingLabel} {walkingCount}
           </span>
           <span className="rounded bg-slate-950/80 border border-slate-800 px-2 py-0.5 text-emerald-300">
-            ACTIVE WORK: {workingCount}
+            {t.activeWorkLabel} {workingCount}
           </span>
           <span className="rounded bg-slate-950/80 border border-slate-800 px-2 py-0.5 text-amber-300">
-            MEETING: {meetingCount}
+            {t.meetingLabel} {meetingCount}
           </span>
           {selectedAgent && (
             <span className="rounded bg-cyan-950/90 border border-cyan-500/50 px-2 py-0.5 text-cyan-200">
-              LOCKED: {selectedAgent.title} ({selectedAgent.name})
+              {t.lockedLabel} {selectedAgent.title} ({selectedAgent.name})
             </span>
           )}
         </div>
@@ -190,7 +193,7 @@ export function CctvMonitorPanel({
           title="Toggle 2x2 Quad CCTV Matrix"
         >
           <Grid2x2 className="h-3.5 w-3.5" />
-          Quad 2x2
+          {t.quadBtn}
         </button>
 
         {selectedAgentId && (
@@ -204,7 +207,7 @@ export function CctvMonitorPanel({
             title="Auto-track selected employee on CCTV PTZ"
           >
             <Crosshair className="h-3.5 w-3.5" />
-            {followTarget ? 'PTZ Tracking' : 'Track Employee'}
+            {followTarget ? t.ptzTracking : t.trackEmployee}
           </button>
         )}
 
@@ -227,10 +230,10 @@ export function CctvMonitorPanel({
             <Eye className="h-3.5 w-3.5" />
           )}
           {visionFilter === 'rgb'
-            ? 'RGB'
+            ? t.rgbMode
             : visionFilter === 'night'
-              ? 'IR Night'
-              : 'Contrast'}
+              ? t.nightMode
+              : t.contrastMode}
         </button>
 
         <button
@@ -243,7 +246,7 @@ export function CctvMonitorPanel({
           title="Toggle CCTV CRT Scanlines"
         >
           <ScanLine className="h-3.5 w-3.5" />
-          CRT
+          {t.crtBtn}
         </button>
 
         {!quadMode && (
@@ -282,7 +285,7 @@ export function CctvMonitorPanel({
 
         <div className="hidden xl:flex items-center gap-2 rounded-md border border-slate-800 bg-slate-950/85 px-3 py-1.5 font-mono text-[11px] text-slate-400 backdrop-blur-md">
           <Radio className="h-3.5 w-3.5 text-emerald-400" />
-          Drag to Pan/Tilt · Scroll to Zoom · Click any AI Employee to Inspect
+          {t.cctvHint}
         </div>
       </div>
     </div>

@@ -8,6 +8,7 @@ import type {
   CompanyDirective,
   CompanyKpis,
   FinancialSnapshot,
+  RealProjectState,
   SimulationConfig,
   SupportTicket,
   WorkTask,
@@ -23,6 +24,7 @@ export interface PersistedCompanyData {
   financials: FinancialSnapshot;
   tickets: SupportTicket[];
   kpis: CompanyKpis;
+  projects?: RealProjectState[];
 }
 
 export class CompanyDatabase {

@@ -1,16 +1,20 @@
 import { useCallback, useEffect, useState } from 'react';
 import type {
   CompanyStateSnapshot,
+  LanguageCode,
   LlmBrainMode,
+  RealProjectState,
   TaskPriority,
   WorkTask,
   WsServerEvent,
 } from '../../shared/types';
+import { TRANSLATIONS } from './i18n';
 import { AgentInspectorDrawer } from './components/AgentInspectorDrawer';
 import { CctvMonitorPanel } from './components/CctvMonitorPanel';
 import {
   DirectiveModal,
   LlmSettingsModal,
+  ProjectFilePreviewModal,
   TaskDeliverablesModal,
 } from './components/Modals';
 import { RightSidebar } from './components/RightSidebar';
@@ -21,8 +25,19 @@ export function App() {
   const [wsConnected, setWsConnected] = useState(false);
   const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
   const [inspectedTaskId, setInspectedTaskId] = useState<string | null>(null);
+  const [inspectedProjectFile, setInspectedProjectFile] = useState<{
+    slug: string;
+    filename: string;
+    content: string;
+  } | null>(null);
   const [showDirectiveModal, setShowDirectiveModal] = useState(false);
   const [showLlmModal, setShowLlmModal] = useState(false);
+  const [language, setLanguage] = useState<LanguageCode>(() => {
+    const saved = localStorage.getItem('avc_lang');
+    return saved === 'id' ? 'id' : 'en';
+  });
+
+  const t = TRANSLATIONS[language];
 
   const loadInitialState = useCallback(async () => {
     const res = await fetch('/api/state');
@@ -116,6 +131,19 @@ export function App() {
             return { ...prev, tickets: nextTickets };
           }
 
+          if (msg.type === 'project_upsert') {
+            const idx = (prev.projects ?? []).findIndex(
+              (p) => p.id === msg.payload.id
+            );
+            const nextProjects: RealProjectState[] =
+              idx >= 0
+                ? (prev.projects ?? []).map((p, i) =>
+                    i === idx ? msg.payload : p
+                  )
+                : [msg.payload, ...(prev.projects ?? [])];
+            return { ...prev, projects: nextProjects };
+          }
+
           if (msg.type === 'llm_status') {
             return { ...prev, llmStatus: msg.payload };
           }
@@ -137,6 +165,7 @@ export function App() {
     paused?: boolean;
     speed?: 1 | 2 | 4;
     requireHumanBoardApproval?: boolean;
+    language?: LanguageCode;
     reset?: boolean;
   }) => {
     const res = await fetch('/api/simulation/control', {
@@ -148,6 +177,12 @@ export function App() {
       const snap = (await res.json()) as CompanyStateSnapshot;
       setState(snap);
     }
+  };
+
+  const handleToggleLanguage = async (nextLang: LanguageCode) => {
+    setLanguage(nextLang);
+    localStorage.setItem('avc_lang', nextLang);
+    await handleControl({ language: nextLang });
   };
 
   const handleIssueDirective = async (data: {
@@ -178,7 +213,7 @@ export function App() {
     await fetch(`/api/agents/${agentId}/chat`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ message }),
+      body: JSON.stringify({ message, language }),
     });
   };
 
@@ -195,10 +230,35 @@ export function App() {
     });
   };
 
+  const handleLaunchRealProject = async () => {
+    await fetch('/api/projects/launch', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        title: 'NovaPulse AI SaaS Landing Page',
+        template: 'landing_page',
+      }),
+    });
+  };
+
+  const handleInspectProjectFile = async (slug: string, filename: string) => {
+    const res = await fetch(
+      `/api/projects/${encodeURIComponent(slug)}/files/${encodeURIComponent(filename)}`
+    );
+    if (res.ok) {
+      const data = (await res.json()) as { filename: string; content: string };
+      setInspectedProjectFile({
+        slug,
+        filename: data.filename,
+        content: data.content,
+      });
+    }
+  };
+
   if (!state) {
     return (
       <div className="flex h-screen items-center justify-center bg-slate-950 font-mono text-sm text-cyan-400">
-        INITIALIZING CCTV SURVEILLANCE & AI WORKFORCE TELEMETRY...
+        {t.loadingTelemetry}
       </div>
     );
   }
@@ -215,9 +275,13 @@ export function App() {
         financials={state.financials}
         kpis={state.kpis}
         wsConnected={wsConnected}
+        language={language}
+        t={t}
+        onChangeLanguage={handleToggleLanguage}
         onControl={handleControl}
         onOpenDirectiveModal={() => setShowDirectiveModal(true)}
         onOpenLlmModal={() => setShowLlmModal(true)}
+        onLaunchRealProject={handleLaunchRealProject}
       />
 
       <main className="relative flex flex-1 flex-col lg:flex-row overflow-hidden">
@@ -227,6 +291,7 @@ export function App() {
             agents={state.agents}
             simTimeIso={state.config.simTimeIso}
             selectedAgentId={selectedAgentId}
+            t={t}
             onSelectAgent={setSelectedAgentId}
           />
 
@@ -234,6 +299,7 @@ export function App() {
             <AgentInspectorDrawer
               agent={selectedAgent}
               messages={state.messages}
+              t={t}
               onClose={() => setSelectedAgentId(null)}
               onSendMessage={handleSendAgentMessage}
             />
@@ -249,15 +315,20 @@ export function App() {
           financials={state.financials}
           kpis={state.kpis}
           tickets={state.tickets}
+          projects={state.projects ?? []}
           selectedAgentId={selectedAgentId}
+          t={t}
           onSelectAgent={(id) => setSelectedAgentId(id)}
           onDecideApproval={handleDecideApproval}
           onInspectTask={(task) => setInspectedTaskId(task.id)}
+          onLaunchRealProject={handleLaunchRealProject}
+          onInspectProjectFile={handleInspectProjectFile}
         />
       </main>
 
       {showDirectiveModal && (
         <DirectiveModal
+          t={t}
           onClose={() => setShowDirectiveModal(false)}
           onSubmit={handleIssueDirective}
         />
@@ -266,6 +337,7 @@ export function App() {
       {showLlmModal && (
         <LlmSettingsModal
           status={state.llmStatus}
+          t={t}
           onClose={() => setShowLlmModal(false)}
           onSave={handleSaveLlm}
         />
@@ -274,7 +346,15 @@ export function App() {
       {inspectedTask && (
         <TaskDeliverablesModal
           task={inspectedTask}
+          t={t}
           onClose={() => setInspectedTaskId(null)}
+        />
+      )}
+
+      {inspectedProjectFile && (
+        <ProjectFilePreviewModal
+          file={inspectedProjectFile}
+          onClose={() => setInspectedProjectFile(null)}
         />
       )}
     </div>
