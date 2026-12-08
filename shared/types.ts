@@ -250,6 +250,8 @@ export interface SimulationConfig {
   simTimeIso: string;
 }
 
+export type ProjectTemplateType = 'landing_page' | 'fullstack_app' | 'none';
+
 export interface ProjectGeneratedFile {
   filename: string;
   authorId: string;
@@ -258,18 +260,27 @@ export interface ProjectGeneratedFile {
   updatedAt: number;
 }
 
+export interface ProjectLeadRecord {
+  id: number;
+  projectSlug: string;
+  email: string;
+  createdAt: number;
+}
+
 export interface RealProjectState {
   id: string;
   directiveId: string;
   slug: string;
   title: string;
-  template: 'landing_page' | 'digital_product';
+  template: 'landing_page' | 'digital_product' | 'fullstack_app';
   stage: 'planning' | 'design_copy' | 'building' | 'verifying' | 'pending_deploy' | 'live';
   previewUrl: string;
   files: ProjectGeneratedFile[];
   leadsCaptured: number;
+  buildPassed: boolean;
   qaPassed: boolean;
   securityPassed: boolean;
+  testSummary: string | null;
   deployedAt: number | null;
 }
 

@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { createVirtualCompanyServer } from '../src/app.js';
 
-test('Board Directive dynamically builds custom real product on disk, passes QA/Security, serves preview, and captures leads', async () => {
+test('Board Directive Software Factory builds multi-file app, runs real node --test, saves CRM leads to SQLite, and exports ZIP', async () => {
   const tmpWorkspace = mkdtempSync(join(tmpdir(), 'avc-proj-'));
   const srv = createVirtualCompanyServer({
     dbPath: ':memory:',
@@ -39,31 +39,57 @@ test('Board Directive dynamically builds custom real product on disk, passes QA/
     assert.ok(created.project, 'Expected real project attached to directive');
     const { slug, previewUrl } = created.project;
 
-    // Advance simulation at 4x speed until all stages build, verify, and deploy live
+    // Advance simulation at 4x speed until all stages build and deploy live
     srv.simulation.updateControl({ speed: 4 });
     for (let i = 0; i < 240; i++) {
       srv.simulation.step(0.25);
       const prj = srv.simulation
         .getSnapshot()
         .projects.find((p) => p.slug === slug);
-      if (prj?.stage === 'live') break;
+      if (prj?.stage === 'live' && prj.buildPassed) break;
     }
 
-    const finalProject = srv.simulation
-      .getSnapshot()
-      .projects.find((p) => p.slug === slug);
-    assert.ok(finalProject, 'Expected project in snapshot');
-    assert.equal(finalProject.stage, 'live');
-    assert.equal(finalProject.qaPassed, true);
-    assert.equal(finalProject.securityPassed, true);
-    assert.ok(
-      finalProject.files.some((f) => f.filename === 'index.html'),
-      'Expected index.html generated on disk'
-    );
-    assert.ok(
-      finalProject.files.some((f) => f.filename === '05-qa-report.md'),
-      'Expected QA report generated on disk'
-    );
+    // Explicitly invoke real verifier endpoint to ensure async verification settled
+    const verifyRes = await fetch(`${baseUrl}/api/projects/${slug}/verify`, {
+      method: 'POST',
+    });
+    assert.equal(verifyRes.status, 200);
+    const verifiedProject = (await verifyRes.json()) as {
+      stage: string;
+      buildPassed: boolean;
+      qaPassed: boolean;
+      securityPassed: boolean;
+      testSummary: string | null;
+      files: Array<{ filename: string }>;
+    };
+
+    assert.equal(verifiedProject.stage, 'live');
+    assert.equal(verifiedProject.buildPassed, true);
+    assert.equal(verifiedProject.qaPassed, true);
+    assert.equal(verifiedProject.securityPassed, true);
+    assert.match(verifiedProject.testSummary ?? '', /node --test/);
+
+    const fileNames = verifiedProject.files.map((f) => f.filename);
+    for (const expected of [
+      'package.json',
+      'schema.sql',
+      'src/domain.mjs',
+      'src/server.mjs',
+      'tests/app.test.mjs',
+      'index.html',
+      'styles.css',
+      'app.js',
+      '05-qa-report.md',
+      '06-security-audit.md',
+    ]) {
+      assert.ok(fileNames.includes(expected), `Expected ${expected} in project files`);
+    }
+
+    // Verify nested file inspection endpoint
+    const nestedFileRes = await fetch(`${baseUrl}/api/projects/${slug}/files/src/server.mjs`);
+    assert.equal(nestedFileRes.status, 200);
+    const nestedJson = (await nestedFileRes.json()) as { content: string };
+    assert.match(nestedJson.content, /createProductServer/);
 
     // Verify generated HTML reflects the dynamic directive title & is served live
     const htmlRes = await fetch(`${baseUrl}${previewUrl}`);
@@ -71,7 +97,7 @@ test('Board Directive dynamically builds custom real product on disk, passes QA/
     const htmlText = await htmlRes.text();
     assert.match(htmlText, /Klinik Gigi Modern Portal/);
 
-    // Verify waitlist lead submission API
+    // Verify SQLite CRM lead submission & retrieval API
     const leadRes = await fetch(`${baseUrl}/api/projects/${slug}/leads`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -81,9 +107,26 @@ test('Board Directive dynamically builds custom real product on disk, passes QA/
     const leadData = (await leadRes.json()) as {
       ok: boolean;
       leadsCaptured: number;
+      lead: { email: string };
     };
     assert.equal(leadData.ok, true);
     assert.equal(leadData.leadsCaptured, 1);
+    assert.equal(leadData.lead.email, 'pasien@klinik.id');
+
+    const listLeadsRes = await fetch(`${baseUrl}/api/projects/${slug}/leads`);
+    assert.equal(listLeadsRes.status, 200);
+    const listLeads = (await listLeadsRes.json()) as {
+      leads: Array<{ email: string }>;
+    };
+    assert.equal(listLeads.leads.length, 1);
+    assert.equal(listLeads.leads[0].email, 'pasien@klinik.id');
+
+    // Verify ZIP archive export
+    const zipRes = await fetch(`${baseUrl}/api/projects/${slug}/export.zip`);
+    assert.equal(zipRes.status, 200);
+    assert.equal(zipRes.headers.get('content-type'), 'application/zip');
+    const zipBuf = Buffer.from(await zipRes.arrayBuffer());
+    assert.equal(zipBuf.subarray(0, 4).toString('binary'), 'PK\x03\x04');
   } finally {
     await srv.close();
     rmSync(tmpWorkspace, { recursive: true, force: true });

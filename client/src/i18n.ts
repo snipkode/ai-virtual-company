@@ -108,6 +108,7 @@ export interface UiTranslations {
   directiveExplain: string;
   createRealOutputLabel: string;
   openLivePreview: string;
+  downloadZip: string;
   leadsCapturedLabel: string;
   generatedFilesLabel: string;
   qaBadge: string;
@@ -222,6 +223,7 @@ export const TRANSLATIONS: Record<LanguageCode, UiTranslations> = {
       'As Board Observer, your Directive mobilizes the C-Suite (CEO, COO, CPO) to break work into specs, design, copy, code, QA, security audit, and DevOps deployment.',
     createRealOutputLabel: 'Build real web product & live preview in workspace',
     openLivePreview: 'Open Live Preview',
+    downloadZip: 'Download .zip',
     leadsCapturedLabel: 'Leads Captured:',
     generatedFilesLabel: 'Generated Files:',
     qaBadge: 'QA',
@@ -334,6 +336,7 @@ export const TRANSLATIONS: Record<LanguageCode, UiTranslations> = {
       'Sebagai Dewan Pengawas, Arahan Anda menggerakkan C-Suite (CEO, COO, CPO) untuk memecah pekerjaan menjadi spesifikasi, desain, copy, kode, QA, audit keamanan, hingga deploy DevOps.',
     createRealOutputLabel: 'Bangun produk web nyata & live preview di workspace',
     openLivePreview: 'Buka Live Preview',
+    downloadZip: 'Unduh .zip',
     leadsCapturedLabel: 'Prospek Masuk:',
     generatedFilesLabel: 'File Dihasilkan:',
     qaBadge: 'QA',

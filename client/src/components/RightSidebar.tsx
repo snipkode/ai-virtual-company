@@ -1,6 +1,7 @@
 import {
   BarChart3,
   CheckCircle2,
+  Download,
   ExternalLink,
   FileCode2,
   FolderCode,
@@ -263,6 +264,13 @@ export function RightSidebar({
                     <div className="flex flex-wrap items-center gap-2 text-[10px] font-mono">
                       <span
                         className={
+                          prj.buildPassed ? 'text-emerald-400' : 'text-slate-500'
+                        }
+                      >
+                        BUILD: {prj.buildPassed ? 'PASS' : 'PENDING'}
+                      </span>
+                      <span
+                        className={
                           prj.qaPassed ? 'text-emerald-400' : 'text-slate-500'
                         }
                       >
@@ -281,6 +289,11 @@ export function RightSidebar({
                         {t.leadsCapturedLabel} {prj.leadsCaptured}
                       </span>
                     </div>
+                    {prj.testSummary && (
+                      <div className="font-mono text-[10px] text-emerald-300/90">
+                        Test Runner: {prj.testSummary}
+                      </div>
+                    )}
 
                     {prj.files.length > 0 && (
                       <div>
@@ -304,15 +317,24 @@ export function RightSidebar({
                     )}
 
                     {hasHtml && (
-                      <a
-                        href={prj.previewUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex w-full items-center justify-center gap-1.5 rounded bg-cyan-500 py-1.5 text-xs font-bold text-slate-950 hover:bg-cyan-400 transition"
-                      >
-                        <ExternalLink className="h-3.5 w-3.5" />
-                        {t.openLivePreview}
-                      </a>
+                      <div className="flex gap-1.5">
+                        <a
+                          href={prj.previewUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex flex-1 items-center justify-center gap-1.5 rounded bg-cyan-500 py-1.5 text-xs font-bold text-slate-950 hover:bg-cyan-400 transition"
+                        >
+                          <ExternalLink className="h-3.5 w-3.5" />
+                          {t.openLivePreview}
+                        </a>
+                        <a
+                          href={`/api/projects/${encodeURIComponent(prj.slug)}/export.zip`}
+                          className="inline-flex items-center justify-center gap-1 rounded border border-emerald-500/50 bg-emerald-500/15 px-2.5 py-1.5 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/25 transition"
+                        >
+                          <Download className="h-3.5 w-3.5" />
+                          {t.downloadZip}
+                        </a>
+                      </div>
                     )}
                   </div>
                 );

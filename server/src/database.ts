@@ -8,6 +8,7 @@ import type {
   CompanyDirective,
   CompanyKpis,
   FinancialSnapshot,
+  ProjectLeadRecord,
   RealProjectState,
   SimulationConfig,
   SupportTicket,
@@ -52,6 +53,13 @@ export class CompanyDatabase {
         summary TEXT NOT NULL,
         created_at INTEGER NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS project_leads (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        project_slug TEXT NOT NULL,
+        email TEXT NOT NULL,
+        created_at INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_project_leads_slug ON project_leads(project_slug);
     `);
   }
 
@@ -86,8 +94,29 @@ export class CompanyDatabase {
     stmt.run(kind, summary, Date.now());
   }
 
+  public insertProjectLead(projectSlug: string, email: string): ProjectLeadRecord {
+    const createdAt = Date.now();
+    const stmt = this.db.prepare(
+      'INSERT INTO project_leads (project_slug, email, created_at) VALUES (?, ?, ?)'
+    );
+    const res = stmt.run(projectSlug, email, createdAt);
+    return {
+      id: Number(res.lastInsertRowid),
+      projectSlug,
+      email,
+      createdAt,
+    };
+  }
+
+  public listProjectLeads(projectSlug: string): ProjectLeadRecord[] {
+    const stmt = this.db.prepare(
+      'SELECT id, project_slug AS projectSlug, email, created_at AS createdAt FROM project_leads WHERE project_slug = ? ORDER BY id DESC LIMIT 100'
+    );
+    return stmt.all(projectSlug) as unknown as ProjectLeadRecord[];
+  }
+
   public resetState(): void {
-    this.db.exec('DELETE FROM company_state; DELETE FROM event_audit;');
+    this.db.exec('DELETE FROM company_state; DELETE FROM event_audit; DELETE FROM project_leads;');
   }
 
   public isReady(): boolean {

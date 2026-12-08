@@ -36,7 +36,7 @@ export interface VirtualCompanyServer {
 }
 
 const SAFE_SLUG_RE = /^[a-zA-Z0-9_-]{1,80}$/;
-const SAFE_FILE_RE = /^[a-zA-Z0-9._-]{1,120}$/;
+const SAFE_REL_PATH_RE = /^[a-zA-Z0-9._/-]{1,160}$/;
 
 function paramStr(value: string | string[] | undefined): string {
   return Array.isArray(value) ? (value[0] ?? '') : (value ?? '');
@@ -320,23 +320,66 @@ export function createVirtualCompanyServer(
     res.status(201).json(result);
   });
 
-  app.get('/api/projects/:slug/files/:filename', (req, res) => {
+  app.get('/api/projects/:slug/files/*', (req, res) => {
     const slug = paramStr(req.params.slug);
-    const filename = paramStr(req.params.filename);
+    const relPath = paramStr((req.params as Record<string, string | string[]>)[0]);
     if (
       !SAFE_SLUG_RE.test(slug) ||
-      !SAFE_FILE_RE.test(filename) ||
-      filename.includes('..')
+      !SAFE_REL_PATH_RE.test(relPath) ||
+      relPath.includes('..')
     ) {
       res.status(400).json({ error: 'Invalid project slug or filename.' });
       return;
     }
-    const content = simulation.workspace.readProjectFile(slug, filename);
+    const content = simulation.workspace.readProjectFile(slug, relPath);
     if (content === null) {
       res.status(404).json({ error: 'Generated project file not found.' });
       return;
     }
-    res.json({ filename, content });
+    res.json({ filename: relPath, content });
+  });
+
+  app.get('/api/projects/:slug/leads', (req, res) => {
+    const slug = paramStr(req.params.slug);
+    if (!SAFE_SLUG_RE.test(slug)) {
+      res.status(400).json({ error: 'Invalid project slug.' });
+      return;
+    }
+    res.json({ leads: simulation.listProjectLeads(slug) });
+  });
+
+  app.post('/api/projects/:slug/verify', writeLimiter, async (req, res, next) => {
+    try {
+      const slug = paramStr(req.params.slug);
+      if (!SAFE_SLUG_RE.test(slug)) {
+        res.status(400).json({ error: 'Invalid project slug.' });
+        return;
+      }
+      const updated = await simulation.verifyProjectNow(slug);
+      if (!updated) {
+        res.status(404).json({ error: 'Project not found.' });
+        return;
+      }
+      res.json(updated);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.get('/api/projects/:slug/export.zip', (req, res) => {
+    const slug = paramStr(req.params.slug);
+    if (!SAFE_SLUG_RE.test(slug)) {
+      res.status(400).json({ error: 'Invalid project slug.' });
+      return;
+    }
+    const zipBuffer = simulation.workspace.exportProjectZip(slug);
+    if (!zipBuffer) {
+      res.status(404).json({ error: 'Project archive not available.' });
+      return;
+    }
+    res.setHeader('Content-Type', 'application/zip');
+    res.setHeader('Content-Disposition', `attachment; filename="${slug}.zip"`);
+    res.send(zipBuffer);
   });
 
   app.post('/api/projects/:slug/leads', writeLimiter, (req, res) => {
@@ -351,12 +394,16 @@ export function createVirtualCompanyServer(
       res.status(400).json({ error: 'Valid email is required.' });
       return;
     }
-    const updated = simulation.captureProjectLead(slug, cleanEmail);
-    if (!updated) {
+    const result = simulation.captureProjectLead(slug, cleanEmail);
+    if (!result) {
       res.status(404).json({ error: 'Project not found.' });
       return;
     }
-    res.status(201).json({ ok: true, leadsCaptured: updated.leadsCaptured });
+    res.status(201).json({
+      ok: true,
+      leadsCaptured: result.project.leadsCaptured,
+      lead: result.lead,
+    });
   });
 
   // Serve generated project previews live at /preview/<slug>/index.html
@@ -404,6 +451,7 @@ export function createVirtualCompanyServer(
       timer = null;
     }
     simulation.flush();
+    await simulation.drainAndDispose();
     for (const client of wss.clients) {
       client.close();
     }

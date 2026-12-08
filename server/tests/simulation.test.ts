@@ -12,9 +12,10 @@ test('CompanySimulation starts clean with zero hardcoded tasks and executes Boar
   const brain = new HybridAiBrain({ mode: 'offline_autopilot' });
   const tmpWorkspace = mkdtempSync(join(tmpdir(), 'avc-sim-'));
   const events: string[] = [];
+  let sim: CompanySimulation | null = null;
 
   try {
-    const sim = new CompanySimulation(
+    sim = new CompanySimulation(
       db,
       brain,
       (evt) => {
@@ -81,7 +82,9 @@ test('CompanySimulation starts clean with zero hardcoded tasks and executes Boar
     const reloadedCeo = reloadedSim.getSnapshot().agents.find((a) => a.id === 'ceo');
     assert.equal(reloadedCeo?.gender, 'female');
     assert.equal(reloadedCeo?.appearance.hairStyle, 'sleek_bun');
+    await reloadedSim.drainAndDispose();
   } finally {
+    await sim?.drainAndDispose();
     db.close();
     rmSync(tmpWorkspace, { recursive: true, force: true });
   }

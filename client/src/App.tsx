@@ -243,8 +243,12 @@ export function App() {
   };
 
   const handleInspectProjectFile = async (slug: string, filename: string) => {
+    const encodedPath = filename
+      .split('/')
+      .map((seg) => encodeURIComponent(seg))
+      .join('/');
     const res = await fetch(
-      `/api/projects/${encodeURIComponent(slug)}/files/${encodeURIComponent(filename)}`
+      `/api/projects/${encodeURIComponent(slug)}/files/${encodedPath}`
     );
     if (res.ok) {
       const data = (await res.json()) as { filename: string; content: string };

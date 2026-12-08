@@ -16,6 +16,7 @@ import type {
   DeliverableArtifact,
   FinancialSnapshot,
   LanguageCode,
+  ProjectLeadRecord,
   RealProjectState,
   SimulationConfig,
   SupportTicket,
@@ -29,6 +30,7 @@ import type { CompanyDatabase } from './database.js';
 import type { HybridAiBrain } from './llmProvider.js';
 import { OfficePathfinder } from './pathfinding.js';
 import { RealProjectWorkspace } from './projectBuilder.js';
+import { ProjectSandboxVerifier } from './projectVerifier.js';
 
 const AUTONOMOUS_INITIATIVES = [
   {
@@ -68,7 +70,11 @@ export class CompanySimulation {
   private readonly brain: HybridAiBrain;
   private readonly broadcast: (event: WsServerEvent) => void;
   private readonly inFlightArtifacts = new Set<string>();
+  private readonly inFlightVerifications = new Set<string>();
+  private readonly pendingPromises = new Set<Promise<unknown>>();
   public readonly workspace: RealProjectWorkspace;
+  private readonly verifier = new ProjectSandboxVerifier();
+  private disposed = false;
 
   private config: SimulationConfig;
   private agents: AgentRuntimeState[] = [];
@@ -414,26 +420,29 @@ export class CompanySimulation {
       directiveId: directive.id,
       slug,
       title: directive.title,
-      template,
+      template: template === 'digital_product' ? 'fullstack_app' : template,
       stage: 'planning',
       previewUrl: `/preview/${slug}/index.html`,
       files: [],
       leadsCaptured: 0,
+      buildPassed: false,
       qaPassed: false,
       securityPassed: false,
+      testSummary: null,
       deployedAt: null,
     };
     this.projects.unshift(project);
     this.broadcast({ type: 'project_upsert', payload: project });
 
     // Kick off AI copy generation asynchronously using active LLM (Claude / Ollama / OpenAI / Offline)
-    void this.brain
+    const copyJob = this.brain
       .generateProjectCopy(
         directive.title,
         directive.description,
         this.config.language
       )
       .then((copy) => {
+        if (this.disposed) return;
         this.workspace.writeProjectFile(
           project,
           '02-marketing-copy.json',
@@ -442,7 +451,11 @@ export class CompanySimulation {
           'Dynamic AI Copy'
         );
         this.broadcast({ type: 'project_upsert', payload: project });
+      })
+      .finally(() => {
+        this.pendingPromises.delete(copyJob);
       });
+    this.pendingPromises.add(copyJob);
 
     return project;
   }
@@ -591,13 +604,15 @@ export class CompanySimulation {
       directiveId: directive.id,
       slug,
       title,
-      template,
+      template: template === 'digital_product' ? 'fullstack_app' : template,
       stage: 'planning',
       previewUrl: `/preview/${slug}/index.html`,
       files: [],
       leadsCaptured: 0,
+      buildPassed: false,
       qaPassed: false,
       securityPassed: false,
+      testSummary: null,
       deployedAt: null,
     };
     this.projects.unshift(project);
@@ -675,10 +690,11 @@ export class CompanySimulation {
   public captureProjectLead(
     slug: string,
     email: string
-  ): RealProjectState | null {
+  ): { project: RealProjectState; lead: ProjectLeadRecord } | null {
     const project = this.projects.find((p) => p.slug === slug);
     if (!project) return null;
 
+    const lead = this.db.insertProjectLead(slug, email);
     project.leadsCaptured += 1;
     this.kpis.marketingLeadsGenerated += 1;
     this.financials.monthlyRevenueUsd += 149;
@@ -690,12 +706,16 @@ export class CompanySimulation {
       'cmo',
       'business',
       this.txt(
-        `New LIVE lead captured on "${project.title}" (${email}). Total project leads: ${project.leadsCaptured}.`,
-        `Prospek BARU masuk secara langsung di "${project.title}" (${email}). Total prospek proyek: ${project.leadsCaptured}.`
+        `New LIVE lead captured & saved to CRM on "${project.title}" (${email}). Total project leads: ${project.leadsCaptured}.`,
+        `Prospek BARU tersimpan ke CRM pada "${project.title}" (${email}). Total prospek proyek: ${project.leadsCaptured}.`
       )
     );
     this.persist();
-    return project;
+    return { project, lead };
+  }
+
+  public listProjectLeads(slug: string): ProjectLeadRecord[] {
+    return this.db.listProjectLeads(slug);
   }
 
   public decideApproval(
@@ -1353,12 +1373,13 @@ export class CompanySimulation {
     kind: DeliverableArtifact['kind']
   ): void {
     const key = `${task.id}:${kind}`;
-    if (this.inFlightArtifacts.has(key)) return;
+    if (this.disposed || this.inFlightArtifacts.has(key)) return;
     this.inFlightArtifacts.add(key);
 
-    void this.brain
+    const job = this.brain
       .generateDeliverable(agent, task, kind, this.config.language)
       .then((res) => {
+        if (this.disposed) return;
         const artifact: DeliverableArtifact = {
           id: `art-${randomUUID().slice(0, 8)}`,
           taskId: task.id,
@@ -1375,7 +1396,9 @@ export class CompanySimulation {
       })
       .finally(() => {
         this.inFlightArtifacts.delete(key);
+        this.pendingPromises.delete(job);
       });
+    this.pendingPromises.add(job);
   }
 
   private inferArtifactKind(domain: TaskDomain): DeliverableArtifact['kind'] {
@@ -1461,6 +1484,44 @@ export class CompanySimulation {
           'Growth Copy'
         );
       }
+    } else if (phase === 'build' && task.domain === 'architecture') {
+      this.workspace.writeProjectFile(
+        project,
+        'package.json',
+        this.workspace.generatePackageJson(project.slug, project.title),
+        task.assigneeId,
+        'Architecture Package'
+      );
+    } else if (phase === 'build' && task.domain === 'database') {
+      this.workspace.writeProjectFile(
+        project,
+        'schema.sql',
+        this.workspace.generateDatabaseSchemaSql(project.slug),
+        task.assigneeId,
+        'Database Schema'
+      );
+    } else if (phase === 'build' && task.domain === 'backend') {
+      this.workspace.writeProjectFile(
+        project,
+        'src/domain.mjs',
+        this.workspace.generateBackendDomainMjs(project.title),
+        task.assigneeId,
+        'Backend Domain'
+      );
+      this.workspace.writeProjectFile(
+        project,
+        'src/server.mjs',
+        this.workspace.generateBackendServerMjs(),
+        task.assigneeId,
+        'Backend HTTP Server'
+      );
+      this.workspace.writeProjectFile(
+        project,
+        'tests/app.test.mjs',
+        this.workspace.generateProductTestMjs(),
+        'qa',
+        'Integration Test Suite'
+      );
     } else if (phase === 'build' && task.domain === 'design') {
       const css = this.workspace.generateDesignSystemCss();
       this.workspace.writeProjectFile(
@@ -1472,15 +1533,81 @@ export class CompanySimulation {
       );
       project.stage = 'building';
     } else if (phase === 'build' && task.domain === 'frontend') {
-      if (!this.workspace.readProjectFile(project.slug, 'styles.css')) {
-        this.workspace.writeProjectFile(
-          project,
-          'styles.css',
-          this.workspace.generateDesignSystemCss(),
-          'uiux',
-          'UI/UX Design'
-        );
+      this.ensureFullstackProjectFiles(project);
+      project.stage = 'verifying';
+    } else if (phase === 'review_qa' && task.domain === 'frontend') {
+      this.ensureFullstackProjectFiles(project);
+      this.runRealVerificationAsync(project);
+    } else if (phase === 'pending_deploy' && task.domain === 'frontend') {
+      project.stage = 'pending_deploy';
+    } else if (phase === 'deploy' && task.domain === 'frontend') {
+      this.ensureFullstackProjectFiles(project);
+      if (!this.workspace.readProjectFile(project.slug, '05-qa-report.md')) {
+        this.runRealVerificationAsync(project);
       }
+      project.stage = 'live';
+      project.deployedAt = Date.now();
+    }
+
+    this.broadcast({ type: 'project_upsert', payload: project });
+  }
+
+  private ensureFullstackProjectFiles(project: RealProjectState): void {
+    if (!this.workspace.readProjectFile(project.slug, 'package.json')) {
+      this.workspace.writeProjectFile(
+        project,
+        'package.json',
+        this.workspace.generatePackageJson(project.slug, project.title),
+        'architect',
+        'Architecture Package'
+      );
+    }
+    if (!this.workspace.readProjectFile(project.slug, 'schema.sql')) {
+      this.workspace.writeProjectFile(
+        project,
+        'schema.sql',
+        this.workspace.generateDatabaseSchemaSql(project.slug),
+        'db_engineer',
+        'Database Schema'
+      );
+    }
+    if (!this.workspace.readProjectFile(project.slug, 'src/domain.mjs')) {
+      this.workspace.writeProjectFile(
+        project,
+        'src/domain.mjs',
+        this.workspace.generateBackendDomainMjs(project.title),
+        'backend',
+        'Backend Domain'
+      );
+    }
+    if (!this.workspace.readProjectFile(project.slug, 'src/server.mjs')) {
+      this.workspace.writeProjectFile(
+        project,
+        'src/server.mjs',
+        this.workspace.generateBackendServerMjs(),
+        'backend',
+        'Backend HTTP Server'
+      );
+    }
+    if (!this.workspace.readProjectFile(project.slug, 'tests/app.test.mjs')) {
+      this.workspace.writeProjectFile(
+        project,
+        'tests/app.test.mjs',
+        this.workspace.generateProductTestMjs(),
+        'qa',
+        'Integration Test Suite'
+      );
+    }
+    if (!this.workspace.readProjectFile(project.slug, 'styles.css')) {
+      this.workspace.writeProjectFile(
+        project,
+        'styles.css',
+        this.workspace.generateDesignSystemCss(),
+        'uiux',
+        'UI/UX Design'
+      );
+    }
+    if (!this.workspace.readProjectFile(project.slug, 'index.html')) {
       const dir = this.directives.find((d) => d.id === project.directiveId);
       const rawCopy = this.workspace.readProjectFile(
         project.slug,
@@ -1513,70 +1640,103 @@ export class CompanySimulation {
           budgetUsd: dir?.budgetAllocatedUsd,
         }
       );
-      const js = this.workspace.generateLandingPageJs();
       this.workspace.writeProjectFile(
         project,
         'index.html',
         html,
-        task.assigneeId,
+        'frontend',
         'Frontend Build'
       );
+    }
+    if (!this.workspace.readProjectFile(project.slug, 'app.js')) {
       this.workspace.writeProjectFile(
         project,
         'app.js',
-        js,
+        this.workspace.generateLandingPageJs(),
         'backend',
         'Interactive JS & API Wiring'
       );
-      project.stage = 'verifying';
-    } else if (phase === 'review_qa' && task.domain === 'frontend') {
-      const checks = this.workspace.runRealCodeReviewAndQa(project);
-      this.workspace.writeProjectFile(
-        project,
-        '04-code-review.md',
-        checks.reviewReport,
-        'code_reviewer',
-        'Code Review'
-      );
-      this.workspace.writeProjectFile(
-        project,
-        '05-qa-report.md',
-        checks.qaReport,
-        'qa',
-        'Real QA Suite'
-      );
-      this.workspace.writeProjectFile(
-        project,
-        '06-security-audit.md',
-        checks.securityReport,
-        'security',
-        'Security Scan'
-      );
-      project.qaPassed = checks.qaPassed;
-      project.securityPassed = checks.securityPassed;
-    } else if (phase === 'pending_deploy' && task.domain === 'frontend') {
-      project.stage = 'pending_deploy';
-    } else if (phase === 'deploy' && task.domain === 'frontend') {
-      if (!this.workspace.readProjectFile(project.slug, '05-qa-report.md')) {
-        const checks = this.workspace.runRealCodeReviewAndQa(project);
-        this.workspace.writeProjectFile(project, '04-code-review.md', checks.reviewReport, 'code_reviewer', 'Code Review');
-        this.workspace.writeProjectFile(project, '05-qa-report.md', checks.qaReport, 'qa', 'Real QA Suite');
-        this.workspace.writeProjectFile(project, '06-security-audit.md', checks.securityReport, 'security', 'Security Scan');
-        project.qaPassed = checks.qaPassed;
-        project.securityPassed = checks.securityPassed;
-      }
-      project.stage = 'live';
-      project.deployedAt = Date.now();
     }
-
-    this.broadcast({ type: 'project_upsert', payload: project });
   }
 
-  public flush(): void {
+  public async verifyProjectNow(slug: string): Promise<RealProjectState | null> {
+    const project = this.projects.find((p) => p.slug === slug);
+    if (!project) return null;
+    this.ensureFullstackProjectFiles(project);
+    const res = await this.verifier.verifyProjectDirectory(
+      this.workspace.getProjectDir(project.slug),
+      project.slug
+    );
+    this.applyVerificationResult(project, res);
+    return project;
+  }
+
+  private runRealVerificationAsync(project: RealProjectState): void {
+    if (this.disposed || this.inFlightVerifications.has(project.slug)) return;
+    this.inFlightVerifications.add(project.slug);
+
+    const job = this.verifier
+      .verifyProjectDirectory(
+        this.workspace.getProjectDir(project.slug),
+        project.slug
+      )
+      .then((res) => {
+        if (this.disposed) return;
+        this.applyVerificationResult(project, res);
+      })
+      .finally(() => {
+        this.inFlightVerifications.delete(project.slug);
+        this.pendingPromises.delete(job);
+      });
+    this.pendingPromises.add(job);
+  }
+
+  private applyVerificationResult(
+    project: RealProjectState,
+    res: Awaited<ReturnType<ProjectSandboxVerifier['verifyProjectDirectory']>>
+  ): void {
+    this.workspace.writeProjectFile(
+      project,
+      '04-code-review.md',
+      res.reviewReport,
+      'code_reviewer',
+      'Code Review'
+    );
+    this.workspace.writeProjectFile(
+      project,
+      '05-qa-report.md',
+      res.qaReport,
+      'qa',
+      'Real Test Runner'
+    );
+    this.workspace.writeProjectFile(
+      project,
+      '06-security-audit.md',
+      res.securityReport,
+      'security',
+      'Security Scan'
+    );
+    project.buildPassed = res.buildPassed;
+    project.qaPassed = res.qaPassed;
+    project.securityPassed = res.securityPassed;
+    project.testSummary = res.testSummary;
+    this.broadcast({ type: 'project_upsert', payload: project });
     this.persist();
   }
 
+  public flush(): void {
+    if (!this.disposed) {
+      this.persist();
+    }
+  }
+
+  public async drainAndDispose(): Promise<void> {
+    this.disposed = true;
+    await Promise.allSettled([...this.pendingPromises]);
+  }
+
   private persist(): void {
+    if (this.disposed) return;
     this.db.saveState({
       config: this.config,
       agents: this.agents,
