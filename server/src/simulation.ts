@@ -94,6 +94,7 @@ export class CompanySimulation {
   private meetingCooldownTicks = 60;
   private meetingActiveTicks = 0;
   private saveCounter = 0;
+  private readonly roamUntilTick = new Map<string, number>();
 
   constructor(
     db: CompanyDatabase,
@@ -1013,7 +1014,9 @@ export class CompanySimulation {
       }
       if (agent.activity === 'break') {
         agent.energy = Math.min(100, agent.energy + 6 * dt);
-        if (agent.energy >= 92) {
+        const holdUntil = this.roamUntilTick.get(agent.id) ?? 0;
+        if (agent.energy >= 92 && this.config.tickCount >= holdUntil) {
+          this.roamUntilTick.delete(agent.id);
           this.moveAgentTo(agent.id, agent.deskPos, this.txt('Returning to workstation', 'Kembali ke meja kerja'));
         }
       } else if (agent.activity === 'working' || agent.activity === 'reviewing') {
@@ -1305,13 +1308,17 @@ export class CompanySimulation {
   }
 
   private dispatchWork(): void {
-    // Return idle workers sitting in other rooms back to their desks
+    // Return idle/roaming workers in other rooms back to their desks once stretch/roam ends
     for (const agent of this.agents) {
+      const holdUntil = this.roamUntilTick.get(agent.id);
+      const finishedRoam = holdUntil !== undefined && this.config.tickCount >= holdUntil;
       if (
-        agent.activity === 'idle' &&
+        (agent.activity === 'idle' || (finishedRoam && agent.activity === 'deploying')) &&
+        (holdUntil === undefined || finishedRoam) &&
         Math.hypot(agent.position.x - agent.deskPos.x, agent.position.z - agent.deskPos.z) > 1.2 &&
         this.meetingActiveTicks <= 0
       ) {
+        this.roamUntilTick.delete(agent.id);
         this.moveAgentTo(agent.id, agent.deskPos, this.txt('Returning to workstation', 'Kembali ke meja kerja'));
       }
     }
@@ -1321,6 +1328,7 @@ export class CompanySimulation {
       const assignee = this.agents.find((a) => a.id === task.assigneeId);
       if (!assignee || assignee.currentTaskId || assignee.activity === 'break') continue;
 
+      this.roamUntilTick.delete(assignee.id);
       assignee.currentTaskId = task.id;
       task.status = 'in_progress';
       task.updatedAt = Date.now();
@@ -1345,6 +1353,46 @@ export class CompanySimulation {
         this.moveAgentTo(agent.id, spot, this.txt('Coffee break (CHRO wellness)', 'Istirahat kopi (kebijakan CHRO)'));
         agent.speechBubble = this.txt('Grabbing espresso', 'Ambil kopi dulu');
         agent.speechExpiresAt = Date.now() + 4000;
+      }
+    }
+
+    // 1b. Natural autonomous stand-up, stretch, server check, and coffee strolls so idle staff aren't frozen in chairs
+    const roamingCount = Array.from(this.roamUntilTick.values()).filter(
+      (until) => until > this.config.tickCount
+    ).length;
+    if (roamingCount < 3) {
+      const idleCandidates = this.agents.filter(
+        (a) =>
+          a.activity === 'idle' &&
+          !a.currentTaskId &&
+          (this.roamUntilTick.get(a.id) ?? 0) <= this.config.tickCount &&
+          Math.hypot(a.position.x - a.deskPos.x, a.position.z - a.deskPos.z) < 0.8
+      );
+      if (idleCandidates.length > 0) {
+        const chosen = idleCandidates[Math.floor(Math.random() * idleCandidates.length)];
+        this.roamUntilTick.set(chosen.id, this.config.tickCount + 36);
+        if (chosen.id === 'devops' || chosen.id === 'backend' || chosen.id === 'security' || chosen.id === 'cto') {
+          const spot = SERVER_CHECK_SPOTS[Math.floor(Math.random() * SERVER_CHECK_SPOTS.length)];
+          this.moveAgentTo(chosen.id, spot, this.txt('Inspecting server cluster health', 'Memeriksa kesehatan cluster server'));
+        } else if (chosen.department === 'engineering') {
+          const huddleSpots = [
+            { x: -16.8, z: 6.8 },
+            { x: -15.5, z: 6.8 },
+            LOUNGE_SPOTS[Math.floor(Math.random() * LOUNGE_SPOTS.length)],
+          ];
+          const spot = huddleSpots[Math.floor(Math.random() * huddleSpots.length)];
+          const isBoard = spot.x < 0;
+          this.moveAgentTo(
+            chosen.id,
+            spot,
+            isBoard
+              ? this.txt('Reviewing sprint board', 'Memeriksa papan sprint')
+              : this.txt('Standing coffee stretch', 'Istirahat berdiri & kopi')
+          );
+        } else {
+          const spot = LOUNGE_SPOTS[Math.floor(Math.random() * LOUNGE_SPOTS.length)];
+          this.moveAgentTo(chosen.id, spot, this.txt('Stand-up lounge stretch', 'Peregangan di ruang santai'));
+        }
       }
     }
 

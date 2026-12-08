@@ -63,8 +63,11 @@ export interface UiTranslations {
   energyLabel: string;
   doneLabel: string;
   currentFocus: string;
+  tabLaptopScreen: string;
   tabWorkLogs: string;
   tabDirectChat: string;
+  focusLaptop3dBtn: string;
+  laptopStandbyHint: string;
   noWorkLogs: string;
   liveStreamTitle: string;
   logsToggleBtn: string;
@@ -186,8 +189,11 @@ export const TRANSLATIONS: Record<LanguageCode, UiTranslations> = {
     energyLabel: 'ENERGY',
     doneLabel: 'DONE',
     currentFocus: 'Current Focus:',
-    tabWorkLogs: 'Live Work Logs',
-    tabDirectChat: 'Direct Chat',
+    tabLaptopScreen: 'Laptop Screen',
+    tabWorkLogs: 'Live Logs',
+    tabDirectChat: 'Chat',
+    focusLaptop3dBtn: 'Zoom 3D Screen',
+    laptopStandbyHint: 'Workstation idle — standing by for next assigned sprint or CLI command.',
     noWorkLogs: 'Standing by — work logs stream here as soon as a task starts.',
     liveStreamTitle: 'LIVE AGENT WORK STREAM',
     logsToggleBtn: 'LOGS',
@@ -308,8 +314,11 @@ export const TRANSLATIONS: Record<LanguageCode, UiTranslations> = {
     energyLabel: 'ENERGI',
     doneLabel: 'SELESAI',
     currentFocus: 'Fokus Saat Ini:',
-    tabWorkLogs: 'Log Kerja Realtime',
-    tabDirectChat: 'Chat Langsung',
+    tabLaptopScreen: 'Layar Laptop',
+    tabWorkLogs: 'Log Live',
+    tabDirectChat: 'Chat',
+    focusLaptop3dBtn: 'Sorot Layar 3D',
+    laptopStandbyHint: 'Laptop siaga — menunggu arahan sprint atau perintah terminal berikutnya.',
     noWorkLogs: 'Siaga — log aktivitas akan muncul otomatis saat tugas dimulai.',
     liveStreamTitle: 'LOG PEKERJAAN AGENT REALTIME',
     logsToggleBtn: 'LOG',

@@ -1,4 +1,4 @@
-import { MessageSquare, Send, Terminal, X } from 'lucide-react';
+import { Eye, Laptop, MessageSquare, Send, Terminal, X } from 'lucide-react';
 import { useState } from 'react';
 import type {
   AgentLogKind,
@@ -15,6 +15,7 @@ interface AgentInspectorDrawerProps {
   messages: AgentMessage[];
   t: UiTranslations;
   onClose: () => void;
+  onFocusLaptop3D: () => void;
   onSendMessage: (agentId: string, text: string) => Promise<void>;
 }
 
@@ -35,9 +36,10 @@ export function AgentInspectorDrawer({
   messages,
   t,
   onClose,
+  onFocusLaptop3D,
   onSendMessage,
 }: AgentInspectorDrawerProps) {
-  const [activeTab, setActiveTab] = useState<'logs' | 'chat'>('logs');
+  const [activeTab, setActiveTab] = useState<'screen' | 'logs' | 'chat'>('screen');
   const [input, setInput] = useState('');
   const [sending, setSending] = useState(false);
 
@@ -128,12 +130,24 @@ export function AgentInspectorDrawer({
         )}
       </div>
 
-      {/* Sub-Tabs: Live Work Logs vs Direct Chat */}
-      <div className="mt-2.5 grid grid-cols-2 gap-1 rounded-lg border border-slate-800 bg-slate-900 p-0.5">
+      {/* Sub-Tabs: Virtual Laptop Screen vs Live Logs vs Direct Chat */}
+      <div className="mt-2.5 grid grid-cols-3 gap-1 rounded-lg border border-slate-800 bg-slate-900 p-0.5">
+        <button
+          type="button"
+          onClick={() => setActiveTab('screen')}
+          className={`inline-flex items-center justify-center gap-1 rounded-md py-1.5 text-[10px] font-semibold transition cursor-pointer ${
+            activeTab === 'screen'
+              ? 'bg-sky-500/20 text-sky-300 border border-sky-500/40'
+              : 'text-slate-400 hover:text-white'
+          }`}
+        >
+          <Laptop className="h-3.5 w-3.5" />
+          {t.tabLaptopScreen}
+        </button>
         <button
           type="button"
           onClick={() => setActiveTab('logs')}
-          className={`inline-flex items-center justify-center gap-1.5 rounded-md py-1.5 text-[11px] font-semibold transition cursor-pointer ${
+          className={`inline-flex items-center justify-center gap-1 rounded-md py-1.5 text-[10px] font-semibold transition cursor-pointer ${
             activeTab === 'logs'
               ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
               : 'text-slate-400 hover:text-white'
@@ -145,7 +159,7 @@ export function AgentInspectorDrawer({
         <button
           type="button"
           onClick={() => setActiveTab('chat')}
-          className={`inline-flex items-center justify-center gap-1.5 rounded-md py-1.5 text-[11px] font-semibold transition cursor-pointer ${
+          className={`inline-flex items-center justify-center gap-1 rounded-md py-1.5 text-[10px] font-semibold transition cursor-pointer ${
             activeTab === 'chat'
               ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/40'
               : 'text-slate-400 hover:text-white'
@@ -156,8 +170,78 @@ export function AgentInspectorDrawer({
         </button>
       </div>
 
-      {/* Tab Body: Live Work Logs */}
-      {activeTab === 'logs' ? (
+      {/* Tab Body: Virtual Laptop Screen */}
+      {activeTab === 'screen' ? (
+        <div className="mt-2">
+          <div className="rounded-lg border-2 border-slate-700 bg-slate-950 shadow-inner overflow-hidden">
+            {/* Laptop Bezel Camera Dot + Titlebar */}
+            <div className="flex items-center justify-between border-b border-slate-800 bg-slate-900 px-2.5 py-1.5">
+              <div className="flex items-center gap-1.5">
+                <span className="h-2 w-2 rounded-full bg-rose-500" />
+                <span className="h-2 w-2 rounded-full bg-amber-400" />
+                <span className="h-2 w-2 rounded-full bg-emerald-400" />
+                <span className="ml-1 font-mono text-[10px] text-slate-300">
+                  {agent.id}@avc-laptop:~
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={onFocusLaptop3D}
+                className="inline-flex items-center gap-1 rounded border border-cyan-500/50 bg-cyan-500/15 px-1.5 py-0.5 font-mono text-[9px] font-semibold text-cyan-300 hover:bg-cyan-500/25 cursor-pointer"
+              >
+                <Eye className="h-2.5 w-2.5" />
+                {t.focusLaptop3dBtn}
+              </button>
+            </div>
+
+            {/* Virtual IDE / Terminal Viewport */}
+            <div className="h-44 overflow-y-auto bg-[#050b16] p-2.5 font-mono text-[10px] leading-relaxed text-slate-200">
+              <div className="flex items-center justify-between text-[9px] text-slate-400 border-b border-slate-800/80 pb-1 mb-1.5">
+                <span>
+                  WORKSPACE: <span className="text-cyan-300">{agent.department}/workspace</span>
+                </span>
+                <span className="uppercase text-emerald-400">● {agent.activity}</span>
+              </div>
+
+              {currentTask ? (
+                <div className="mb-2 rounded border border-slate-800 bg-slate-900/60 p-1.5">
+                  <div className="text-sky-300 font-semibold truncate">
+                    # {currentTask.title}
+                  </div>
+                  <div className="text-[9px] text-slate-400 truncate mt-0.5">
+                    {currentTask.deliverables.length > 0
+                      ? currentTask.deliverables[
+                          currentTask.deliverables.length - 1
+                        ].content.slice(0, 140)
+                      : currentTask.description}
+                  </div>
+                </div>
+              ) : (
+                <div className="mb-2 text-[9px] text-slate-500">
+                  // {t.laptopStandbyHint}
+                </div>
+              )}
+
+              <div className="space-y-1 text-[10px]">
+                <div className="text-cyan-400">
+                  $ avc-worker --agent={agent.id} --focus=&quot;{agent.statusNote}&quot;
+                </div>
+                {agentLogs.slice(0, 4).map((entry) => (
+                  <div key={entry.id} className="text-emerald-300/90 break-words">
+                    <span className="text-slate-500">[{entry.kind}]</span> {entry.message}
+                  </div>
+                ))}
+                <div className="text-cyan-300 flex items-center gap-1 pt-0.5">
+                  <span>&gt;</span>
+                  <span className="inline-block h-3 w-1.5 bg-cyan-400 animate-pulse" />
+                </div>
+              </div>
+            </div>
+          </div>
+          {/* Stylized Laptop Hinge Lip */}
+          <div className="mx-auto h-1.5 w-24 rounded-b-md bg-slate-700/90" />
+        </div>
+      ) : activeTab === 'logs' ? (
         <div className="mt-2 max-h-44 space-y-1.5 overflow-y-auto rounded-lg border border-slate-800 bg-slate-900/75 p-2 font-mono text-[10px]">
           {agentLogs.length === 0 ? (
             <p className="font-sans text-[11px] text-slate-500">{t.noWorkLogs}</p>

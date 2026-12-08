@@ -11,6 +11,10 @@ import type { AgentActivityState, AgentRuntimeState, CctvCameraPreset } from '..
 
 interface CharacterRig {
   id: string;
+  title: string;
+  accentColor: string;
+  deskPos: { x: number; z: number };
+  deskFacing: number;
   root: THREE.Group;
   bodyGroup: THREE.Group;
   torsoGroup: THREE.Group;
@@ -26,6 +30,14 @@ interface CharacterRig {
   coffeeCup: THREE.Group;
   statusRing: THREE.Mesh;
   monitorScreens: THREE.Mesh[];
+  screenCanvas: HTMLCanvasElement;
+  screenCtx: CanvasRenderingContext2D;
+  screenTexture: THREE.CanvasTexture;
+  lastScreenHash: string;
+  lastScreenDrawMs: number;
+  statusNote: string;
+  latestLog: string;
+  hasTask: boolean;
   labelSprite: THREE.Sprite;
   speechSprite: THREE.Sprite;
   lastSpeechText: string | null;
@@ -733,7 +745,8 @@ export class OfficeScene3D {
     x: number,
     z: number,
     facing: number,
-    accentColor: string
+    screenTexture: THREE.CanvasTexture,
+    agentId: string
   ): THREE.Mesh[] {
     const forwardX = Math.sin(facing);
     const forwardZ = Math.cos(facing);
@@ -743,6 +756,11 @@ export class OfficeScene3D {
     const deskGroup = new THREE.Group();
     deskGroup.position.set(x + forwardX * 0.85, 0, z + forwardZ * 0.85);
     deskGroup.rotation.y = facing;
+
+    const registerDeskPick = (mesh: THREE.Object3D) => {
+      mesh.userData.agentId = agentId;
+      this.pickMeshes.push(mesh);
+    };
 
     // Warm slate/oak top
     const top = new THREE.Mesh(
@@ -754,28 +772,75 @@ export class OfficeScene3D {
     top.receiveShadow = true;
     deskGroup.add(top);
 
-    // Desk Mat + Keyboard + Mouse
+    // Desk Mat + Wireless Mouse
     const mat = new THREE.Mesh(
-      new THREE.BoxGeometry(0.86, 0.012, 0.38),
+      new THREE.BoxGeometry(0.96, 0.012, 0.44),
       new THREE.MeshStandardMaterial({ color: '#0f172a', roughness: 0.9 })
     );
     mat.position.set(0, 0.8, -0.1);
     deskGroup.add(mat);
-
-    const keyboard = new THREE.Mesh(
-      new THREE.BoxGeometry(0.42, 0.018, 0.15),
-      new THREE.MeshStandardMaterial({ color: '#1e293b', roughness: 0.5 })
-    );
-    keyboard.position.set(-0.08, 0.812, -0.1);
-    deskGroup.add(keyboard);
 
     const mouse = new THREE.Mesh(
       new THREE.CapsuleGeometry(0.025, 0.04, 4, 8),
       new THREE.MeshStandardMaterial({ color: '#475569', roughness: 0.4 })
     );
     mouse.rotation.x = Math.PI / 2;
-    mouse.position.set(0.24, 0.812, -0.1);
+    mouse.position.set(0.32, 0.812, -0.14);
     deskGroup.add(mouse);
+
+    // Physical 3D Virtual Laptop centered in front of the agent
+    const laptopChassisMat = new THREE.MeshStandardMaterial({
+      color: '#64748b',
+      metalness: 0.78,
+      roughness: 0.25,
+    });
+    const laptopBase = new THREE.Mesh(
+      new THREE.BoxGeometry(0.46, 0.016, 0.31),
+      laptopChassisMat
+    );
+    laptopBase.position.set(-0.03, 0.806, -0.15);
+    laptopBase.castShadow = true;
+    registerDeskPick(laptopBase);
+    deskGroup.add(laptopBase);
+
+    const keybed = new THREE.Mesh(
+      new THREE.BoxGeometry(0.4, 0.006, 0.14),
+      new THREE.MeshStandardMaterial({ color: '#090d16', roughness: 0.55 })
+    );
+    keybed.position.set(-0.03, 0.816, -0.12);
+    deskGroup.add(keybed);
+
+    const trackpad = new THREE.Mesh(
+      new THREE.BoxGeometry(0.14, 0.004, 0.085),
+      new THREE.MeshStandardMaterial({ color: '#1e293b', roughness: 0.3 })
+    );
+    trackpad.position.set(-0.03, 0.816, -0.24);
+    deskGroup.add(trackpad);
+
+    // Hinged laptop lid tilted open (~106°) so screen is visible from behind/above
+    const lidPivot = new THREE.Group();
+    lidPivot.position.set(-0.03, 0.814, 0.004);
+    lidPivot.rotation.x = -0.28;
+    deskGroup.add(lidPivot);
+
+    const lidCover = new THREE.Mesh(
+      new THREE.BoxGeometry(0.46, 0.29, 0.014),
+      laptopChassisMat
+    );
+    lidCover.position.set(0, 0.145, 0);
+    lidCover.castShadow = true;
+    registerDeskPick(lidCover);
+    lidPivot.add(lidCover);
+
+    const laptopScreenMat = new THREE.MeshBasicMaterial({ map: screenTexture });
+    const laptopScreen = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.43, 0.255),
+      laptopScreenMat
+    );
+    laptopScreen.position.set(0, 0.145, -0.009);
+    laptopScreen.rotation.y = Math.PI;
+    registerDeskPick(laptopScreen);
+    lidPivot.add(laptopScreen);
 
     // Steel legs
     const legMat = new THREE.MeshStandardMaterial({ color: '#0f172a', metalness: 0.75 });
@@ -785,28 +850,30 @@ export class OfficeScene3D {
     legR.position.set(0.74, 0.37, 0);
     deskGroup.add(legL, legR);
 
-    // Dual Monitors + Stands
-    const screens: THREE.Mesh[] = [];
-    for (const offsetX of [-0.34, 0.34]) {
+    // Dual Monitors + Stands sharing Live Virtual Screen CanvasTexture
+    const screens: THREE.Mesh[] = [laptopScreen];
+    for (const offsetX of [-0.39, 0.39]) {
       const stand = new THREE.Mesh(
         new THREE.CylinderGeometry(0.025, 0.05, 0.25, 8),
         legMat
       );
-      stand.position.set(offsetX, 0.88, 0.22);
+      stand.position.set(offsetX, 0.88, 0.24);
       deskGroup.add(stand);
 
       const bezel = new THREE.Mesh(
         new THREE.BoxGeometry(0.58, 0.36, 0.036),
         new THREE.MeshStandardMaterial({ color: '#020617', metalness: 0.55 })
       );
-      bezel.position.set(offsetX, 1.06, 0.17);
-      bezel.rotation.y = offsetX < 0 ? 0.14 : -0.14;
+      bezel.position.set(offsetX, 1.12, 0.2);
+      bezel.rotation.y = offsetX < 0 ? 0.18 : -0.18;
+      registerDeskPick(bezel);
       deskGroup.add(bezel);
 
-      const screenMat = new THREE.MeshBasicMaterial({ color: accentColor });
+      const screenMat = new THREE.MeshBasicMaterial({ map: screenTexture });
       const screen = new THREE.Mesh(new THREE.PlaneGeometry(0.53, 0.31), screenMat);
       screen.position.set(0, 0, -0.022);
       screen.rotation.y = Math.PI;
+      registerDeskPick(screen);
       bezel.add(screen);
       screens.push(screen);
     }
@@ -820,11 +887,19 @@ export class OfficeScene3D {
       const isFemale = bp.gender === 'female';
       const app = bp.appearance;
 
+      const screenCanvas = document.createElement('canvas');
+      screenCanvas.width = 320;
+      screenCanvas.height = 200;
+      const screenCtx = screenCanvas.getContext('2d')!;
+      const screenTexture = new THREE.CanvasTexture(screenCanvas);
+      screenTexture.colorSpace = THREE.SRGBColorSpace;
+
       const monitorScreens = this.createDeskForAgent(
         bp.deskPos.x,
         bp.deskPos.z,
         bp.deskFacing,
-        bp.accentColor
+        screenTexture,
+        bp.id
       );
 
       const root = new THREE.Group();
@@ -1113,8 +1188,12 @@ export class OfficeScene3D {
 
       this.scene.add(root);
 
-      this.rigs.set(bp.id, {
+      const initialRig: CharacterRig = {
         id: bp.id,
+        title: bp.title,
+        accentColor: bp.accentColor,
+        deskPos: { ...bp.deskPos },
+        deskFacing: bp.deskFacing,
         root,
         bodyGroup,
         torsoGroup,
@@ -1130,6 +1209,14 @@ export class OfficeScene3D {
         coffeeCup,
         statusRing,
         monitorScreens,
+        screenCanvas,
+        screenCtx,
+        screenTexture,
+        lastScreenHash: '',
+        lastScreenDrawMs: 0,
+        statusNote: 'Ready at workstation',
+        latestLog: '',
+        hasTask: false,
         labelSprite,
         speechSprite,
         lastSpeechText: null,
@@ -1137,7 +1224,9 @@ export class OfficeScene3D {
         targetRotY: bp.deskFacing,
         activity: 'idle',
         walkPhase: 0,
-      });
+      };
+      this.renderAgentScreenTexture(initialRig, performance.now(), true);
+      this.rigs.set(bp.id, initialRig);
     }
   }
 
@@ -1697,7 +1786,106 @@ export class OfficeScene3D {
     return mesh;
   }
 
+  private renderAgentScreenTexture(
+    rig: CharacterRig,
+    nowMs: number,
+    force = false
+  ): void {
+    const blinkFrame = Math.floor(nowMs / 650) % 2;
+    const key = `${rig.activity}|${rig.statusNote}|${rig.latestLog}|${rig.hasTask ? 1 : 0}|${blinkFrame}`;
+    if (!force && rig.lastScreenHash === key) return;
+    if (!force && nowMs - rig.lastScreenDrawMs < 500) return;
+
+    rig.lastScreenHash = key;
+    rig.lastScreenDrawMs = nowMs;
+
+    const ctx = rig.screenCtx;
+    const isWorking =
+      rig.activity === 'working' ||
+      rig.activity === 'reviewing' ||
+      rig.activity === 'deploying';
+
+    // Background IDE / Terminal canvas
+    ctx.fillStyle = isWorking ? '#06101e' : '#090e1a';
+    ctx.fillRect(0, 0, 320, 200);
+
+    // Top OS Window Header Bar
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(0, 0, 320, 28);
+    ctx.fillStyle = '#ef4444';
+    ctx.beginPath();
+    ctx.arc(14, 14, 4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#f59e0b';
+    ctx.beginPath();
+    ctx.arc(26, 14, 4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#22c55e';
+    ctx.beginPath();
+    ctx.arc(38, 14, 4, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = 'bold 11px monospace';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(`${rig.id}@avc-os`, 52, 14);
+
+    // Status Pill
+    const badgeColor = isWorking
+      ? '#22c55e'
+      : rig.activity === 'meeting'
+        ? '#f59e0b'
+        : '#38bdf8';
+    ctx.fillStyle = badgeColor;
+    ctx.fillRect(236, 6, 74, 16);
+    ctx.fillStyle = '#020617';
+    ctx.font = 'bold 10px monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText(rig.activity.toUpperCase().slice(0, 8), 273, 14);
+
+    // Focus Line + Accent Rule
+    ctx.textAlign = 'left';
+    ctx.fillStyle = rig.accentColor;
+    ctx.fillRect(10, 36, 4, 24);
+    ctx.fillStyle = '#e2e8f0';
+    ctx.font = 'bold 12px monospace';
+    const focus = rig.statusNote.slice(0, 30);
+    ctx.fillText(focus, 20, 48);
+
+    // Code / Terminal Streaming Lines
+    const lines = [
+      `$ avc-agent --role=${rig.id} --live`,
+      isWorking
+        ? `> exec: ${rig.latestLog || rig.statusNote}`
+        : `~ standby: ${rig.latestLog || 'awaiting next sprint dispatch'}`,
+      isWorking
+        ? 'const pipeline = await buildAndVerify(task);'
+        : 'status: workstation synced // telemetry ok',
+      isWorking ? 'tests: [PASS] lint: [OK] docker: [READY]' : 'idle: monitor energy saver active',
+    ];
+
+    lines.forEach((line, idx) => {
+      ctx.fillStyle = idx === 1 ? '#34d399' : idx === 2 ? '#7dd3fc' : '#94a3b8';
+      ctx.font = '11px monospace';
+      ctx.fillText(line.slice(0, 38), 12, 82 + idx * 24);
+    });
+
+    // Prompt + Blinking Cursor
+    ctx.fillStyle = '#38bdf8';
+    ctx.font = 'bold 11px monospace';
+    ctx.fillText(`> ${blinkFrame === 0 ? '_' : '█'}`, 12, 178);
+
+    // Accent Glow Border
+    ctx.strokeStyle = isWorking ? rig.accentColor : '#1e293b';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(1, 1, 318, 198);
+
+    rig.screenTexture.needsUpdate = true;
+  }
+
   public syncAgents(agents: AgentRuntimeState[]): void {
+    const now = performance.now();
     for (const agent of agents) {
       const rig = this.rigs.get(agent.id);
       if (!rig) continue;
@@ -1706,20 +1894,45 @@ export class OfficeScene3D {
       rig.targetRotY = agent.rotationY;
       rig.activity = agent.activity;
       rig.walkPhase = agent.walkCyclePhase;
+      rig.statusNote = agent.statusNote;
+      rig.hasTask = Boolean(agent.currentTaskId);
+      const lastEntry = agent.logs && agent.logs.length > 0 ? agent.logs[agent.logs.length - 1] : null;
+      rig.latestLog = lastEntry ? lastEntry.message : '';
 
       const ringMat = rig.statusRing.material as THREE.MeshBasicMaterial;
       ringMat.color.setHex(ACTIVITY_COLORS[agent.activity] ?? 0x64748b);
 
-      // Glow monitors when agent is actively working/reviewing
-      const isWorking = agent.activity === 'working' || agent.activity === 'reviewing';
-      for (const scr of rig.monitorScreens) {
-        (scr.material as THREE.MeshBasicMaterial).color.set(
-          isWorking ? agent.accentColor : '#1e293b'
-        );
-      }
-
+      this.renderAgentScreenTexture(rig, now);
       this.updateSpeechSprite(rig, agent.speechBubble);
     }
+  }
+
+  public focusAgentLaptop(agentId: string): void {
+    const rig = this.rigs.get(agentId);
+    if (!rig) return;
+
+    this.selectedAgentId = agentId;
+    this.selectionRing.visible = true;
+    this.quadMode = false;
+    this.followSelected = false;
+
+    const fwdX = Math.sin(rig.deskFacing);
+    const fwdZ = Math.cos(rig.deskFacing);
+    const rightX = Math.cos(rig.deskFacing);
+    const rightZ = -Math.sin(rig.deskFacing);
+
+    const deskX = rig.deskPos.x + fwdX * 0.8;
+    const deskZ = rig.deskPos.z + fwdZ * 0.8;
+
+    this.primaryCamera.fov = 36;
+    this.primaryCamera.position.set(
+      deskX - fwdX * 1.15 + rightX * 0.56,
+      1.64,
+      deskZ - fwdZ * 1.15 + rightZ * 0.56
+    );
+    this.controls.target.set(deskX, 0.96, deskZ);
+    this.primaryCamera.updateProjectionMatrix();
+    this.controls.update();
   }
 
   public setCameraPreset(preset: CctvCameraPreset): void {
@@ -1807,7 +2020,38 @@ export class OfficeScene3D {
 
     // Smooth character interpolation & procedural limb animation
     for (const rig of this.rigs.values()) {
-      rig.root.position.lerp(rig.targetPos, Math.min(1, dt * 12));
+      // Refresh selected / active virtual laptop screen animation smoothly
+      if (
+        rig.id === this.selectedAgentId ||
+        rig.activity === 'working' ||
+        rig.activity === 'reviewing'
+      ) {
+        this.renderAgentScreenTexture(rig, now);
+      }
+
+      // Compute visual target (if standing idle right at desk chair, step cleanly beside chair instead of clipping seat)
+      const distDesk = Math.hypot(
+        rig.targetPos.x - rig.deskPos.x,
+        rig.targetPos.z - rig.deskPos.z
+      );
+      const isAtBoardSeat = BOARDROOM_SEATS.some(
+        (s) => Math.hypot(rig.targetPos.x - s.x, rig.targetPos.z - s.z) < 0.45
+      );
+      const isSeatedPose =
+        rig.activity === 'working' ||
+        rig.activity === 'reviewing' ||
+        (rig.activity === 'meeting' && isAtBoardSeat);
+
+      let desiredX = rig.targetPos.x;
+      let desiredZ = rig.targetPos.z;
+      if (rig.activity === 'idle' && distDesk < 0.35) {
+        const rightX = Math.cos(rig.deskFacing);
+        const rightZ = -Math.sin(rig.deskFacing);
+        desiredX -= rightX * 0.48;
+        desiredZ -= rightZ * 0.48;
+      }
+
+      rig.root.position.lerp(new THREE.Vector3(desiredX, 0, desiredZ), Math.min(1, dt * 12));
 
       // Shortest angle interpolation
       let diff = rig.targetRotY - rig.root.rotation.y;
@@ -1833,21 +2077,29 @@ export class OfficeScene3D {
         rig.torsoGroup.rotation.x = 0.05;
         rig.headGroup.rotation.y = -rig.torsoGroup.rotation.y * 0.6;
         rig.bodyGroup.position.y = Math.abs(Math.cos(rig.walkPhase)) * 0.045;
-      } else if (rig.activity === 'working' || rig.activity === 'reviewing') {
-        // Seated ergonomic typing posture
+      } else if (isSeatedPose) {
+        // Seated ergonomic posture (typing at laptop or discussing in boardroom chair)
         rig.leftLeg.rotation.x = -1.32;
         rig.rightLeg.rotation.x = -1.32;
         rig.leftKnee.rotation.x = 1.32;
         rig.rightKnee.rotation.x = 1.32;
 
-        rig.leftArm.rotation.x = -0.35;
-        rig.rightArm.rotation.x = -0.35;
-        rig.leftElbow.rotation.x = -0.92 + Math.sin(now * 0.015) * 0.07;
-        rig.rightElbow.rotation.x = -0.92 + Math.cos(now * 0.015) * 0.07;
-
+        if (rig.activity === 'meeting') {
+          rig.leftArm.rotation.x = -0.28;
+          rig.rightArm.rotation.x = -0.42;
+          rig.leftElbow.rotation.x = -0.55;
+          rig.rightElbow.rotation.x = -0.65 + Math.sin(now * 0.004) * 0.16;
+          rig.torsoGroup.rotation.x = 0.02;
+          rig.headGroup.rotation.y = Math.sin(now * 0.0018) * 0.22;
+        } else {
+          rig.leftArm.rotation.x = -0.38;
+          rig.rightArm.rotation.x = -0.38;
+          rig.leftElbow.rotation.x = -0.94 + Math.sin(now * 0.015) * 0.07;
+          rig.rightElbow.rotation.x = -0.94 + Math.cos(now * 0.015) * 0.07;
+          rig.torsoGroup.rotation.x = 0.06;
+          rig.headGroup.rotation.y = Math.sin(now * 0.0014) * 0.14;
+        }
         rig.torsoGroup.rotation.y = 0;
-        rig.torsoGroup.rotation.x = 0.06;
-        rig.headGroup.rotation.y = Math.sin(now * 0.0014) * 0.14;
         rig.bodyGroup.position.y = -0.26;
       } else if (rig.activity === 'break') {
         rig.leftLeg.rotation.x = 0;
@@ -1863,20 +2115,21 @@ export class OfficeScene3D {
         rig.headGroup.rotation.y = Math.sin(now * 0.002) * 0.12;
         rig.bodyGroup.position.y = Math.sin(now * 0.003) * 0.012;
       } else {
+        // Standing beside desk / standing huddle / deploying at server rack
         rig.leftLeg.rotation.x = 0;
         rig.rightLeg.rotation.x = 0;
         rig.leftKnee.rotation.x = 0;
         rig.rightKnee.rotation.x = 0;
-        rig.leftArm.rotation.x = Math.sin(now * 0.002) * 0.04;
-        rig.rightArm.rotation.x = -Math.sin(now * 0.002) * 0.04;
-        rig.leftElbow.rotation.x = -0.12;
+        rig.leftArm.rotation.x = Math.sin(now * 0.002) * 0.05;
+        rig.rightArm.rotation.x = -Math.sin(now * 0.002) * 0.05;
+        rig.leftElbow.rotation.x = -0.14;
         rig.rightElbow.rotation.x =
-          rig.activity === 'meeting'
-            ? -0.35 + Math.sin(now * 0.004) * 0.12
-            : -0.12;
-        rig.torsoGroup.rotation.y = 0;
+          rig.activity === 'deploying'
+            ? -0.45 + Math.sin(now * 0.006) * 0.1
+            : -0.14;
+        rig.torsoGroup.rotation.y = Math.sin(now * 0.0012) * 0.05;
         rig.torsoGroup.rotation.x = 0;
-        rig.headGroup.rotation.y = Math.sin(now * 0.0015) * 0.1;
+        rig.headGroup.rotation.y = Math.sin(now * 0.0015) * 0.14;
         rig.bodyGroup.position.y = Math.sin(now * 0.003) * 0.015;
       }
     }
@@ -1939,6 +2192,9 @@ export class OfficeScene3D {
     cancelAnimationFrame(this.rafId);
     this.resizeObserver.disconnect();
     this.renderer.domElement.removeEventListener('pointerdown', this.handlePointerDown);
+    for (const rig of this.rigs.values()) {
+      rig.screenTexture.dispose();
+    }
     this.controls.dispose();
     this.renderer.dispose();
     if (this.renderer.domElement.parentNode === this.container) {

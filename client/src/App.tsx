@@ -26,6 +26,7 @@ export function App() {
   const [state, setState] = useState<CompanyStateSnapshot | null>(null);
   const [wsConnected, setWsConnected] = useState(false);
   const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
+  const [laptopFocusNonce, setLaptopFocusNonce] = useState(0);
   const [inspectedTaskId, setInspectedTaskId] = useState<string | null>(null);
   const [inspectedProjectFile, setInspectedProjectFile] = useState<{
     slug: string;
@@ -332,6 +333,7 @@ export function App() {
             liveLogs={liveAgentLogs}
             simTimeIso={state.config.simTimeIso}
             selectedAgentId={selectedAgentId}
+            laptopFocusNonce={laptopFocusNonce}
             t={t}
             onSelectAgent={setSelectedAgentId}
           />
@@ -346,6 +348,7 @@ export function App() {
               messages={state.messages}
               t={t}
               onClose={() => setSelectedAgentId(null)}
+              onFocusLaptop3D={() => setLaptopFocusNonce((n) => n + 1)}
               onSendMessage={handleSendAgentMessage}
             />
           )}

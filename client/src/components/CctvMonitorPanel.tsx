@@ -3,6 +3,7 @@ import {
   Crosshair,
   Eye,
   Grid2x2,
+  Laptop,
   Moon,
   Radio,
   RotateCcw,
@@ -24,6 +25,7 @@ interface CctvMonitorPanelProps {
   liveLogs: AgentWorkLogEntry[];
   simTimeIso: string;
   selectedAgentId: string | null;
+  laptopFocusNonce: number;
   t: UiTranslations;
   onSelectAgent: (id: string | null) => void;
 }
@@ -36,6 +38,7 @@ export function CctvMonitorPanel({
   liveLogs,
   simTimeIso,
   selectedAgentId,
+  laptopFocusNonce,
   t,
   onSelectAgent,
 }: CctvMonitorPanelProps) {
@@ -77,6 +80,14 @@ export function CctvMonitorPanel({
       sceneRef.current?.setFollowSelected(false);
     }
   }, [selectedAgentId]);
+
+  useEffect(() => {
+    if (laptopFocusNonce > 0 && selectedAgentId) {
+      setQuadMode(false);
+      setFollowTarget(false);
+      sceneRef.current?.focusAgentLaptop(selectedAgentId);
+    }
+  }, [laptopFocusNonce, selectedAgentId]);
 
   const handleSelectCamera = (preset: CctvCameraPreset) => {
     setActiveCamId(preset.id);
@@ -205,18 +216,32 @@ export function CctvMonitorPanel({
         </button>
 
         {selectedAgentId && (
-          <button
-            onClick={handleToggleFollow}
-            className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium backdrop-blur-md transition cursor-pointer ${
-              followTarget
-                ? 'border-amber-400 bg-amber-500/20 text-amber-200'
-                : 'border-slate-700 bg-slate-950/85 text-slate-300 hover:border-slate-500'
-            }`}
-            title="Auto-track selected employee on CCTV PTZ"
-          >
-            <Crosshair className="h-3.5 w-3.5" />
-            {followTarget ? t.ptzTracking : t.trackEmployee}
-          </button>
+          <>
+            <button
+              onClick={() => {
+                setQuadMode(false);
+                setFollowTarget(false);
+                sceneRef.current?.focusAgentLaptop(selectedAgentId);
+              }}
+              className="inline-flex items-center gap-1.5 rounded-md border border-cyan-500/60 bg-cyan-500/15 px-2.5 py-1.5 text-xs font-medium text-cyan-200 backdrop-blur-md transition hover:bg-cyan-500/25 cursor-pointer"
+              title={t.focusLaptop3dBtn}
+            >
+              <Laptop className="h-3.5 w-3.5" />
+              {t.focusLaptop3dBtn}
+            </button>
+            <button
+              onClick={handleToggleFollow}
+              className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium backdrop-blur-md transition cursor-pointer ${
+                followTarget
+                  ? 'border-amber-400 bg-amber-500/20 text-amber-200'
+                  : 'border-slate-700 bg-slate-950/85 text-slate-300 hover:border-slate-500'
+              }`}
+              title="Auto-track selected employee on CCTV PTZ"
+            >
+              <Crosshair className="h-3.5 w-3.5" />
+              {followTarget ? t.ptzTracking : t.trackEmployee}
+            </button>
+          </>
         )}
 
         <button
