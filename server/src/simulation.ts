@@ -7,8 +7,10 @@ import {
 } from '../../shared/officeLayout.js';
 import { COMPANY_ROSTER } from '../../shared/roster.js';
 import type {
+  AgentLogKind,
   AgentMessage,
   AgentRuntimeState,
+  AgentWorkLogEntry,
   ApprovalRequest,
   CompanyDirective,
   CompanyKpis,
@@ -136,6 +138,7 @@ export class CompanySimulation {
               tasksCompleted: old.tasksCompleted ?? 0,
               tokensUsed: old.tokensUsed ?? 0,
               walkCyclePhase: old.walkCyclePhase ?? 0,
+              logs: Array.isArray(old.logs) ? old.logs.slice(-30) : [],
             }
           : {
               ...bp,
@@ -153,6 +156,7 @@ export class CompanySimulation {
               tasksCompleted: 0,
               tokensUsed: 0,
               walkCyclePhase: 0,
+              logs: [],
             };
       });
       this.directives = saved.directives;
@@ -231,6 +235,7 @@ export class CompanySimulation {
       tasksCompleted: Math.floor(Math.random() * 4) + 1,
       tokensUsed: 0,
       walkCyclePhase: Math.random() * Math.PI * 2,
+      logs: [],
     }));
 
     this.directives = [];
@@ -906,6 +911,14 @@ export class CompanySimulation {
     agent.speechExpiresAt = Date.now() + 7000;
 
     this.postMessage(agent.id, 'board_user', 'direct', reply);
+    this.appendAgentLog(
+      agent.id,
+      'comms',
+      this.txt(
+        `Replied to Board Observer (${source}, ${tokens} tok): "${reply.slice(0, 65)}..."`,
+        `Membalas Dewan Pengawas (${source}, ${tokens} tok): "${reply.slice(0, 65)}..."`
+      )
+    );
     this.persist();
     return { agent: { ...agent }, reply, source };
   }
@@ -1051,6 +1064,7 @@ export class CompanySimulation {
     agent.path = this.pathfinder.findPath(agent.position, destination);
     if (agent.path.length > 0) {
       agent.activity = 'walking';
+      this.appendAgentLog(agent.id, 'movement', statusNote);
     }
   }
 
@@ -1140,6 +1154,11 @@ export class CompanySimulation {
                   `Review Kode LULUS untuk "${task.title}". Diteruskan ke tim QA & Keamanan.`
                 ),
                 task.id
+              );
+              this.appendAgentLog(
+                'code_reviewer',
+                'review',
+                this.txt(`Approved PR: ${task.title}`, `Menyetujui PR: ${task.title}`)
               );
               this.broadcast({ type: 'task_upsert', payload: task });
             }
@@ -1233,6 +1252,11 @@ export class CompanySimulation {
     // Send DevOps engineer to the Server Room to deploy!
     const spot = SERVER_CHECK_SPOTS[Math.floor(Math.random() * SERVER_CHECK_SPOTS.length)];
     this.moveAgentTo('devops', spot, `${this.txt('Deploying', 'Mendeploy')} ${task.title.slice(0, 24)}`);
+    this.appendAgentLog(
+      'devops',
+      'deploy',
+      this.txt(`Production deploy: ${task.title}`, `Deploy produksi: ${task.title}`)
+    );
     const devops = this.agents.find((a) => a.id === 'devops');
     if (devops) {
       devops.speechBubble = `${this.txt('Deployed:', 'Terpasang:')} ${task.title.slice(0, 24)}`;
@@ -1302,6 +1326,11 @@ export class CompanySimulation {
       task.updatedAt = Date.now();
 
       this.moveAgentTo(assignee.id, assignee.deskPos, `${this.txt('Working:', 'Mengerjakan:')} ${task.title.slice(0, 26)}`);
+      this.appendAgentLog(
+        assignee.id,
+        'work',
+        `${this.txt('Started task:', 'Memulai tugas:')} ${task.title}`
+      );
       assignee.speechBubble = `${this.txt('Starting:', 'Memulai:')} ${task.title.slice(0, 26)}`;
       assignee.speechExpiresAt = Date.now() + 4500;
       this.broadcast({ type: 'task_upsert', payload: task });
@@ -1505,6 +1534,14 @@ export class CompanySimulation {
         task.deliverables.push(artifact);
         agent.tokensUsed += res.tokens;
         this.financials.totalComputeCostUsd += (res.tokens / 1000) * 0.002;
+        this.appendAgentLog(
+          agent.id,
+          'llm',
+          this.txt(
+            `Generated ${kind} artifact (${res.tokens} tok): ${task.title.slice(0, 42)}`,
+            `Menghasilkan artefak ${kind} (${res.tokens} tok): ${task.title.slice(0, 42)}`
+          )
+        );
         this.broadcast({ type: 'task_upsert', payload: task });
       })
       .finally(() => {
@@ -1531,6 +1568,29 @@ export class CompanySimulation {
       domain === 'devops' ||
       domain === 'design'
     );
+  }
+
+  private appendAgentLog(
+    agentId: string,
+    kind: AgentLogKind,
+    message: string
+  ): void {
+    const agent = this.agents.find((a) => a.id === agentId);
+    if (!agent) return;
+
+    const entry: AgentWorkLogEntry = {
+      id: `log-${randomUUID().slice(0, 8)}`,
+      agentId,
+      kind,
+      message,
+      timestamp: Date.now(),
+    };
+    if (!Array.isArray(agent.logs)) agent.logs = [];
+    agent.logs.push(entry);
+    if (agent.logs.length > 35) {
+      agent.logs = agent.logs.slice(-30);
+    }
+    this.broadcast({ type: 'agent_log', payload: entry });
   }
 
   private postMessage(
@@ -2008,6 +2068,22 @@ export class CompanySimulation {
     project.qaPassed = res.qaPassed;
     project.securityPassed = res.securityPassed;
     project.testSummary = res.testSummary;
+    this.appendAgentLog(
+      'qa',
+      'qa',
+      this.txt(
+        `QA run (${project.slug}): ${res.testSummary}`,
+        `Pengujian QA (${project.slug}): ${res.testSummary}`
+      )
+    );
+    this.appendAgentLog(
+      'security',
+      'security',
+      this.txt(
+        `Security scan (${project.slug}): ${res.securityPassed ? 'CLEAN' : 'FLAGGED'}`,
+        `Audit keamanan (${project.slug}): ${res.securityPassed ? 'AMAN' : 'PERLU CEK'}`
+      )
+    );
     this.broadcast({ type: 'project_upsert', payload: project });
     this.persist();
   }

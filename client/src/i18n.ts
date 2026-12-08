@@ -63,6 +63,11 @@ export interface UiTranslations {
   energyLabel: string;
   doneLabel: string;
   currentFocus: string;
+  tabWorkLogs: string;
+  tabDirectChat: string;
+  noWorkLogs: string;
+  liveStreamTitle: string;
+  logsToggleBtn: string;
   chatEmptyHint: string;
   messagePlaceholder: string;
 
@@ -181,6 +186,11 @@ export const TRANSLATIONS: Record<LanguageCode, UiTranslations> = {
     energyLabel: 'ENERGY',
     doneLabel: 'DONE',
     currentFocus: 'Current Focus:',
+    tabWorkLogs: 'Live Work Logs',
+    tabDirectChat: 'Direct Chat',
+    noWorkLogs: 'Standing by — work logs stream here as soon as a task starts.',
+    liveStreamTitle: 'LIVE AGENT WORK STREAM',
+    logsToggleBtn: 'LOGS',
     chatEmptyHint: 'Send a direct instruction or ask for a live status report.',
     messagePlaceholder: 'Message',
 
@@ -298,6 +308,11 @@ export const TRANSLATIONS: Record<LanguageCode, UiTranslations> = {
     energyLabel: 'ENERGI',
     doneLabel: 'SELESAI',
     currentFocus: 'Fokus Saat Ini:',
+    tabWorkLogs: 'Log Kerja Realtime',
+    tabDirectChat: 'Chat Langsung',
+    noWorkLogs: 'Siaga — log aktivitas akan muncul otomatis saat tugas dimulai.',
+    liveStreamTitle: 'LOG PEKERJAAN AGENT REALTIME',
+    logsToggleBtn: 'LOG',
     chatEmptyHint: 'Kirim instruksi langsung atau minta laporan status terkini.',
     messagePlaceholder: 'Pesan ke',
 

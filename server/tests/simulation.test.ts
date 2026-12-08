@@ -63,10 +63,13 @@ test('CompanySimulation starts clean with zero hardcoded tasks and executes Boar
       assert.equal(decided?.status, 'approved');
     }
 
-    // Test direct employee chat in offline autopilot mode
+    // Test direct employee chat in offline autopilot mode and real-time work logs
     const chatRes = await sim.chatWithAgent('ceo', 'What is our current status?');
     assert.ok(chatRes);
     assert.ok(chatRes.reply.length > 10);
+    assert.ok(events.includes('agent_log'));
+    const ceoAfterChat = sim.getSnapshot().agents.find((a) => a.id === 'ceo');
+    assert.ok((ceoAfterChat?.logs?.length ?? 0) >= 1);
 
     // Verify legacy DB snapshots without appearance/gender migrate cleanly on reload
     const legacyState = db.loadState()!;

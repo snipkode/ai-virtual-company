@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import type {
+  AgentWorkLogEntry,
   CompanyStateSnapshot,
   LanguageCode,
   LlmBrainMode,
@@ -149,6 +150,20 @@ export function App() {
             return { ...prev, projects: nextProjects };
           }
 
+          if (msg.type === 'agent_log') {
+            return {
+              ...prev,
+              agents: prev.agents.map((a) =>
+                a.id === msg.payload.agentId
+                  ? {
+                      ...a,
+                      logs: [...(a.logs ?? []).slice(-29), msg.payload],
+                    }
+                  : a
+              ),
+            };
+          }
+
           if (msg.type === 'llm_status') {
             return { ...prev, llmStatus: msg.payload };
           }
@@ -286,6 +301,10 @@ export function App() {
   const selectedAgent = state.agents.find((a) => a.id === selectedAgentId) ?? null;
   const inspectedTask: WorkTask | null =
     state.tasks.find((t) => t.id === inspectedTaskId) ?? null;
+  const liveAgentLogs: AgentWorkLogEntry[] = state.agents
+    .flatMap((a) => a.logs ?? [])
+    .sort((a, b) => a.timestamp - b.timestamp)
+    .slice(-18);
 
   return (
     <div className="flex h-screen flex-col bg-slate-950 text-slate-100">
@@ -310,6 +329,7 @@ export function App() {
           <CctvMonitorPanel
             cameras={state.cameras}
             agents={state.agents}
+            liveLogs={liveAgentLogs}
             simTimeIso={state.config.simTimeIso}
             selectedAgentId={selectedAgentId}
             t={t}
@@ -319,6 +339,10 @@ export function App() {
           {selectedAgent && (
             <AgentInspectorDrawer
               agent={selectedAgent}
+              currentTask={
+                state.tasks.find((tk) => tk.id === selectedAgent.currentTaskId) ??
+                null
+              }
               messages={state.messages}
               t={t}
               onClose={() => setSelectedAgentId(null)}

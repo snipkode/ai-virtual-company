@@ -100,6 +100,24 @@ export interface AgentRoleBlueprint {
   hourlyCostUsd: number;
 }
 
+export type AgentLogKind =
+  | 'movement'
+  | 'work'
+  | 'review'
+  | 'qa'
+  | 'security'
+  | 'deploy'
+  | 'llm'
+  | 'comms';
+
+export interface AgentWorkLogEntry {
+  id: string;
+  agentId: string;
+  kind: AgentLogKind;
+  message: string;
+  timestamp: number;
+}
+
 export interface AgentRuntimeState extends AgentRoleBlueprint {
   position: Vec2;
   targetPosition: Vec2;
@@ -115,6 +133,7 @@ export interface AgentRuntimeState extends AgentRoleBlueprint {
   tasksCompleted: number;
   tokensUsed: number;
   walkCyclePhase: number;
+  logs?: AgentWorkLogEntry[];
 }
 
 export interface CompanyDirective {
@@ -349,4 +368,5 @@ export type WsServerEvent =
   | { type: 'approval_upsert'; payload: ApprovalRequest }
   | { type: 'ticket_upsert'; payload: SupportTicket }
   | { type: 'project_upsert'; payload: RealProjectState }
+  | { type: 'agent_log'; payload: AgentWorkLogEntry }
   | { type: 'llm_status'; payload: LlmConfigStatus };

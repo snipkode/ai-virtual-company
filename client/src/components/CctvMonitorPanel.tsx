@@ -7,15 +7,21 @@ import {
   Radio,
   RotateCcw,
   ScanLine,
+  Terminal,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import type { AgentRuntimeState, CctvCameraPreset } from '../../../shared/types';
+import type {
+  AgentRuntimeState,
+  AgentWorkLogEntry,
+  CctvCameraPreset,
+} from '../../../shared/types';
 import type { UiTranslations } from '../i18n';
 import { OfficeScene3D } from '../three/OfficeScene3D';
 
 interface CctvMonitorPanelProps {
   cameras: CctvCameraPreset[];
   agents: AgentRuntimeState[];
+  liveLogs: AgentWorkLogEntry[];
   simTimeIso: string;
   selectedAgentId: string | null;
   t: UiTranslations;
@@ -27,6 +33,7 @@ type VisionFilter = 'rgb' | 'night' | 'thermal';
 export function CctvMonitorPanel({
   cameras,
   agents,
+  liveLogs,
   simTimeIso,
   selectedAgentId,
   t,
@@ -39,6 +46,7 @@ export function CctvMonitorPanel({
   const [quadMode, setQuadMode] = useState(false);
   const [visionFilter, setVisionFilter] = useState<VisionFilter>('rgb');
   const [scanlines, setScanlines] = useState(true);
+  const [showLiveLogs, setShowLiveLogs] = useState(true);
   const [followTarget, setFollowTarget] = useState(false);
 
   useEffect(() => {
@@ -249,6 +257,19 @@ export function CctvMonitorPanel({
           {t.crtBtn}
         </button>
 
+        <button
+          onClick={() => setShowLiveLogs((v) => !v)}
+          className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium backdrop-blur-md transition cursor-pointer ${
+            showLiveLogs
+              ? 'border-emerald-500/60 bg-emerald-500/15 text-emerald-300'
+              : 'border-slate-700 bg-slate-950/85 text-slate-400'
+          }`}
+          title="Toggle Live Agent Work Stream Overlay"
+        >
+          <Terminal className="h-3.5 w-3.5" />
+          {t.logsToggleBtn}
+        </button>
+
         {!quadMode && (
           <button
             onClick={handleResetCam}
@@ -259,6 +280,59 @@ export function CctvMonitorPanel({
           </button>
         )}
       </div>
+
+      {/* Real-Time On-Screen Agent Work Logs Overlay */}
+      {showLiveLogs && liveLogs.length > 0 && (
+        <div className="pointer-events-auto absolute bottom-16 right-3 z-30 hidden sm:flex w-[360px] flex-col rounded-lg border border-slate-700/80 bg-slate-950/88 p-2.5 shadow-xl backdrop-blur-md">
+          <div className="mb-1.5 flex items-center justify-between border-b border-slate-800 pb-1">
+            <span className="inline-flex items-center gap-1.5 font-mono text-[10px] font-bold tracking-wider text-emerald-300">
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
+              {t.liveStreamTitle}
+            </span>
+            <span className="font-mono text-[10px] text-slate-500">
+              {liveLogs.length}
+            </span>
+          </div>
+          <div className="max-h-28 space-y-1 overflow-y-auto pr-1 font-mono text-[10px]">
+            {liveLogs
+              .slice(-6)
+              .reverse()
+              .map((entry) => {
+                const ag = agents.find((a) => a.id === entry.agentId);
+                return (
+                  <button
+                    key={entry.id}
+                    type="button"
+                    onClick={() => onSelectAgent(entry.agentId)}
+                    className={`flex w-full items-start gap-1.5 rounded px-1.5 py-0.5 text-left transition cursor-pointer hover:bg-slate-800/80 ${
+                      selectedAgentId === entry.agentId
+                        ? 'bg-cyan-950/70 text-cyan-200'
+                        : 'text-slate-300'
+                    }`}
+                  >
+                    <span className="shrink-0 text-slate-500">
+                      {new Date(entry.timestamp).toLocaleTimeString([], {
+                        hour12: false,
+                        hour: '2-digit',
+                        minute: '2-digit',
+                        second: '2-digit',
+                      })}
+                    </span>
+                    <span
+                      className="shrink-0 font-bold"
+                      style={{ color: ag?.accentColor ?? '#38bdf8' }}
+                    >
+                      {ag?.title ?? entry.agentId}
+                    </span>
+                    <span className="truncate text-slate-200">
+                      {entry.message}
+                    </span>
+                  </button>
+                );
+              })}
+          </div>
+        </div>
+      )}
 
       {/* Bottom Camera Switcher Bar */}
       <div className="absolute bottom-3 left-3 right-3 z-30 flex flex-wrap items-center justify-between gap-2">
