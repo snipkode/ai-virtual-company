@@ -66,6 +66,21 @@ test('CompanySimulation starts clean with zero hardcoded tasks and executes Boar
     const chatRes = await sim.chatWithAgent('ceo', 'What is our current status?');
     assert.ok(chatRes);
     assert.ok(chatRes.reply.length > 10);
+
+    // Verify legacy DB snapshots without appearance/gender migrate cleanly on reload
+    const legacyState = db.loadState()!;
+    legacyState.agents = legacyState.agents.map((a) => {
+      const stripped = { ...a } as Record<string, unknown>;
+      delete stripped.appearance;
+      delete stripped.gender;
+      return stripped as unknown as typeof a;
+    });
+    db.saveState(legacyState);
+
+    const reloadedSim = new CompanySimulation(db, brain, () => {}, true, tmpWorkspace, false);
+    const reloadedCeo = reloadedSim.getSnapshot().agents.find((a) => a.id === 'ceo');
+    assert.equal(reloadedCeo?.gender, 'female');
+    assert.equal(reloadedCeo?.appearance.hairStyle, 'sleek_bun');
   } finally {
     db.close();
     rmSync(tmpWorkspace, { recursive: true, force: true });

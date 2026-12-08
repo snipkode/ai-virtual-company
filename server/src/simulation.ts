@@ -100,11 +100,51 @@ export class CompanySimulation {
 
     const saved = this.db.loadState();
     if (saved) {
+      const savedAgentMap = new Map(saved.agents.map((a) => [a.id, a]));
       this.config = {
         ...saved.config,
         language: saved.config.language ?? 'en',
       };
-      this.agents = saved.agents;
+      // Always merge with latest COMPANY_ROSTER blueprint so new fields (gender, appearance) migrate cleanly
+      this.agents = COMPANY_ROSTER.map((bp) => {
+        const old = savedAgentMap.get(bp.id);
+        return old
+          ? {
+              ...old,
+              ...bp,
+              position: old.position ?? { ...bp.deskPos },
+              targetPosition: old.targetPosition ?? { ...bp.deskPos },
+              path: Array.isArray(old.path) ? old.path : [],
+              rotationY: old.rotationY ?? bp.deskFacing,
+              activity: old.activity ?? 'idle',
+              statusNote: old.statusNote ?? 'Standing by for directive',
+              speechBubble: old.speechBubble ?? null,
+              speechExpiresAt: old.speechExpiresAt ?? 0,
+              currentTaskId: old.currentTaskId ?? null,
+              energy: old.energy ?? 90,
+              performanceScore: old.performanceScore ?? 90,
+              tasksCompleted: old.tasksCompleted ?? 0,
+              tokensUsed: old.tokensUsed ?? 0,
+              walkCyclePhase: old.walkCyclePhase ?? 0,
+            }
+          : {
+              ...bp,
+              position: { ...bp.deskPos },
+              targetPosition: { ...bp.deskPos },
+              path: [],
+              rotationY: bp.deskFacing,
+              activity: 'idle',
+              statusNote: 'Standing by for directive',
+              speechBubble: null,
+              speechExpiresAt: 0,
+              currentTaskId: null,
+              energy: 90,
+              performanceScore: 90,
+              tasksCompleted: 0,
+              tokensUsed: 0,
+              walkCyclePhase: 0,
+            };
+      });
       this.directives = saved.directives;
       this.tasks = saved.tasks;
       this.messages = saved.messages;

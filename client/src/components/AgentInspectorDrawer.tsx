@@ -56,7 +56,8 @@ export function AgentInspectorDrawer({
               </span>
             </div>
             <p className="text-xs text-slate-400">
-              {agent.name} · {agent.department.toUpperCase()} · {agent.appearance.outfitStyle.replace('_', ' ')}
+              {agent.name} · {agent.department.toUpperCase()} ·{' '}
+              {(agent.appearance?.outfitStyle ?? 'executive_suit').replace('_', ' ')}
             </p>
           </div>
         </div>

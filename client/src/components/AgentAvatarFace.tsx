@@ -22,8 +22,17 @@ export function AgentAvatarFace({
     );
   }
 
-  const { appearance, gender, skinColor, hairColor, shirtColor, accentColor } =
-    agent;
+  const gender = agent.gender ?? 'male';
+  const appearance = agent.appearance ?? {
+    hairStyle: 'exec_sweep',
+    outfitStyle: 'executive_suit',
+    facialHair: 'none',
+    glasses: 'none',
+    eyeColor: '#1e293b',
+    lipColor: '#b47b66',
+    accessory: 'none',
+  };
+  const { skinColor, hairColor, shirtColor, accentColor } = agent;
   const isFemale = gender === 'female';
 
   return (
