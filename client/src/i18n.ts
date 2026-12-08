@@ -76,8 +76,10 @@ export interface UiTranslations {
 
   llmModalTitle: string;
   modeOllama: string;
+  modeClaude: string;
   modeRemote: string;
   modeOffline: string;
+  keyStoredBadge: string;
   ollamaStatusLabel: string;
   checkingOllama: string;
   connectedLabel: string;
@@ -96,10 +98,11 @@ export interface UiTranslations {
   allDepartments: string;
   allFilter: string;
 
-  // Real Project Simulation
-  launchRealProjectBtn: string;
+  // Real Project Simulation & Directive Info
   realProjectsTitle: string;
-  launchLandingDemo: string;
+  realProjectsEmptyHint: string;
+  directiveExplain: string;
+  createRealOutputLabel: string;
   openLivePreview: string;
   leadsCapturedLabel: string;
   generatedFilesLabel: string;
@@ -179,10 +182,12 @@ export const TRANSLATIONS: Record<LanguageCode, UiTranslations> = {
     dispatching: 'Dispatching...',
     dispatchBtn: 'Dispatch to C-Suite',
 
-    llmModalTitle: 'AI Brain & Local Ollama Q4 Configuration',
-    modeOllama: 'Ollama Q4 Local',
-    modeRemote: 'Remote API',
+    llmModalTitle: 'AI Brain Configuration (Ollama Q4 / Claude / OpenAI)',
+    modeOllama: 'Ollama Q4',
+    modeClaude: 'Claude API',
+    modeRemote: 'OpenAI / Compat',
     modeOffline: 'Offline Rules',
+    keyStoredBadge: 'API key stored in server memory (leave blank to keep existing)',
     ollamaStatusLabel: 'Local Ollama Status',
     checkingOllama: 'Checking localhost:11434...',
     connectedLabel: 'CONNECTED',
@@ -202,9 +207,12 @@ export const TRANSLATIONS: Record<LanguageCode, UiTranslations> = {
     allDepartments: 'All Departments',
     allFilter: 'all',
 
-    launchRealProjectBtn: 'Real Project',
-    realProjectsTitle: 'Real Project Outputs (Live Disk Workspace)',
-    launchLandingDemo: '+ Build SaaS Landing Page',
+    realProjectsTitle: 'Real Project Outputs (From Board Directives)',
+    realProjectsEmptyHint:
+      'Issue a Directive from the top bar to dynamically generate real product files & a live web preview here.',
+    directiveExplain:
+      'As Board Observer, your Directive mobilizes the C-Suite (CEO, COO, CPO) to break work into specs, design, copy, code, QA, security audit, and DevOps deployment.',
+    createRealOutputLabel: 'Build real web product & live preview in workspace',
     openLivePreview: 'Open Live Preview',
     leadsCapturedLabel: 'Leads Captured:',
     generatedFilesLabel: 'Generated Files:',
@@ -282,10 +290,12 @@ export const TRANSLATIONS: Record<LanguageCode, UiTranslations> = {
     dispatching: 'Mengirim...',
     dispatchBtn: 'Kirim ke C-Suite',
 
-    llmModalTitle: 'Konfigurasi Otak AI & Ollama Q4 Lokal',
-    modeOllama: 'Ollama Q4 Lokal',
-    modeRemote: 'API Jarak Jauh',
+    llmModalTitle: 'Konfigurasi Otak AI (Ollama Q4 / Claude / OpenAI)',
+    modeOllama: 'Ollama Q4',
+    modeClaude: 'Claude API',
+    modeRemote: 'OpenAI / Compat',
     modeOffline: 'Aturan Offline',
+    keyStoredBadge: 'API key tersimpan aman di server (kosongkan jika tidak diubah)',
     ollamaStatusLabel: 'Status Ollama Lokal',
     checkingOllama: 'Memeriksa localhost:11434...',
     connectedLabel: 'TERHUBUNG',
@@ -305,9 +315,12 @@ export const TRANSLATIONS: Record<LanguageCode, UiTranslations> = {
     allDepartments: 'Semua Departemen',
     allFilter: 'semua',
 
-    launchRealProjectBtn: 'Proyek Real',
-    realProjectsTitle: 'Output Proyek Real (File Workspace Aktif)',
-    launchLandingDemo: '+ Buat Landing Page SaaS',
+    realProjectsTitle: 'Output Proyek Real (Dari Arahan Dewan Pengawas)',
+    realProjectsEmptyHint:
+      'Buat Arahan baru di tombol atas agar tim AI membangun file produk nyata & live preview secara dinamis di sini.',
+    directiveExplain:
+      'Sebagai Dewan Pengawas, Arahan Anda menggerakkan C-Suite (CEO, COO, CPO) untuk memecah pekerjaan menjadi spesifikasi, desain, copy, kode, QA, audit keamanan, hingga deploy DevOps.',
+    createRealOutputLabel: 'Bangun produk web nyata & live preview di workspace',
     openLivePreview: 'Buka Live Preview',
     leadsCapturedLabel: 'Prospek Masuk:',
     generatedFilesLabel: 'File Dihasilkan:',

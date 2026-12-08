@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { resolve } from 'node:path';
 import cors from 'cors';
-import express from 'express';
+import express, { type NextFunction, type Request, type Response } from 'express';
 import { WebSocket, WebSocketServer } from 'ws';
 import type { LanguageCode, LlmBrainMode, TaskPriority, WsServerEvent } from '../../shared/types.js';
 import { CompanyDatabase } from './database.js';
@@ -17,6 +17,8 @@ export interface ServerOptions {
   llmApiKey?: string;
   llmBaseUrl?: string;
   llmModel?: string;
+  corsOrigin?: string;
+  rateLimitMax?: number;
   staticDir?: string;
   workspaceDir?: string;
 }
@@ -32,15 +34,84 @@ export interface VirtualCompanyServer {
   close: () => Promise<void>;
 }
 
+const SAFE_SLUG_RE = /^[a-zA-Z0-9_-]{1,80}$/;
+const SAFE_FILE_RE = /^[a-zA-Z0-9._-]{1,120}$/;
+
+function paramStr(value: string | string[] | undefined): string {
+  return Array.isArray(value) ? (value[0] ?? '') : (value ?? '');
+}
+
+function createRateLimiter(maxRequests: number, windowMs: number) {
+  const hits = new Map<string, { count: number; resetAt: number }>();
+
+  return (req: Request, res: Response, next: NextFunction) => {
+    const ip = req.ip || req.socket.remoteAddress || 'unknown';
+    const now = Date.now();
+    const record = hits.get(ip);
+
+    if (!record || now > record.resetAt) {
+      hits.set(ip, { count: 1, resetAt: now + windowMs });
+      if (hits.size > 2000) {
+        for (const [k, v] of hits.entries()) {
+          if (now > v.resetAt) hits.delete(k);
+        }
+      }
+      next();
+      return;
+    }
+
+    if (record.count >= maxRequests) {
+      res.status(429).json({
+        error: 'Rate limit exceeded. Please retry shortly.',
+        retryAfterSec: Math.ceil((record.resetAt - now) / 1000),
+      });
+      return;
+    }
+
+    record.count += 1;
+    next();
+  };
+}
+
 export function createVirtualCompanyServer(
   options: ServerOptions
 ): VirtualCompanyServer {
   const app = express();
-  app.use(cors());
-  app.use(express.json({ limit: '1mb' }));
+  app.disable('x-powered-by');
+  app.set('trust proxy', 1);
+
+  const allowedOrigins = options.corsOrigin
+    ? options.corsOrigin
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean)
+    : null;
+
+  app.use(
+    cors({
+      origin: allowedOrigins && allowedOrigins.length > 0 ? allowedOrigins : true,
+    })
+  );
+
+  // Baseline security headers
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=()');
+    next();
+  });
+
+  app.use(express.json({ limit: '512kb' }));
+
+  const writeLimiter = createRateLimiter(options.rateLimitMax ?? 120, 60_000);
 
   const httpServer = createServer(app);
-  const wss = new WebSocketServer({ server: httpServer, path: '/ws' });
+  const wss = new WebSocketServer({
+    server: httpServer,
+    path: '/ws',
+    maxPayload: 256 * 1024,
+  });
 
   const broadcast = (event: WsServerEvent) => {
     const payload = JSON.stringify(event);
@@ -76,41 +147,70 @@ export function createVirtualCompanyServer(
     );
   });
 
-  // REST API Endpoints
+  // Operational Health & Readiness Probes
   app.get('/api/health', (_req, res) => {
+    const llm = brain.getStatus();
     res.json({
       ok: true,
+      status: 'healthy',
       service: 'ai-virtual-company',
-      llmMode: brain.getStatus().mode,
+      version: '1.0.0',
+      llmMode: llm.mode,
+      llmConfigured: llm.configured,
+      activeWsClients: wss.clients.size,
       uptimeSec: Math.round(process.uptime()),
     });
+  });
+
+  app.get('/api/ready', (_req, res) => {
+    const dbReady = db.isReady();
+    if (!dbReady) {
+      res.status(503).json({ ok: false, status: 'not_ready', db: false });
+      return;
+    }
+    res.json({ ok: true, status: 'ready', db: true });
   });
 
   app.get('/api/state', (_req, res) => {
     res.json(simulation.getSnapshot());
   });
 
-  app.post('/api/directives', (req, res) => {
+  app.post('/api/directives', writeLimiter, (req, res) => {
     const body = req.body as {
       title?: string;
       description?: string;
       priority?: TaskPriority;
       budgetUsd?: number;
+      createRealOutput?: boolean;
     };
-    if (!body?.title || !body.title.trim()) {
-      res.status(400).json({ error: 'Directive title is required.' });
+    const title = body?.title?.trim() ?? '';
+    if (!title || title.length > 140) {
+      res.status(400).json({
+        error: 'Directive title is required and must be at most 140 characters.',
+      });
       return;
     }
+    const description = (body.description?.trim() || title).slice(0, 1000);
+    const budgetUsd =
+      typeof body.budgetUsd === 'number' && Number.isFinite(body.budgetUsd)
+        ? Math.max(500, Math.min(1_000_000, body.budgetUsd))
+        : 8000;
+
     const directive = simulation.issueDirective({
-      title: body.title,
-      description: body.description?.trim() || body.title,
+      title,
+      description,
       priority: body.priority,
-      budgetUsd: body.budgetUsd,
+      budgetUsd,
+      createRealOutput: body.createRealOutput ?? true,
     });
-    res.status(201).json(directive);
+    const project =
+      simulation
+        .getSnapshot()
+        .projects.find((p) => p.directiveId === directive.id) ?? null;
+    res.status(201).json({ ...directive, project });
   });
 
-  app.post('/api/approvals/:id/decide', (req, res) => {
+  app.post('/api/approvals/:id/decide', writeLimiter, (req, res) => {
     const { decision, decidedBy } = (req.body ?? {}) as {
       decision?: 'approved' | 'rejected';
       decidedBy?: string;
@@ -120,9 +220,9 @@ export function createVirtualCompanyServer(
       return;
     }
     const updated = simulation.decideApproval(
-      req.params.id,
+      paramStr(req.params.id),
       decision,
-      decidedBy?.trim() || 'Board Observer'
+      decidedBy?.trim().slice(0, 80) || 'Board Observer'
     );
     if (!updated) {
       res.status(404).json({ error: 'Pending approval request not found.' });
@@ -131,28 +231,35 @@ export function createVirtualCompanyServer(
     res.json(updated);
   });
 
-  app.post('/api/agents/:id/chat', async (req, res) => {
-    const { message, language } = (req.body ?? {}) as {
-      message?: string;
-      language?: LanguageCode;
-    };
-    if (!message || !message.trim()) {
-      res.status(400).json({ error: 'message is required.' });
-      return;
+  app.post('/api/agents/:id/chat', writeLimiter, async (req, res, next) => {
+    try {
+      const { message, language } = (req.body ?? {}) as {
+        message?: string;
+        language?: LanguageCode;
+      };
+      const cleanMessage = message?.trim() ?? '';
+      if (!cleanMessage || cleanMessage.length > 2000) {
+        res.status(400).json({
+          error: 'message is required and must be at most 2000 characters.',
+        });
+        return;
+      }
+      const result = await simulation.chatWithAgent(
+        paramStr(req.params.id),
+        cleanMessage,
+        language
+      );
+      if (!result) {
+        res.status(404).json({ error: 'Agent not found.' });
+        return;
+      }
+      res.json(result);
+    } catch (err) {
+      next(err);
     }
-    const result = await simulation.chatWithAgent(
-      req.params.id,
-      message.trim(),
-      language
-    );
-    if (!result) {
-      res.status(404).json({ error: 'Agent not found.' });
-      return;
-    }
-    res.json(result);
   });
 
-  app.post('/api/simulation/control', (req, res) => {
+  app.post('/api/simulation/control', writeLimiter, (req, res) => {
     const body = (req.body ?? {}) as {
       paused?: boolean;
       speed?: 1 | 2 | 4;
@@ -165,52 +272,84 @@ export function createVirtualCompanyServer(
     res.json(snapshot);
   });
 
-  app.get('/api/settings/llm/models', async (_req, res) => {
-    const info = await brain.listOllamaModels();
-    res.json(info);
+  app.get('/api/settings/llm/models', async (_req, res, next) => {
+    try {
+      const info = await brain.listOllamaModels();
+      res.json(info);
+    } catch (err) {
+      next(err);
+    }
   });
 
-  app.post('/api/settings/llm', (req, res) => {
+  app.post('/api/settings/llm', writeLimiter, (req, res) => {
     const body = (req.body ?? {}) as {
       mode?: LlmBrainMode;
       apiKey?: string;
       baseUrl?: string;
       model?: string;
     };
+    if (body.baseUrl && body.baseUrl.trim()) {
+      try {
+        const parsed = new URL(body.baseUrl.trim());
+        if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+          res.status(400).json({ error: 'baseUrl must use http or https.' });
+          return;
+        }
+      } catch {
+        res.status(400).json({ error: 'Invalid baseUrl.' });
+        return;
+      }
+    }
     const status = brain.updateSettings(body);
     broadcast({ type: 'llm_status', payload: status });
     res.json(status);
   });
 
   // Real Digital Product / Landing Page Project Endpoints
-  app.post('/api/projects/launch', (req, res) => {
+  app.post('/api/projects/launch', writeLimiter, (req, res) => {
     const body = (req.body ?? {}) as {
       title?: string;
       template?: 'landing_page' | 'digital_product';
     };
-    const result = simulation.launchRealProject(body);
+    const result = simulation.launchRealProject({
+      title: body.title?.slice(0, 120),
+      template: body.template,
+    });
     res.status(201).json(result);
   });
 
   app.get('/api/projects/:slug/files/:filename', (req, res) => {
-    const content = simulation.workspace.readProjectFile(
-      req.params.slug,
-      req.params.filename
-    );
+    const slug = paramStr(req.params.slug);
+    const filename = paramStr(req.params.filename);
+    if (
+      !SAFE_SLUG_RE.test(slug) ||
+      !SAFE_FILE_RE.test(filename) ||
+      filename.includes('..')
+    ) {
+      res.status(400).json({ error: 'Invalid project slug or filename.' });
+      return;
+    }
+    const content = simulation.workspace.readProjectFile(slug, filename);
     if (content === null) {
       res.status(404).json({ error: 'Generated project file not found.' });
       return;
     }
-    res.json({ filename: req.params.filename, content });
+    res.json({ filename, content });
   });
 
-  app.post('/api/projects/:slug/leads', (req, res) => {
+  app.post('/api/projects/:slug/leads', writeLimiter, (req, res) => {
+    const slug = paramStr(req.params.slug);
+    if (!SAFE_SLUG_RE.test(slug)) {
+      res.status(400).json({ error: 'Invalid project slug.' });
+      return;
+    }
     const { email } = (req.body ?? {}) as { email?: string };
-    if (!email || !email.includes('@')) {
+    const cleanEmail = email?.trim() ?? '';
+    if (!cleanEmail || !cleanEmail.includes('@') || cleanEmail.length > 160) {
       res.status(400).json({ error: 'Valid email is required.' });
       return;
     }
-    const updated = simulation.captureProjectLead(req.params.slug, email.trim());
+    const updated = simulation.captureProjectLead(slug, cleanEmail);
     if (!updated) {
       res.status(404).json({ error: 'Project not found.' });
       return;
@@ -227,13 +366,25 @@ export function createVirtualCompanyServer(
   if (existsSync(staticDir)) {
     app.use(express.static(staticDir));
     app.get('*', (req, res, next) => {
-      if (req.path.startsWith('/api') || req.path.startsWith('/ws')) {
+      if (
+        req.path.startsWith('/api') ||
+        req.path.startsWith('/ws') ||
+        req.path.startsWith('/preview')
+      ) {
         next();
         return;
       }
       res.sendFile(resolve(staticDir, 'index.html'));
     });
   }
+
+  // Global safe error handler
+  app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+    const isProd = process.env.NODE_ENV === 'production';
+    const message =
+      !isProd && err instanceof Error ? err.message : 'Internal server error';
+    res.status(500).json({ error: message });
+  });
 
   let timer: NodeJS.Timeout | null = null;
   const tickMs = options.tickMs ?? 250;
@@ -250,6 +401,7 @@ export function createVirtualCompanyServer(
       clearInterval(timer);
       timer = null;
     }
+    simulation.flush();
     for (const client of wss.clients) {
       client.close();
     }

@@ -281,25 +281,87 @@ export class CompanySimulation {
     description: string;
     priority?: TaskPriority;
     budgetUsd?: number;
+    createRealOutput?: boolean;
   }): CompanyDirective {
+    const title = input.title.trim();
+    const description = input.description.trim() || title;
+    const priority = input.priority ?? 'high';
+    const budgetUsd = input.budgetUsd ?? 8000;
+    const createRealOutput = input.createRealOutput ?? true;
+
     const directive = this.createDirectiveInternal(
-      input.title.trim(),
-      input.description.trim(),
-      input.priority ?? 'high',
-      input.budgetUsd ?? 8000,
+      title,
+      description,
+      priority,
+      budgetUsd,
       'ceo'
     );
+
+    if (createRealOutput) {
+      this.attachRealProjectToDirective(directive, 'digital_product');
+    }
+
     this.postMessage(
       'ceo',
       'coo',
       'executive',
-      `New Board Directive issued: "${directive.title}". COO & CPO, mobilize Engineering and Marketing immediately.`,
+      `New Board Directive issued: "${directive.title}".${createRealOutput ? ' Real Workspace output initialized.' : ''} COO & CPO, mobilize Engineering and Marketing immediately.`,
       undefined
     );
     this.moveAgentTo('ceo', BOARDROOM_SEATS[0], 'Leading directive kickoff');
     this.moveAgentTo('coo', BOARDROOM_SEATS[2], 'Coordinating operations kickoff');
+    this.dispatchWork();
     this.persist();
     return directive;
+  }
+
+  private attachRealProjectToDirective(
+    directive: CompanyDirective,
+    template: 'landing_page' | 'digital_product'
+  ): RealProjectState {
+    const slugBase = directive.title
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '')
+      .slice(0, 26) || 'directive-project';
+    const slug = `${slugBase}-${randomUUID().slice(0, 4)}`;
+
+    const project: RealProjectState = {
+      id: `prj-${randomUUID().slice(0, 8)}`,
+      directiveId: directive.id,
+      slug,
+      title: directive.title,
+      template,
+      stage: 'planning',
+      previewUrl: `/preview/${slug}/index.html`,
+      files: [],
+      leadsCaptured: 0,
+      qaPassed: false,
+      securityPassed: false,
+      deployedAt: null,
+    };
+    this.projects.unshift(project);
+    this.broadcast({ type: 'project_upsert', payload: project });
+
+    // Kick off AI copy generation asynchronously using active LLM (Claude / Ollama / OpenAI / Offline)
+    void this.brain
+      .generateProjectCopy(
+        directive.title,
+        directive.description,
+        this.config.language
+      )
+      .then((copy) => {
+        this.workspace.writeProjectFile(
+          project,
+          '02-marketing-copy.json',
+          JSON.stringify(copy, null, 2),
+          'cmo',
+          'Dynamic AI Copy'
+        );
+        this.broadcast({ type: 'project_upsert', payload: project });
+      });
+
+    return project;
   }
 
   private createDirectiveInternal(
@@ -1255,24 +1317,26 @@ export class CompanySimulation {
       );
       project.stage = 'design_copy';
     } else if (phase === 'non_eng' && task.domain === 'marketing') {
-      const copyJson = JSON.stringify(
-        {
-          headline: `${project.title}: Ship Faster With Autonomous AI Teams`,
-          subheadline:
-            'Coordinate Engineering, QA, Security, Marketing, and Finance from one real-time 3D CCTV command center.',
-          cta: 'Join Early Access',
-          seoKeywords: ['ai virtual company', 'autonomous agents', 'local ollama q4'],
-        },
-        null,
-        2
-      );
-      this.workspace.writeProjectFile(
-        project,
-        '02-marketing-copy.json',
-        copyJson,
-        task.assigneeId,
-        'Growth Copy'
-      );
+      if (!this.workspace.readProjectFile(project.slug, '02-marketing-copy.json')) {
+        const copyJson = JSON.stringify(
+          {
+            headline: `${project.title}: Ship Faster With Autonomous AI Teams`,
+            subheadline:
+              'Coordinate Engineering, QA, Security, Marketing, and Finance from one real-time 3D CCTV command center.',
+            cta: 'Join Early Access',
+            seoKeywords: ['ai virtual company', 'autonomous agents', 'local ollama q4'],
+          },
+          null,
+          2
+        );
+        this.workspace.writeProjectFile(
+          project,
+          '02-marketing-copy.json',
+          copyJson,
+          task.assigneeId,
+          'Growth Copy'
+        );
+      }
     } else if (phase === 'build' && task.domain === 'design') {
       const css = this.workspace.generateDesignSystemCss();
       this.workspace.writeProjectFile(
@@ -1293,11 +1357,37 @@ export class CompanySimulation {
           'UI/UX Design'
         );
       }
+      const dir = this.directives.find((d) => d.id === project.directiveId);
+      const rawCopy = this.workspace.readProjectFile(
+        project.slug,
+        '02-marketing-copy.json'
+      );
+      let parsedCopy: {
+        headline?: string;
+        subheadline?: string;
+        cta?: string;
+        features?: Array<{ title: string; detail: string }>;
+      } = {};
+      if (rawCopy) {
+        try {
+          parsedCopy = JSON.parse(rawCopy) as typeof parsedCopy;
+        } catch {
+          parsedCopy = {};
+        }
+      }
+
       const html = this.workspace.generateLandingPageHtml(
         project.slug,
         project.title,
-        `${project.title}: Autonomous AI Workforce in Action`,
-        'Designed by UI/UX, engineered by Frontend/Backend, audited by QA & Security, and deployed by DevOps.'
+        parsedCopy.headline || `${project.title}`,
+        parsedCopy.subheadline ||
+          dir?.description ||
+          'Designed by UI/UX, engineered by Frontend/Backend, audited by QA & Security, and deployed by DevOps.',
+        {
+          cta: parsedCopy.cta,
+          features: parsedCopy.features,
+          budgetUsd: dir?.budgetAllocatedUsd,
+        }
       );
       const js = this.workspace.generateLandingPageJs();
       this.workspace.writeProjectFile(
@@ -1356,6 +1446,10 @@ export class CompanySimulation {
     }
 
     this.broadcast({ type: 'project_upsert', payload: project });
+  }
+
+  public flush(): void {
+    this.persist();
   }
 
   private persist(): void {

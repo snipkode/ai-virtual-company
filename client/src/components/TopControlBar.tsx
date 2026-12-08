@@ -7,7 +7,6 @@ import {
   Pause,
   Play,
   Plus,
-  Rocket,
   RotateCcw,
   ShieldCheck,
   TrendingUp,
@@ -38,7 +37,6 @@ interface TopControlBarProps {
   }) => void;
   onOpenDirectiveModal: () => void;
   onOpenLlmModal: () => void;
-  onLaunchRealProject: () => void;
 }
 
 export function TopControlBar({
@@ -53,7 +51,6 @@ export function TopControlBar({
   onControl,
   onOpenDirectiveModal,
   onOpenLlmModal,
-  onLaunchRealProject,
 }: TopControlBarProps) {
   return (
     <header className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 bg-slate-950 px-4 py-2.5">
@@ -195,27 +192,22 @@ export function TopControlBar({
           className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium transition cursor-pointer ${
             llmStatus.mode === 'ollama_q4'
               ? 'border-emerald-500/60 bg-emerald-500/15 text-emerald-300'
-              : llmStatus.mode === 'live_llm'
-                ? 'border-cyan-500/50 bg-cyan-500/15 text-cyan-300'
-                : 'border-slate-700 bg-slate-900 text-slate-300 hover:border-slate-600'
+              : llmStatus.mode === 'claude_api'
+                ? 'border-amber-500/60 bg-amber-500/15 text-amber-300'
+                : llmStatus.mode === 'live_llm'
+                  ? 'border-cyan-500/50 bg-cyan-500/15 text-cyan-300'
+                  : 'border-slate-700 bg-slate-900 text-slate-300 hover:border-slate-600'
           }`}
           title={`AI Brain: ${llmStatus.mode} (${llmStatus.model})`}
         >
           <Cpu className="h-3.5 w-3.5" />
           {llmStatus.mode === 'ollama_q4'
             ? `Ollama Q4 · ${llmStatus.model}`
-            : llmStatus.mode === 'live_llm'
-              ? t.liveLlm
-              : t.offlineRules}
-        </button>
-
-        {/* Launch Real Project Simulation */}
-        <button
-          onClick={onLaunchRealProject}
-          className="inline-flex items-center gap-1.5 rounded-md border border-emerald-500/60 bg-emerald-500/15 px-2.5 py-1.5 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/25 transition cursor-pointer"
-        >
-          <Rocket className="h-3.5 w-3.5" />
-          {t.launchRealProjectBtn}
+            : llmStatus.mode === 'claude_api'
+              ? `Claude · ${llmStatus.model}`
+              : llmStatus.mode === 'live_llm'
+                ? t.liveLlm
+                : t.offlineRules}
         </button>
 
         {/* Issue Directive */}

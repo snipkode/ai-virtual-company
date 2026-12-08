@@ -20,12 +20,14 @@ export function DirectiveModal({
     description: string;
     priority: TaskPriority;
     budgetUsd: number;
+    createRealOutput: boolean;
   }) => Promise<void>;
 }) {
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [priority, setPriority] = useState<TaskPriority>('high');
   const [budgetUsd, setBudgetUsd] = useState(9000);
+  const [createRealOutput, setCreateRealOutput] = useState(true);
   const [submitting, setSubmitting] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -38,6 +40,7 @@ export function DirectiveModal({
         description: description.trim() || title.trim(),
         priority,
         budgetUsd,
+        createRealOutput,
       });
       onClose();
     } finally {
@@ -60,7 +63,11 @@ export function DirectiveModal({
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="mt-4 space-y-3">
+        <p className="mt-2.5 rounded-md border border-cyan-500/25 bg-cyan-950/20 px-3 py-2 text-[11px] leading-relaxed text-cyan-200">
+          {t.directiveExplain}
+        </p>
+
+        <form onSubmit={handleSubmit} className="mt-3 space-y-3">
           <div>
             <label className="mb-1 block text-xs text-slate-300">
               {t.directiveTitleLabel}
@@ -118,6 +125,16 @@ export function DirectiveModal({
               />
             </div>
           </div>
+
+          <label className="flex items-center gap-2 rounded-md border border-slate-800 bg-slate-900/70 px-3 py-2 text-xs text-slate-200 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={createRealOutput}
+              onChange={(e) => setCreateRealOutput(e.target.checked)}
+              className="accent-emerald-500"
+            />
+            {t.createRealOutputLabel}
+          </label>
 
           <div className="flex justify-end gap-2 pt-2">
             <button
@@ -207,8 +224,22 @@ export function LlmSettingsModal({
       if (!baseUrl.includes('11434')) {
         setBaseUrl('http://localhost:11434/v1');
       }
-      if (!model || model === 'gpt-4o-mini') {
+      if (!model || model.startsWith('claude-') || model === 'gpt-4o-mini') {
         setModel('qwen2.5-coder:3b');
+      }
+    } else if (nextMode === 'claude_api') {
+      if (!baseUrl.includes('anthropic.com')) {
+        setBaseUrl('https://api.anthropic.com/v1');
+      }
+      if (!model || !model.startsWith('claude-')) {
+        setModel('claude-sonnet-4-20250514');
+      }
+    } else if (nextMode === 'live_llm') {
+      if (baseUrl.includes('11434') || baseUrl.includes('anthropic.com')) {
+        setBaseUrl('https://api.openai.com/v1');
+      }
+      if (!model || model.startsWith('claude-') || model.includes(':')) {
+        setModel('gpt-4o-mini');
       }
     }
   };
@@ -238,10 +269,11 @@ export function LlmSettingsModal({
         </div>
 
         {/* Mode Selector */}
-        <div className="mt-3 grid grid-cols-3 gap-1.5 rounded-lg border border-slate-800 bg-slate-900 p-1">
+        <div className="mt-3 grid grid-cols-2 sm:grid-cols-4 gap-1.5 rounded-lg border border-slate-800 bg-slate-900 p-1">
           {(
             [
               { id: 'ollama_q4', label: t.modeOllama },
+              { id: 'claude_api', label: t.modeClaude },
               { id: 'live_llm', label: t.modeRemote },
               { id: 'offline_autopilot', label: t.modeOffline },
             ] as const
@@ -250,9 +282,11 @@ export function LlmSettingsModal({
               key={item.id}
               type="button"
               onClick={() => handleModeSwitch(item.id)}
-              className={`rounded-md py-1.5 text-xs font-semibold transition cursor-pointer ${
+              className={`rounded-md py-1.5 px-1 text-[11px] font-semibold transition cursor-pointer ${
                 mode === item.id
-                  ? 'bg-emerald-500 text-slate-950'
+                  ? item.id === 'claude_api'
+                    ? 'bg-amber-400 text-slate-950'
+                    : 'bg-emerald-500 text-slate-950'
                   : 'text-slate-400 hover:text-white'
               }`}
             >
@@ -260,6 +294,35 @@ export function LlmSettingsModal({
             </button>
           ))}
         </div>
+
+        {/* Claude Model Presets */}
+        {mode === 'claude_api' && (
+          <div className="mt-3 rounded-lg border border-amber-500/30 bg-amber-950/20 p-2.5">
+            <div className="mb-1.5 text-[11px] font-semibold text-amber-200">
+              Anthropic Claude Models
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {[
+                'claude-sonnet-4-20250514',
+                'claude-3-7-sonnet-latest',
+                'claude-3-5-haiku-latest',
+              ].map((cm) => (
+                <button
+                  key={cm}
+                  type="button"
+                  onClick={() => setModel(cm)}
+                  className={`rounded border px-2 py-1 font-mono text-[10px] transition cursor-pointer ${
+                    model === cm
+                      ? 'border-amber-400 bg-amber-500/20 text-amber-200'
+                      : 'border-slate-700 bg-slate-950 text-slate-300 hover:border-slate-500'
+                  }`}
+                >
+                  {cm}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
 
         {/* Detected Ollama Models */}
         {mode === 'ollama_q4' && (
@@ -306,7 +369,11 @@ export function LlmSettingsModal({
           </div>
         )}
 
-        <form onSubmit={handleSubmit} className="mt-4 space-y-3">
+        <p className="mt-2.5 rounded-md border border-cyan-500/25 bg-cyan-950/20 px-3 py-2 text-[11px] leading-relaxed text-cyan-200">
+          {t.directiveExplain}
+        </p>
+
+        <form onSubmit={handleSubmit} className="mt-3 space-y-3">
           {mode !== 'offline_autopilot' && (
             <>
               <div>
@@ -335,7 +402,7 @@ export function LlmSettingsModal({
             </>
           )}
 
-          {mode === 'live_llm' && (
+          {(mode === 'live_llm' || mode === 'claude_api') && (
             <div>
               <label className="mb-1 block text-xs text-slate-300">
                 {t.apiKeyLabel}
@@ -344,9 +411,14 @@ export function LlmSettingsModal({
                 type="password"
                 value={apiKey}
                 onChange={(e) => setApiKey(e.target.value)}
-                placeholder="sk-..."
+                placeholder={mode === 'claude_api' ? 'sk-ant-api03-...' : 'sk-...'}
                 className="w-full rounded-md border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white focus:border-cyan-400 focus:outline-none"
               />
+              {status.hasApiKey && (
+                <p className="mt-1 text-[10px] text-emerald-400">
+                  {t.keyStoredBadge}
+                </p>
+              )}
             </div>
           )}
 

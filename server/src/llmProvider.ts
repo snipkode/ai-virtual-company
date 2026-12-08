@@ -21,26 +21,48 @@ export interface OllamaModelInfo {
   parameterSize: string;
 }
 
+export const DEFAULT_OLLAMA_URL = 'http://localhost:11434/v1';
+export const DEFAULT_OLLAMA_MODEL = 'qwen2.5-coder:3b';
+export const DEFAULT_CLAUDE_URL = 'https://api.anthropic.com/v1';
+export const DEFAULT_CLAUDE_MODEL = 'claude-sonnet-4-20250514';
+export const DEFAULT_OPENAI_URL = 'https://api.openai.com/v1';
+export const DEFAULT_OPENAI_MODEL = 'gpt-4o-mini';
+
 export class HybridAiBrain {
   private settings: LlmRuntimeSettings;
   private activeCalls = 0;
   private readonly maxConcurrentCalls = 2;
 
   constructor(initial?: Partial<LlmRuntimeSettings>) {
-    const baseUrl = (
-      initial?.baseUrl?.trim() || 'http://localhost:11434/v1'
-    ).replace(/\/+$/, '');
     const apiKey = initial?.apiKey?.trim() ?? '';
-    const model = initial?.model?.trim() || 'qwen2.5-coder:3b';
-
     let mode: LlmBrainMode = initial?.mode ?? 'ollama_q4';
+
     if (!initial?.mode) {
-      if (apiKey && !this.isLocalUrl(baseUrl)) {
+      if (apiKey.startsWith('sk-ant-')) {
+        mode = 'claude_api';
+      } else if (apiKey) {
         mode = 'live_llm';
       } else {
         mode = 'ollama_q4';
       }
     }
+
+    const defaultBaseUrl =
+      mode === 'claude_api'
+        ? DEFAULT_CLAUDE_URL
+        : mode === 'live_llm'
+          ? DEFAULT_OPENAI_URL
+          : DEFAULT_OLLAMA_URL;
+
+    const defaultModel =
+      mode === 'claude_api'
+        ? DEFAULT_CLAUDE_MODEL
+        : mode === 'live_llm'
+          ? DEFAULT_OPENAI_MODEL
+          : DEFAULT_OLLAMA_MODEL;
+
+    const baseUrl = (initial?.baseUrl?.trim() || defaultBaseUrl).replace(/\/+$/, '');
+    const model = initial?.model?.trim() || defaultModel;
 
     this.settings = {
       mode,
@@ -68,11 +90,17 @@ export class HybridAiBrain {
     if (next.mode) {
       this.settings.mode = next.mode;
     }
-    if (next.apiKey !== undefined) {
+    if (next.apiKey !== undefined && next.apiKey.trim() !== '') {
       this.settings.apiKey = next.apiKey.trim();
+    } else if (next.mode === 'offline_autopilot') {
+      // Allow switching to offline rules without wiping stored keys unless explicitly cleared
     }
     if (next.baseUrl !== undefined && next.baseUrl.trim()) {
       this.settings.baseUrl = next.baseUrl.trim().replace(/\/+$/, '');
+    } else if (next.mode === 'claude_api' && this.isLocalUrl(this.settings.baseUrl)) {
+      this.settings.baseUrl = DEFAULT_CLAUDE_URL;
+    } else if (next.mode === 'ollama_q4' && !this.isLocalUrl(this.settings.baseUrl)) {
+      this.settings.baseUrl = DEFAULT_OLLAMA_URL;
     }
     if (next.model !== undefined && next.model.trim()) {
       this.settings.model = next.model.trim();
@@ -81,13 +109,16 @@ export class HybridAiBrain {
   }
 
   public getStatus(): LlmConfigStatus {
+    const hasApiKey = Boolean(this.settings.apiKey);
     const configured =
       this.settings.mode === 'ollama_q4' ||
+      (this.settings.mode === 'claude_api' && hasApiKey) ||
       (this.settings.mode === 'live_llm' &&
-        (Boolean(this.settings.apiKey) || this.isLocalUrl(this.settings.baseUrl)));
+        (hasApiKey || this.isLocalUrl(this.settings.baseUrl)));
 
     return {
       configured,
+      hasApiKey,
       providerUrl: this.settings.baseUrl,
       model: this.settings.model,
       mode: this.settings.mode,
@@ -99,7 +130,11 @@ export class HybridAiBrain {
     models: OllamaModelInfo[];
   }> {
     try {
-      const origin = new URL(this.settings.baseUrl).origin;
+      const origin = new URL(
+        this.isLocalUrl(this.settings.baseUrl)
+          ? this.settings.baseUrl
+          : DEFAULT_OLLAMA_URL
+      ).origin;
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), 3000);
       try {
@@ -132,6 +167,96 @@ export class HybridAiBrain {
     }
   }
 
+  private async callAnthropicMessages(
+    systemPrompt: string,
+    userPrompt: string,
+    maxTokens: number,
+    signal: AbortSignal
+  ): Promise<{ text: string; tokens: number } | null> {
+    if (!this.settings.apiKey) return null;
+
+    const endpoint = this.settings.baseUrl.endsWith('/messages')
+      ? this.settings.baseUrl
+      : `${this.settings.baseUrl}/messages`;
+
+    const response = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-api-key': this.settings.apiKey,
+        'anthropic-version': '2023-06-01',
+      },
+      body: JSON.stringify({
+        model: this.settings.model || DEFAULT_CLAUDE_MODEL,
+        max_tokens: maxTokens,
+        temperature: 0.45,
+        system: systemPrompt,
+        messages: [{ role: 'user', content: userPrompt }],
+      }),
+      signal,
+    });
+
+    if (!response.ok) return null;
+    const data = (await response.json()) as {
+      content?: Array<{ type?: string; text?: string }>;
+      usage?: { input_tokens?: number; output_tokens?: number };
+    };
+    const text = data.content
+      ?.filter((b) => b.type === 'text' && b.text)
+      .map((b) => b.text)
+      .join('\n')
+      .trim();
+    if (!text) return null;
+
+    const tokens =
+      (data.usage?.input_tokens ?? 0) + (data.usage?.output_tokens ?? 0) ||
+      Math.ceil(text.length / 3.5);
+    return { text, tokens };
+  }
+
+  private async callOpenAiCompatible(
+    systemPrompt: string,
+    userPrompt: string,
+    maxTokens: number,
+    isLocal: boolean,
+    signal: AbortSignal
+  ): Promise<{ text: string; tokens: number } | null> {
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+    };
+    if (this.settings.apiKey || isLocal) {
+      headers.Authorization = `Bearer ${this.settings.apiKey || 'ollama'}`;
+    }
+
+    const response = await fetch(`${this.settings.baseUrl}/chat/completions`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        model: this.settings.model,
+        messages: [
+          { role: 'system', content: systemPrompt },
+          { role: 'user', content: userPrompt },
+        ],
+        max_tokens: maxTokens,
+        temperature: 0.45,
+        stream: false,
+      }),
+      signal,
+    });
+
+    if (!response.ok) return null;
+    const data = (await response.json()) as {
+      choices?: Array<{ message?: { content?: string } }>;
+      usage?: { total_tokens?: number };
+    };
+    const text = data.choices?.[0]?.message?.content?.trim();
+    if (!text) return null;
+    return {
+      text,
+      tokens: data.usage?.total_tokens ?? Math.ceil(text.length / 3.5),
+    };
+  }
+
   private async callChatCompletion(
     systemPrompt: string,
     userPrompt: string,
@@ -141,53 +266,36 @@ export class HybridAiBrain {
     if (this.settings.mode === 'offline_autopilot') return null;
 
     const isLocal = this.isLocalUrl(this.settings.baseUrl);
-    if (!this.settings.apiKey && !isLocal) return null;
+    if (this.settings.mode === 'claude_api' && !this.settings.apiKey) return null;
+    if (this.settings.mode === 'live_llm' && !this.settings.apiKey && !isLocal) {
+      return null;
+    }
 
-    // Prevent background task bursts from saturating local Ollama inference
     if (!isInteractive && this.activeCalls >= this.maxConcurrentCalls) {
       return null;
     }
 
     const controller = new AbortController();
-    const timeoutMs = isLocal ? 45000 : 15000;
+    const timeoutMs = isLocal ? 45000 : 18000;
     const timeout = setTimeout(() => controller.abort(), timeoutMs);
     this.activeCalls += 1;
 
     try {
-      const headers: Record<string, string> = {
-        'Content-Type': 'application/json',
-      };
-      if (this.settings.apiKey || isLocal) {
-        headers.Authorization = `Bearer ${this.settings.apiKey || 'ollama'}`;
+      if (this.settings.mode === 'claude_api') {
+        return await this.callAnthropicMessages(
+          systemPrompt,
+          userPrompt,
+          maxTokens,
+          controller.signal
+        );
       }
-
-      const response = await fetch(`${this.settings.baseUrl}/chat/completions`, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({
-          model: this.settings.model,
-          messages: [
-            { role: 'system', content: systemPrompt },
-            { role: 'user', content: userPrompt },
-          ],
-          max_tokens: maxTokens,
-          temperature: 0.45,
-          stream: false,
-        }),
-        signal: controller.signal,
-      });
-
-      if (!response.ok) return null;
-      const data = (await response.json()) as {
-        choices?: Array<{ message?: { content?: string } }>;
-        usage?: { total_tokens?: number };
-      };
-      const text = data.choices?.[0]?.message?.content?.trim();
-      if (!text) return null;
-      return {
-        text,
-        tokens: data.usage?.total_tokens ?? Math.ceil(text.length / 3.5),
-      };
+      return await this.callOpenAiCompatible(
+        systemPrompt,
+        userPrompt,
+        maxTokens,
+        isLocal,
+        controller.signal
+      );
     } catch {
       return null;
     } finally {
@@ -245,6 +353,103 @@ export class HybridAiBrain {
       reply: this.buildOfflineReply(agent, userMessage, companyContext, language),
       tokens: 95,
       source: 'fallback',
+    };
+  }
+
+  public async generateProjectCopy(
+    title: string,
+    description: string,
+    language: LanguageCode = 'en'
+  ): Promise<{
+    headline: string;
+    subheadline: string;
+    cta: string;
+    features: Array<{ title: string; detail: string }>;
+  }> {
+    const langHint =
+      language === 'id'
+        ? 'Write all JSON string values in natural Bahasa Indonesia.'
+        : 'Write all JSON string values in crisp English.';
+
+    const live = await this.callChatCompletion(
+      `You are AI CMO & UI/UX Copywriter. ${langHint} Return ONLY valid JSON with keys: headline (string), subheadline (string), cta (string), features (array of 3 objects with title and detail).`,
+      `Project Title: ${title}\nObjectives: ${description}`,
+      360,
+      true
+    );
+
+    if (live) {
+      try {
+        const jsonMatch = live.text.match(/\{[\s\S]*\}/);
+        if (jsonMatch) {
+          const parsed = JSON.parse(jsonMatch[0]) as {
+            headline?: string;
+            subheadline?: string;
+            cta?: string;
+            features?: Array<{ title?: string; detail?: string }>;
+          };
+          if (
+            parsed.headline &&
+            parsed.subheadline &&
+            Array.isArray(parsed.features) &&
+            parsed.features.length >= 3
+          ) {
+            return {
+              headline: parsed.headline,
+              subheadline: parsed.subheadline,
+              cta: parsed.cta || (language === 'id' ? 'Mulai Sekarang' : 'Get Started'),
+              features: parsed.features.slice(0, 3).map((f, idx) => ({
+                title: f.title || `Module ${idx + 1}`,
+                detail: f.detail || description.slice(0, 90),
+              })),
+            };
+          }
+        }
+      } catch {
+        // Fall through to deterministic structured copy below
+      }
+    }
+
+    if (language === 'id') {
+      return {
+        headline: `${title} — Solusi Digital Terintegrasi`,
+        subheadline: description,
+        cta: 'Daftar Akses Awal',
+        features: [
+          {
+            title: 'Arsitektur Siap Produksi',
+            detail: `Dirancang oleh AI Software Architect & Backend Developer khusus untuk "${title}".`,
+          },
+          {
+            title: 'Terverifikasi QA & Keamanan',
+            detail: 'Lolos code review otomatis, regression test, dan audit keamanan siber.',
+          },
+          {
+            title: 'Analitik & Prospek Real-Time',
+            detail: 'Terhubung langsung ke dashboard CFO, CMO, dan KPI perusahaan secara live.',
+          },
+        ],
+      };
+    }
+
+    return {
+      headline: `${title} — Built Autonomously`,
+      subheadline: description,
+      cta: 'Get Early Access',
+      features: [
+        {
+          title: 'Production Architecture',
+          detail: `Engineered by AI Software Architect & Fullstack specialists for "${title}".`,
+        },
+        {
+          title: 'QA & Security Cleared',
+          detail: 'Automated code review, DOM verification, and static security scanning on every build.',
+        },
+        {
+          title: 'Real-Time Lead & KPI Telemetry',
+          detail: 'Connected directly to the company backend CRM, CFO revenue tracker, and BI pulse.',
+        },
+      ],
     };
   }
 

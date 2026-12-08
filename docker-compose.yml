@@ -8,7 +8,12 @@ services:
       PORT: 4000
       NODE_ENV: production
       DB_PATH: /app/data/virtual-company.db
-      LLM_MODE: ${LLM_MODE:-ollama_q4}
+      WORKSPACE_DIR: /app/workspace_outputs
+      CORS_ORIGIN: ${CORS_ORIGIN:-}
+      LLM_MODE: ${LLM_MODE:-}
+      CLAUDE_API_KEY: ${CLAUDE_API_KEY:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      CLAUDE_MODEL: ${CLAUDE_MODEL:-claude-sonnet-4-20250514}
       LLM_API_KEY: ${LLM_API_KEY:-}
       LLM_BASE_URL: ${LLM_BASE_URL:-http://host.docker.internal:11434/v1}
       LLM_MODEL: ${LLM_MODEL:-qwen2.5-coder:3b}
@@ -17,4 +22,5 @@ services:
       - "host.docker.internal:host-gateway"
     volumes:
       - ./data:/app/data
+      - ./workspace_outputs:/app/workspace_outputs
     restart: unless-stopped

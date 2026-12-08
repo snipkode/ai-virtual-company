@@ -190,6 +190,7 @@ export function App() {
     description: string;
     priority: TaskPriority;
     budgetUsd: number;
+    createRealOutput: boolean;
   }) => {
     await fetch('/api/directives', {
       method: 'POST',
@@ -227,17 +228,6 @@ export function App() {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(data),
-    });
-  };
-
-  const handleLaunchRealProject = async () => {
-    await fetch('/api/projects/launch', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        title: 'NovaPulse AI SaaS Landing Page',
-        template: 'landing_page',
-      }),
     });
   };
 
@@ -281,7 +271,6 @@ export function App() {
         onControl={handleControl}
         onOpenDirectiveModal={() => setShowDirectiveModal(true)}
         onOpenLlmModal={() => setShowLlmModal(true)}
-        onLaunchRealProject={handleLaunchRealProject}
       />
 
       <main className="relative flex flex-1 flex-col lg:flex-row overflow-hidden">
@@ -321,7 +310,6 @@ export function App() {
           onSelectAgent={(id) => setSelectedAgentId(id)}
           onDecideApproval={handleDecideApproval}
           onInspectTask={(task) => setInspectedTaskId(task.id)}
-          onLaunchRealProject={handleLaunchRealProject}
           onInspectProjectFile={handleInspectProjectFile}
         />
       </main>

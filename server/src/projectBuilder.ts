@@ -125,11 +125,43 @@ footer { border-top: 1px solid var(--border); padding: 28px 0; margin-top: 56px;
     slug: string,
     title: string,
     headline: string,
-    subheadline: string
+    subheadline: string,
+    options?: {
+      cta?: string;
+      features?: Array<{ title: string; detail: string }>;
+      budgetUsd?: number;
+    }
   ): string {
     const safeTitle = this.escapeHtml(title);
     const safeHeadline = this.escapeHtml(headline);
     const safeSub = this.escapeHtml(subheadline);
+    const safeCta = this.escapeHtml(options?.cta || 'Get Early Access');
+    const features = options?.features ?? [
+      {
+        title: 'Multi-Agent Execution',
+        detail:
+          'Product, Engineering, QA, Security, and Marketing collaborate autonomously from brief to production.',
+      },
+      {
+        title: 'Real-Time Telemetry',
+        detail:
+          'Live operational visibility, cost tracking, and executive approval gates built into every release.',
+      },
+      {
+        title: 'Local & Cloud AI Ready',
+        detail:
+          'Runs on local Q4 Ollama models, Claude API, or OpenAI-compatible providers with zero vendor lock-in.',
+      },
+    ];
+    const featureCardsHtml = features
+      .slice(0, 3)
+      .map(
+        (f) => `        <article class="card">
+          <h3>${this.escapeHtml(f.title)}</h3>
+          <p>${this.escapeHtml(f.detail)}</p>
+        </article>`
+      )
+      .join('\n');
 
     return `<!doctype html>
 <html lang="en">
@@ -145,34 +177,23 @@ footer { border-top: 1px solid var(--border); padding: 28px 0; margin-top: 56px;
       <div class="cta-row">
         <a href="#features" class="btn-secondary">Features</a>
         <a href="#pricing" class="btn-secondary">Pricing</a>
-        <a href="#waitlist" class="btn-primary">Get Early Access</a>
+        <a href="#waitlist" class="btn-primary">${safeCta}</a>
       </div>
     </header>
 
     <main class="container">
       <section class="hero">
-        <span class="badge">AUTONOMOUSLY BUILT · QA & SECURITY VERIFIED</span>
+        <span class="badge">BOARD DIRECTIVE OUTPUT · QA & SECURITY VERIFIED</span>
         <h1>${safeHeadline}</h1>
         <p>${safeSub}</p>
         <div class="cta-row">
-          <a href="#waitlist" class="btn-primary">Start Free Trial</a>
+          <a href="#waitlist" class="btn-primary">${safeCta}</a>
           <a href="#roi" class="btn-secondary">Calculate ROI</a>
         </div>
       </section>
 
       <section id="features" class="grid-3">
-        <article class="card">
-          <h3>Multi-Agent Execution</h3>
-          <p>Product, Engineering, QA, Security, and Marketing collaborate autonomously from brief to production.</p>
-        </article>
-        <article class="card">
-          <h3>Real-Time Telemetry</h3>
-          <p>Live operational visibility, cost tracking, and executive approval gates built into every release.</p>
-        </article>
-        <article class="card">
-          <h3>Local & Cloud AI Ready</h3>
-          <p>Runs on local Q4 Ollama models or cloud OpenAI-compatible providers with zero vendor lock-in.</p>
-        </article>
+${featureCardsHtml}
       </section>
 
       <section id="roi" class="roi-box">

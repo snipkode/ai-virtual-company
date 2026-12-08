@@ -29,5 +29,13 @@ export default defineConfig({
   build: {
     outDir: resolve(__dirname, '../dist/client'),
     emptyOutDir: true,
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          'three-vendor': ['three'],
+          'react-vendor': ['react', 'react-dom', 'lucide-react'],
+        },
+      },
+    },
   },
 });

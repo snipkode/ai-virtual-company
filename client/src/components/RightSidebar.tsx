@@ -6,7 +6,6 @@ import {
   FolderCode,
   Layers,
   MessageSquare,
-  Rocket,
   ShieldAlert,
   Users,
   XCircle,
@@ -43,7 +42,6 @@ interface RightSidebarProps {
   onSelectAgent: (agentId: string) => void;
   onDecideApproval: (id: string, decision: 'approved' | 'rejected') => void;
   onInspectTask: (task: WorkTask) => void;
-  onLaunchRealProject: () => void;
   onInspectProjectFile: (slug: string, filename: string) => void;
 }
 
@@ -62,7 +60,6 @@ export function RightSidebar({
   onSelectAgent,
   onDecideApproval,
   onInspectTask,
-  onLaunchRealProject,
   onInspectProjectFile,
 }: RightSidebarProps) {
   const [tab, setTab] = useState<SidebarTab>('comms');
@@ -209,14 +206,13 @@ export function RightSidebar({
                   <FolderCode className="h-3.5 w-3.5" />
                   {t.realProjectsTitle}
                 </h3>
-                <button
-                  onClick={onLaunchRealProject}
-                  className="inline-flex items-center gap-1 rounded bg-emerald-500 px-2 py-1 text-[10px] font-bold text-slate-950 hover:bg-emerald-400 cursor-pointer"
-                >
-                  <Rocket className="h-3 w-3" />
-                  {t.launchLandingDemo}
-                </button>
               </div>
+
+              {projects.length === 0 && (
+                <p className="text-[11px] text-slate-400 leading-relaxed">
+                  {t.realProjectsEmptyHint}
+                </p>
+              )}
 
               {projects.map((prj) => {
                 const hasHtml = prj.files.some((f) => f.filename === 'index.html');

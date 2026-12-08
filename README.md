@@ -17,10 +17,10 @@ A production-ready full-stack autonomous AI company simulation with a **3D Offli
   - Board Directives automatically decompose into Product, Architecture, UX, Database, Backend, Frontend, Marketing, and Finance tasks.
   - Engineering deliverables progress through **Implementation → Code Review → QA & Security Audit → Board/Executive Approval Gate → DevOps Server Room Deployment**.
   - Agents physically walk along A* pathfinding routes between desks, the Glass Boardroom, the Data Center Server Room, and the Coffee Lounge.
-- **Hybrid AI Brain (Local Ollama Q4 + Offline Fallback + Live LLM)**
-  - Configured out-of-the-box on branch `feat/ollama-q4` for **local Ollama Q4 models** (`http://localhost:11434/v1`, default `qwen2.5-coder:3b` Q4_K_M — also supports `qwen2.5-coder:7b`, `qwen3-vl:2b-q4_k_m`, or `gemma3-1b-iq4xs:latest`).
-  - Automatically detects installed Ollama models via `/api/settings/llm/models` in the **Ollama Q4** modal and requires **no API key** for `localhost`.
-  - Gracefully falls back to deterministic offline deliverables/chat if Ollama is stopped.
+- **Hybrid AI Brain (Local Ollama Q4 + Anthropic Claude API + OpenAI + Offline Fallback)**
+  - **Ollama Q4**: Local `http://localhost:11434/v1` (default `qwen2.5-coder:3b` Q4_K_M, auto-detects installed models via `/api/settings/llm/models`).
+  - **Anthropic Claude API**: Native `/v1/messages` integration (`x-api-key` + `anthropic-version: 2023-06-01`). Set `CLAUDE_API_KEY=sk-ant-...` in `.env` or switch to **Claude API** in the UI modal.
+  - **Production Hardening**: Security headers, sliding-window rate limiting, path-traversal protection, `/api/health` & `/api/ready` probes, graceful SQLite flush on shutdown, and split Vite vendor chunks.
 
 ## Quick Start (Development)
 

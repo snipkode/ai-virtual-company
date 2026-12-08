@@ -7,27 +7,60 @@ const DB_PATH = process.env.DB_PATH ?? './data/virtual-company.db';
 const TICK_MS = Number(process.env.SIM_TICK_MS ?? 250);
 const REQUIRE_APPROVAL =
   (process.env.REQUIRE_HUMAN_BOARD_APPROVAL ?? 'true').toLowerCase() !== 'false';
-const LLM_MODE = (process.env.LLM_MODE as LlmBrainMode | undefined) ?? 'ollama_q4';
+
+const claudeKey =
+  process.env.CLAUDE_API_KEY?.trim() ||
+  process.env.ANTHROPIC_API_KEY?.trim() ||
+  '';
+const genericKey = process.env.LLM_API_KEY?.trim() || '';
+const resolvedApiKey = claudeKey || genericKey;
+
+const explicitMode = process.env.LLM_MODE?.trim() as LlmBrainMode | undefined;
+const resolvedMode: LlmBrainMode =
+  explicitMode ||
+  (claudeKey || genericKey.startsWith('sk-ant-')
+    ? 'claude_api'
+    : genericKey
+      ? 'live_llm'
+      : 'ollama_q4');
+
+const resolvedBaseUrl =
+  process.env.LLM_BASE_URL?.trim() ||
+  (resolvedMode === 'claude_api'
+    ? process.env.CLAUDE_BASE_URL?.trim() || 'https://api.anthropic.com/v1'
+    : undefined);
+
+const resolvedModel =
+  process.env.LLM_MODEL?.trim() ||
+  (resolvedMode === 'claude_api'
+    ? process.env.CLAUDE_MODEL?.trim() || 'claude-sonnet-4-20250514'
+    : undefined);
 
 const server = createVirtualCompanyServer({
   dbPath: DB_PATH,
   tickMs: TICK_MS,
   requireHumanBoardApproval: REQUIRE_APPROVAL,
-  llmMode: LLM_MODE,
-  llmApiKey: process.env.LLM_API_KEY,
-  llmBaseUrl: process.env.LLM_BASE_URL,
-  llmModel: process.env.LLM_MODEL,
+  llmMode: resolvedMode,
+  llmApiKey: resolvedApiKey,
+  llmBaseUrl: resolvedBaseUrl,
+  llmModel: resolvedModel,
+  corsOrigin: process.env.CORS_ORIGIN,
+  workspaceDir: process.env.WORKSPACE_DIR,
 });
 
 server.httpServer.listen(PORT, () => {
+  const status = server.brain.getStatus();
   console.log(
-    `[AI-VIRTUAL-COMPANY] Server listening on http://localhost:${PORT} (LLM mode: ${server.brain.getStatus().mode})`
+    `[AI-VIRTUAL-COMPANY] Server listening on http://localhost:${PORT} (mode: ${status.mode}, model: ${status.model})`
   );
   server.startLoop();
 });
 
+let shuttingDown = false;
 const shutdown = async () => {
-  console.log('\n[AI-VIRTUAL-COMPANY] Shutting down gracefully...');
+  if (shuttingDown) return;
+  shuttingDown = true;
+  console.log('\n[AI-VIRTUAL-COMPANY] Flushing state & shutting down gracefully...');
   await server.close();
   process.exit(0);
 };

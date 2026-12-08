@@ -16,7 +16,7 @@ ENV PORT=4000
 ENV DB_PATH=/app/data/virtual-company.db
 
 COPY package.json package-lock.json* ./
-RUN npm ci --omit=dev && mkdir -p /app/data && chown -R node:node /app
+RUN npm ci --omit=dev && mkdir -p /app/data /app/workspace_outputs && chown -R node:node /app
 
 COPY --from=builder --chown=node:node /app/dist ./dist
 

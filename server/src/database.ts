@@ -90,6 +90,17 @@ export class CompanyDatabase {
     this.db.exec('DELETE FROM company_state; DELETE FROM event_audit;');
   }
 
+  public isReady(): boolean {
+    try {
+      const row = this.db.prepare('SELECT 1 AS ok').get() as
+        | { ok: number }
+        | undefined;
+      return row?.ok === 1;
+    } catch {
+      return false;
+    }
+  }
+
   public close(): void {
     this.db.close();
   }

@@ -193,10 +193,15 @@ export interface CctvCameraPreset {
 
 export type LanguageCode = 'en' | 'id';
 
-export type LlmBrainMode = 'ollama_q4' | 'live_llm' | 'offline_autopilot';
+export type LlmBrainMode =
+  | 'ollama_q4'
+  | 'claude_api'
+  | 'live_llm'
+  | 'offline_autopilot';
 
 export interface LlmConfigStatus {
   configured: boolean;
+  hasApiKey: boolean;
   providerUrl: string;
   model: string;
   mode: LlmBrainMode;
