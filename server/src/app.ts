@@ -198,6 +198,8 @@ export function createVirtualCompanyServer(
       priority?: TaskPriority;
       budgetUsd?: number;
       createRealOutput?: boolean;
+      language?: LanguageCode;
+      currency?: CurrencyCode;
     };
     const title = body?.title?.trim() ?? '';
     if (!title || title.length > 140) {
@@ -218,6 +220,8 @@ export function createVirtualCompanyServer(
       priority: body.priority,
       budgetUsd,
       createRealOutput: body.createRealOutput ?? true,
+      language: body.language,
+      currency: body.currency,
     });
     const project =
       simulation

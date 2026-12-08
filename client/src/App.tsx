@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useState } from 'react';
+import {
+  ChevronDown,
+  Maximize2,
+  Minimize2,
+  PanelRightClose,
+  PanelRightOpen,
+} from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type {
   AgentWorkLogEntry,
   CompanyStateSnapshot,
@@ -35,6 +42,13 @@ export function App() {
   } | null>(null);
   const [showDirectiveModal, setShowDirectiveModal] = useState(false);
   const [showLlmModal, setShowLlmModal] = useState(false);
+  const [topBarHidden, setTopBarHidden] = useState(false);
+  const [sidebarHidden, setSidebarHidden] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const preFullscreenRef = useRef<{ top: boolean; side: boolean }>({
+    top: false,
+    side: false,
+  });
   const [language, setLanguage] = useState<LanguageCode>(() => {
     const saved = localStorage.getItem('avc_lang');
     return saved === 'id' ? 'id' : 'en';
@@ -224,7 +238,7 @@ export function App() {
     await fetch('/api/directives', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(data),
+      body: JSON.stringify({ ...data, language, currency }),
     });
   };
 
@@ -293,6 +307,42 @@ export function App() {
     });
   };
 
+  useEffect(() => {
+    const onFsChange = () => {
+      const fsActive = Boolean(document.fullscreenElement);
+      setIsFullscreen(fsActive);
+      if (!fsActive) {
+        setTopBarHidden(preFullscreenRef.current.top);
+        setSidebarHidden(preFullscreenRef.current.side);
+      }
+    };
+    document.addEventListener('fullscreenchange', onFsChange);
+    return () => document.removeEventListener('fullscreenchange', onFsChange);
+  }, []);
+
+  const handleToggleFullscreen = useCallback(async () => {
+    if (!document.fullscreenElement) {
+      preFullscreenRef.current = { top: topBarHidden, side: sidebarHidden };
+      try {
+        await document.documentElement.requestFullscreen();
+        setTopBarHidden(true);
+        setSidebarHidden(true);
+      } catch {
+        setTopBarHidden(true);
+        setSidebarHidden(true);
+        setIsFullscreen(true);
+      }
+    } else {
+      try {
+        await document.exitFullscreen();
+      } catch {
+        setIsFullscreen(false);
+      }
+      setTopBarHidden(preFullscreenRef.current.top);
+      setSidebarHidden(preFullscreenRef.current.side);
+    }
+  }, [topBarHidden, sidebarHidden]);
+
   if (!state) {
     return (
       <div className="flex h-screen items-center justify-center bg-slate-950 font-mono text-sm text-cyan-400">
@@ -310,24 +360,70 @@ export function App() {
     .slice(-18);
 
   return (
-    <div className="flex h-screen flex-col bg-slate-950 text-slate-100">
-      <TopControlBar
-        config={state.config}
-        llmStatus={state.llmStatus}
-        financials={state.financials}
-        kpis={state.kpis}
-        wsConnected={wsConnected}
-        language={language}
-        currency={currency}
-        t={t}
-        onChangeLanguage={handleToggleLanguage}
-        onChangeCurrency={handleToggleCurrency}
-        onControl={handleControl}
-        onOpenDirectiveModal={() => setShowDirectiveModal(true)}
-        onOpenLlmModal={() => setShowLlmModal(true)}
-      />
+    <div className="relative flex h-screen flex-col bg-slate-950 text-slate-100">
+      {!topBarHidden && (
+        <TopControlBar
+          config={state.config}
+          llmStatus={state.llmStatus}
+          financials={state.financials}
+          kpis={state.kpis}
+          wsConnected={wsConnected}
+          language={language}
+          currency={currency}
+          sidebarHidden={sidebarHidden}
+          isFullscreen={isFullscreen}
+          t={t}
+          onChangeLanguage={handleToggleLanguage}
+          onChangeCurrency={handleToggleCurrency}
+          onControl={handleControl}
+          onOpenDirectiveModal={() => setShowDirectiveModal(true)}
+          onOpenLlmModal={() => setShowLlmModal(true)}
+          onToggleSidebar={() => setSidebarHidden((v) => !v)}
+          onHideTopBar={() => setTopBarHidden(true)}
+          onToggleFullscreen={() => void handleToggleFullscreen()}
+        />
+      )}
 
-      <main className="relative flex flex-1 flex-col lg:flex-row overflow-hidden">
+      {topBarHidden && (
+        <div className="absolute left-1/2 top-3 z-40 -translate-x-1/2 flex items-center gap-1 rounded-lg border border-slate-700/80 bg-slate-950/90 p-1 shadow-xl backdrop-blur">
+          <button
+            onClick={() => setTopBarHidden(false)}
+            className="inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] font-medium text-slate-200 hover:bg-slate-800 hover:text-cyan-300 transition cursor-pointer"
+            title={t.showTopBar}
+          >
+            <ChevronDown className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">{t.showTopBar}</span>
+          </button>
+          <button
+            onClick={() => setSidebarHidden((v) => !v)}
+            className={`rounded p-1.5 transition cursor-pointer ${
+              sidebarHidden
+                ? 'text-slate-300 hover:bg-slate-800 hover:text-cyan-300'
+                : 'bg-cyan-500/20 text-cyan-300'
+            }`}
+            title={sidebarHidden ? t.showSidebar : t.hideSidebar}
+          >
+            {sidebarHidden ? (
+              <PanelRightOpen className="h-3.5 w-3.5" />
+            ) : (
+              <PanelRightClose className="h-3.5 w-3.5" />
+            )}
+          </button>
+          <button
+            onClick={() => void handleToggleFullscreen()}
+            className="rounded p-1.5 text-slate-300 hover:bg-slate-800 hover:text-emerald-300 transition cursor-pointer"
+            title={isFullscreen ? t.exitFullscreen : t.enterFullscreen}
+          >
+            {isFullscreen ? (
+              <Minimize2 className="h-3.5 w-3.5" />
+            ) : (
+              <Maximize2 className="h-3.5 w-3.5" />
+            )}
+          </button>
+        </div>
+      )}
+
+      <main className="relative flex flex-1 flex-col md:flex-row overflow-hidden">
         <div className="relative flex flex-1 overflow-hidden">
           <CctvMonitorPanel
             cameras={state.cameras}
@@ -348,6 +444,7 @@ export function App() {
                 null
               }
               messages={state.messages}
+              language={language}
               t={t}
               onClose={() => setSelectedAgentId(null)}
               onFocusLaptop3D={() => setLaptopFocusNonce((n) => n + 1)}
@@ -356,31 +453,37 @@ export function App() {
           )}
         </div>
 
-        <RightSidebar
-          agents={state.agents}
-          messages={state.messages}
-          directives={state.directives}
-          tasks={state.tasks}
-          approvals={state.approvals}
-          financials={state.financials}
-          kpis={state.kpis}
-          tickets={state.tickets}
-          projects={state.projects ?? []}
-          selectedAgentId={selectedAgentId}
-          currency={currency}
-          t={t}
-          onSelectAgent={(id) => setSelectedAgentId(id)}
-          onDecideApproval={handleDecideApproval}
-          onInspectTask={(task) => setInspectedTaskId(task.id)}
-          onInspectProjectFile={handleInspectProjectFile}
-          onDeployDocker={handleDeployDocker}
-          onStopDocker={handleStopDocker}
-        />
+        {!sidebarHidden && (
+          <RightSidebar
+            agents={state.agents}
+            messages={state.messages}
+            directives={state.directives}
+            tasks={state.tasks}
+            approvals={state.approvals}
+            financials={state.financials}
+            kpis={state.kpis}
+            tickets={state.tickets}
+            projects={state.projects ?? []}
+            selectedAgentId={selectedAgentId}
+            currency={currency}
+            language={language}
+            t={t}
+            onSelectAgent={(id) => setSelectedAgentId(id)}
+            onDecideApproval={handleDecideApproval}
+            onInspectTask={(task) => setInspectedTaskId(task.id)}
+            onInspectProjectFile={handleInspectProjectFile}
+            onDeployDocker={handleDeployDocker}
+            onStopDocker={handleStopDocker}
+            onOpenDirectiveModal={() => setShowDirectiveModal(true)}
+            onSendMessage={handleSendAgentMessage}
+          />
+        )}
       </main>
 
       {showDirectiveModal && (
         <DirectiveModal
           currency={currency}
+          language={language}
           t={t}
           onClose={() => setShowDirectiveModal(false)}
           onSubmit={handleIssueDirective}
@@ -399,6 +502,7 @@ export function App() {
       {inspectedTask && (
         <TaskDeliverablesModal
           task={inspectedTask}
+          language={language}
           t={t}
           onClose={() => setInspectedTaskId(null)}
         />

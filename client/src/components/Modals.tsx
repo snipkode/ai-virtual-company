@@ -1,21 +1,26 @@
 import { X } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type {
+  LanguageCode,
   LlmBrainMode,
   LlmConfigStatus,
   TaskPriority,
   WorkTask,
 } from '../../../shared/types';
 import { formatMoney, USD_TO_IDR_RATE, type CurrencyCode } from '../currency';
-import type { UiTranslations } from '../i18n';
+import { localizeTaskTitle, type UiTranslations } from '../i18n';
+import { MarkdownRenderer } from './MarkdownRenderer';
+import { VoiceMicButton } from './VoiceMicButton';
 
 export function DirectiveModal({
   currency,
+  language,
   t,
   onClose,
   onSubmit,
 }: {
   currency: CurrencyCode;
+  language: LanguageCode;
   t: UiTranslations;
   onClose: () => void;
   onSubmit: (data: {
@@ -29,9 +34,18 @@ export function DirectiveModal({
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [priority, setPriority] = useState<TaskPriority>('high');
-  const [budgetUsd, setBudgetUsd] = useState(9000);
+  const [budgetInput, setBudgetInput] = useState(() =>
+    currency === 'IDR' ? 9000 * USD_TO_IDR_RATE : 9000
+  );
   const [createRealOutput, setCreateRealOutput] = useState(true);
   const [submitting, setSubmitting] = useState(false);
+  const [listeningVoice, setListeningVoice] = useState(false);
+  const voiceDescBaseRef = useRef('');
+
+  const resolvedBudgetUsd =
+    currency === 'IDR'
+      ? Math.max(100, Math.round(budgetInput / USD_TO_IDR_RATE))
+      : Math.max(100, Math.round(budgetInput));
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -42,7 +56,7 @@ export function DirectiveModal({
         title: title.trim(),
         description: description.trim() || title.trim(),
         priority,
-        budgetUsd,
+        budgetUsd: resolvedBudgetUsd,
         createRealOutput,
       });
       onClose();
@@ -85,14 +99,35 @@ export function DirectiveModal({
           </div>
 
           <div>
-            <label className="mb-1 block text-xs text-slate-300">
-              {t.directiveObjLabel}
-            </label>
+            <div className="mb-1 flex items-center justify-between">
+              <label className="text-xs text-slate-300">
+                {t.directiveObjLabel}
+              </label>
+              <VoiceMicButton
+                language={language}
+                disabled={submitting}
+                titleStart={t.voiceRecordStart}
+                titleStop={t.voiceRecordStop}
+                titleUnsupported={t.voiceUnsupported}
+                popupAlign="right"
+                className="h-6 px-2 text-[10px] gap-1"
+                onListeningChange={(isOn) => {
+                  setListeningVoice(isOn);
+                  if (isOn) voiceDescBaseRef.current = description.trim();
+                }}
+                onTranscript={(spoken) => {
+                  const base = voiceDescBaseRef.current;
+                  setDescription(base ? `${base} ${spoken}` : spoken);
+                }}
+              />
+            </div>
             <textarea
               rows={3}
               value={description}
               onChange={(e) => setDescription(e.target.value)}
-              placeholder={t.directiveObjPlaceholder}
+              placeholder={
+                listeningVoice ? t.voiceListening : t.directiveObjPlaceholder
+              }
               className="w-full rounded-md border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white focus:border-cyan-400 focus:outline-none"
             />
           </div>
@@ -120,18 +155,17 @@ export function DirectiveModal({
               </label>
               <input
                 type="number"
-                min={500}
-                step={500}
-                value={budgetUsd}
-                onChange={(e) => setBudgetUsd(Number(e.target.value))}
+                min={currency === 'IDR' ? 1000000 : 500}
+                step={currency === 'IDR' ? 1000000 : 500}
+                value={budgetInput}
+                onChange={(e) => setBudgetInput(Number(e.target.value))}
                 className="w-full rounded-md border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white focus:border-cyan-400 focus:outline-none"
               />
-              {currency === 'IDR' && (
-                <p className="mt-1 font-mono text-[10px] text-emerald-400">
-                  ≈ {formatMoney(budgetUsd, 'IDR')} (1 USD = Rp{' '}
-                  {USD_TO_IDR_RATE.toLocaleString('id-ID')})
-                </p>
-              )}
+              <p className="mt-1 font-mono text-[10px] text-emerald-400">
+                {currency === 'IDR'
+                  ? `Rp ${Math.max(0, budgetInput).toLocaleString('id-ID')} (≈ ${formatMoney(resolvedBudgetUsd, 'USD')})`
+                  : `${formatMoney(resolvedBudgetUsd, 'USD')} (≈ ${formatMoney(resolvedBudgetUsd, 'IDR')})`}
+              </p>
             </div>
           </div>
 
@@ -455,10 +489,12 @@ export function LlmSettingsModal({
 
 export function TaskDeliverablesModal({
   task,
+  language,
   t,
   onClose,
 }: {
   task: WorkTask;
+  language: LanguageCode;
   t: UiTranslations;
   onClose: () => void;
 }) {
@@ -467,10 +503,12 @@ export function TaskDeliverablesModal({
       <div className="flex max-h-[85vh] w-full max-w-2xl flex-col rounded-xl border border-slate-700 bg-slate-950 shadow-2xl">
         <div className="flex items-center justify-between border-b border-slate-800 px-5 py-3.5">
           <div>
-            <h2 className="text-sm font-bold text-white">{task.title}</h2>
+            <h2 className="text-sm font-bold text-white">
+              {localizeTaskTitle(task.title, language)}
+            </h2>
             <p className="font-mono text-[11px] uppercase text-cyan-400">
-              {t.statusPrefix} {task.status.replace('_', ' ')} · {t.domainPrefix}{' '}
-              {task.domain}
+              {t.statusPrefix} {t.taskStatusLabels[task.status]} · {t.domainPrefix}{' '}
+              {t.taskDomainLabels[task.domain]}
             </p>
           </div>
           <button
@@ -488,19 +526,19 @@ export function TaskDeliverablesModal({
             task.deliverables.map((art) => (
               <div
                 key={art.id}
-                className="rounded-lg border border-slate-800 bg-slate-900/80 p-3.5"
+                className="rounded-xl border border-slate-800 bg-slate-900/80 p-4"
               >
-                <div className="mb-2 flex items-center justify-between">
+                <div className="mb-2.5 flex items-center justify-between border-b border-slate-800/80 pb-2">
                   <span className="text-xs font-semibold text-cyan-300">
                     {art.title}
                   </span>
-                  <span className="font-mono text-[10px] uppercase text-slate-400">
-                    {art.kind}
+                  <span className="rounded-full bg-slate-800 px-2 py-0.5 font-mono text-[10px] uppercase text-slate-300">
+                    {t.deliverableKindLabels[art.kind] ?? art.kind}
                   </span>
                 </div>
-                <pre className="whitespace-pre-wrap rounded bg-slate-950 p-3 font-mono text-[11px] text-slate-200 overflow-x-auto">
-                  {art.content}
-                </pre>
+                <div className="rounded-lg bg-slate-950/90 p-3.5">
+                  <MarkdownRenderer content={art.content} />
+                </div>
               </div>
             ))
           )}
@@ -517,6 +555,7 @@ export function ProjectFilePreviewModal({
   file: { slug: string; filename: string; content: string };
   onClose: () => void;
 }) {
+  const isMarkdown = file.filename.toLowerCase().endsWith('.md');
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
       <div className="flex max-h-[85vh] w-full max-w-3xl flex-col rounded-xl border border-slate-700 bg-slate-950 shadow-2xl">
@@ -534,9 +573,15 @@ export function ProjectFilePreviewModal({
           </button>
         </div>
         <div className="flex-1 overflow-y-auto p-5">
-          <pre className="whitespace-pre-wrap rounded bg-slate-900 p-4 font-mono text-[11px] text-slate-200 overflow-x-auto">
-            {file.content}
-          </pre>
+          {isMarkdown ? (
+            <div className="rounded-lg border border-slate-800 bg-slate-900/80 p-4">
+              <MarkdownRenderer content={file.content} />
+            </div>
+          ) : (
+            <pre className="whitespace-pre-wrap rounded bg-slate-900 p-4 font-mono text-[11px] text-slate-200 overflow-x-auto">
+              {file.content}
+            </pre>
+          )}
         </div>
       </div>
     </div>

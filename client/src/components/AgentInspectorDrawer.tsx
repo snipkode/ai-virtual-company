@@ -1,18 +1,22 @@
 import { Eye, Laptop, MessageSquare, Send, Terminal, X } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type {
   AgentLogKind,
   AgentMessage,
   AgentRuntimeState,
+  LanguageCode,
   WorkTask,
 } from '../../../shared/types';
 import type { UiTranslations } from '../i18n';
 import { AgentAvatarFace } from './AgentAvatarFace';
+import { StreamingText, useLiveTypingIds } from './StreamingText';
+import { VoiceMicButton } from './VoiceMicButton';
 
 interface AgentInspectorDrawerProps {
   agent: AgentRuntimeState;
   currentTask: WorkTask | null;
   messages: AgentMessage[];
+  language: LanguageCode;
   t: UiTranslations;
   onClose: () => void;
   onFocusLaptop3D: () => void;
@@ -34,6 +38,7 @@ export function AgentInspectorDrawer({
   agent,
   currentTask,
   messages,
+  language,
   t,
   onClose,
   onFocusLaptop3D,
@@ -42,6 +47,10 @@ export function AgentInspectorDrawer({
   const [activeTab, setActiveTab] = useState<'screen' | 'logs' | 'chat'>('screen');
   const [input, setInput] = useState('');
   const [sending, setSending] = useState(false);
+  const [listeningVoice, setListeningVoice] = useState(false);
+  const voiceBaseRef = useRef('');
+  const chatScrollRef = useRef<HTMLDivElement | null>(null);
+  const { isLive, markComplete } = useLiveTypingIds(messages);
 
   const directHistory = messages
     .filter(
@@ -49,7 +58,13 @@ export function AgentInspectorDrawer({
         m.channel === 'direct' &&
         (m.fromAgentId === agent.id || m.toAgentId === agent.id)
     )
-    .slice(-8);
+    .slice(-16);
+
+  useEffect(() => {
+    if (activeTab === 'chat' && chatScrollRef.current) {
+      chatScrollRef.current.scrollTop = chatScrollRef.current.scrollHeight;
+    }
+  }, [activeTab, directHistory.length]);
 
   const agentLogs = (agent.logs ?? []).slice().reverse();
 
@@ -67,7 +82,7 @@ export function AgentInspectorDrawer({
   };
 
   return (
-    <div className="absolute bottom-16 left-3 z-40 w-[375px] max-w-[calc(100vw-24px)] rounded-xl border border-cyan-500/40 bg-slate-950/95 p-3.5 shadow-2xl backdrop-blur-lg">
+    <div className="absolute bottom-14 left-2.5 z-40 w-[340px] sm:w-[375px] max-w-[calc(100%-20px)] rounded-2xl border border-white/15 bg-slate-950/85 p-3.5 shadow-2xl backdrop-blur-xl">
       <div className="flex items-start justify-between gap-2 border-b border-slate-800 pb-2.5">
         <div className="flex items-center gap-2.5">
           <AgentAvatarFace agent={agent} size={42} />
@@ -273,36 +288,93 @@ export function AgentInspectorDrawer({
         </div>
       ) : (
         <>
-          <div className="mt-2 max-h-36 space-y-1.5 overflow-y-auto rounded-lg border border-slate-800 bg-slate-900/70 p-2">
+          <div
+            ref={chatScrollRef}
+            className="mt-2 max-h-48 space-y-2.5 overflow-y-auto rounded-xl border border-slate-800 bg-slate-900/75 p-2.5"
+          >
             {directHistory.length === 0 ? (
-              <p className="text-[11px] text-slate-500">{t.chatEmptyHint}</p>
+              <p className="py-4 text-center text-[11px] text-slate-500">
+                {t.chatEmptyHint}
+              </p>
             ) : (
-              directHistory.map((m) => (
-                <div
-                  key={m.id}
-                  className={`rounded px-2 py-1 text-[11px] ${
-                    m.fromAgentId === 'board_user'
-                      ? 'ml-4 bg-cyan-500/20 text-cyan-100'
-                      : 'mr-4 bg-slate-800 text-slate-200'
-                  }`}
-                >
-                  {m.content}
-                </div>
-              ))
+              directHistory.map((m) => {
+                const isUser = m.fromAgentId === 'board_user';
+                return (
+                  <div
+                    key={m.id}
+                    className={`flex items-end gap-1.5 ${
+                      isUser ? 'justify-end' : 'justify-start'
+                    }`}
+                  >
+                    {!isUser && (
+                      <div className="shrink-0 mb-0.5">
+                        <AgentAvatarFace agent={agent} size={22} />
+                      </div>
+                    )}
+                    <div
+                      className={`max-w-[82%] px-3 py-1.5 text-[11px] leading-relaxed shadow-sm ${
+                        isUser
+                          ? 'rounded-2xl rounded-br-sm bg-gradient-to-br from-cyan-500 to-sky-500 font-medium text-slate-950'
+                          : 'rounded-2xl rounded-bl-sm border border-slate-700/70 bg-slate-800/95 text-slate-100'
+                      }`}
+                    >
+                      {isUser ? (
+                        m.content
+                      ) : (
+                        <StreamingText
+                          text={m.content}
+                          animate={isLive(m.id)}
+                          onComplete={() => markComplete(m.id)}
+                        />
+                      )}
+                      <div
+                        className={`mt-0.5 text-[9px] ${
+                          isUser ? 'text-slate-900/70 text-right' : 'text-slate-400'
+                        }`}
+                      >
+                        {new Date(m.timestamp).toLocaleTimeString([], {
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        })}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })
             )}
           </div>
 
-          <form onSubmit={handleSubmit} className="mt-2 flex gap-1.5">
+          <form onSubmit={handleSubmit} className="mt-2 flex items-center gap-1.5">
+            <VoiceMicButton
+              language={language}
+              disabled={sending}
+              titleStart={t.voiceRecordStart}
+              titleStop={t.voiceRecordStop}
+              titleUnsupported={t.voiceUnsupported}
+              className="h-8 w-8 shrink-0 rounded-full"
+              onListeningChange={(isOn) => {
+                setListeningVoice(isOn);
+                if (isOn) voiceBaseRef.current = input.trim();
+              }}
+              onTranscript={(spoken) => {
+                const base = voiceBaseRef.current;
+                setInput(base ? `${base} ${spoken}` : spoken);
+              }}
+            />
             <input
               value={input}
               onChange={(e) => setInput(e.target.value)}
-              placeholder={`${t.messagePlaceholder} ${agent.title}...`}
-              className="flex-1 rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white placeholder-slate-500 focus:border-cyan-400 focus:outline-none"
+              placeholder={
+                listeningVoice
+                  ? t.voiceListening
+                  : `${t.messagePlaceholder} ${agent.title}...`
+              }
+              className="flex-1 rounded-full border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-white placeholder-slate-500 focus:border-cyan-400 focus:outline-none"
             />
             <button
               type="submit"
-              disabled={sending}
-              className="inline-flex items-center justify-center rounded-md bg-cyan-500 px-2.5 text-slate-950 hover:bg-cyan-400 disabled:opacity-50 cursor-pointer"
+              disabled={sending || !input.trim()}
+              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-cyan-500 text-slate-950 hover:bg-cyan-400 disabled:opacity-45 cursor-pointer"
             >
               <Send className="h-3.5 w-3.5" />
             </button>

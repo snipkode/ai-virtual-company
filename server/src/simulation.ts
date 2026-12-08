@@ -254,22 +254,16 @@ export class CompanySimulation {
     this.tickets = [];
     this.projects = [];
 
-    this.postMessage(
-      'ceo',
-      'all',
-      'executive',
-      this.config.autopilotEnabled
-        ? this.txt(
-            'All departments online. Dev Visualization Mode active — running sample autopilot workflows.',
-            'Semua departemen aktif. Mode Visualisasi Dev aktif — menjalankan simulasi alur kerja contoh.'
-          )
-        : this.txt(
-            'All 22 AI employees online and standing by. Waiting for Board Observer Directives.',
-            'Seluruh 22 karyawan AI aktif dan siaga. Menunggu Arahan dari Dewan Pengawas.'
-          )
-    );
-
     if (this.config.autopilotEnabled) {
+      this.postMessage(
+        'ceo',
+        'all',
+        'executive',
+        this.txt(
+          'All departments online. Dev Visualization Mode active — running sample autopilot workflows.',
+          'Semua departemen aktif. Mode Visualisasi Dev aktif — menjalankan simulasi alur kerja contoh.'
+        )
+      );
       // Dev-mode visualization only: seed sample directive & office movement
       this.createDirectiveInternal(
         'Autopilot Platform & Growth Launch',
@@ -404,7 +398,15 @@ export class CompanySimulation {
     priority?: TaskPriority;
     budgetUsd?: number;
     createRealOutput?: boolean;
+    language?: LanguageCode;
+    currency?: CurrencyCode;
   }): CompanyDirective {
+    if (input.language === 'en' || input.language === 'id') {
+      this.config.language = input.language;
+    }
+    if (input.currency === 'IDR' || input.currency === 'USD') {
+      this.config.currency = input.currency;
+    }
     const title = input.title.trim();
     const description = input.description.trim() || title;
     const priority = input.priority ?? 'high';
@@ -1404,7 +1406,9 @@ export class CompanySimulation {
       const holdUntil = this.roamUntilTick.get(agent.id);
       const finishedRoam = holdUntil !== undefined && this.config.tickCount >= holdUntil;
       if (
-        (agent.activity === 'idle' || (finishedRoam && agent.activity === 'deploying')) &&
+        agent.activity !== 'break' &&
+        agent.activity !== 'walking' &&
+        (agent.activity === 'idle' || finishedRoam) &&
         (holdUntil === undefined || finishedRoam) &&
         Math.hypot(agent.position.x - agent.deskPos.x, agent.position.z - agent.deskPos.z) > 1.2 &&
         this.meetingActiveTicks <= 0
@@ -1447,45 +1451,7 @@ export class CompanySimulation {
       }
     }
 
-    // 1b. Natural autonomous stand-up, stretch, server check, and coffee strolls so idle staff aren't frozen in chairs
-    const roamingCount = Array.from(this.roamUntilTick.values()).filter(
-      (until) => until > this.config.tickCount
-    ).length;
-    if (roamingCount < 3) {
-      const idleCandidates = this.agents.filter(
-        (a) =>
-          a.activity === 'idle' &&
-          !a.currentTaskId &&
-          (this.roamUntilTick.get(a.id) ?? 0) <= this.config.tickCount &&
-          Math.hypot(a.position.x - a.deskPos.x, a.position.z - a.deskPos.z) < 0.8
-      );
-      if (idleCandidates.length > 0) {
-        const chosen = idleCandidates[Math.floor(Math.random() * idleCandidates.length)];
-        this.roamUntilTick.set(chosen.id, this.config.tickCount + 36);
-        if (chosen.id === 'devops' || chosen.id === 'backend' || chosen.id === 'security' || chosen.id === 'cto') {
-          const spot = SERVER_CHECK_SPOTS[Math.floor(Math.random() * SERVER_CHECK_SPOTS.length)];
-          this.moveAgentTo(chosen.id, spot, this.txt('Inspecting server cluster health', 'Memeriksa kesehatan cluster server'));
-        } else if (chosen.department === 'engineering') {
-          const huddleSpots = [
-            { x: -16.8, z: 6.8 },
-            { x: -15.5, z: 6.8 },
-            LOUNGE_SPOTS[Math.floor(Math.random() * LOUNGE_SPOTS.length)],
-          ];
-          const spot = huddleSpots[Math.floor(Math.random() * huddleSpots.length)];
-          const isBoard = spot.x < 0;
-          this.moveAgentTo(
-            chosen.id,
-            spot,
-            isBoard
-              ? this.txt('Reviewing sprint board', 'Memeriksa papan sprint')
-              : this.txt('Standing coffee stretch', 'Istirahat berdiri & kopi')
-          );
-        } else {
-          const spot = LOUNGE_SPOTS[Math.floor(Math.random() * LOUNGE_SPOTS.length)];
-          this.moveAgentTo(chosen.id, spot, this.txt('Stand-up lounge stretch', 'Peregangan di ruang santai'));
-        }
-      }
-    }
+    // 1b. Employees remain at their workstations unless communicating, collaborating, or taking a wellness break.
 
     // 2. Executive Boardroom Sync scheduling (only when active directives exist or Dev Visualization is on)
     const hasActiveWork = this.directives.some((d) => d.status === 'active');
@@ -1529,8 +1495,12 @@ export class CompanySimulation {
       }
     }
 
-    // 2b. Spontaneous real two-way peer conversations so active & roaming agents genuinely talk
-    if (this.config.tickCount >= this.nextDialogueAllowedTick && this.inFlightDialogues.size === 0) {
+    // 2b. Spontaneous real two-way peer conversations during active work or Dev Visualization Mode
+    if (
+      (hasActiveWork || this.config.autopilotEnabled) &&
+      this.config.tickCount >= this.nextDialogueAllowedTick &&
+      this.inFlightDialogues.size === 0
+    ) {
       this.nextDialogueAllowedTick = this.config.tickCount + 22;
       const pool = this.agents.filter((a) => a.activity !== 'walking' && a.activity !== 'break');
       if (pool.length >= 2) {
@@ -2307,6 +2277,22 @@ export class CompanySimulation {
     if (!initiator || !responder) return;
 
     this.inFlightDialogues.add(convKey);
+
+    // Walk over to peer only when physically communicating across desks
+    if (
+      this.meetingActiveTicks <= 0 &&
+      initiator.activity !== 'break' &&
+      responder.activity !== 'break' &&
+      Math.hypot(initiator.position.x - responder.position.x, initiator.position.z - responder.position.z) > 2.2
+    ) {
+      this.roamUntilTick.set(initiator.id, this.config.tickCount + 18);
+      this.moveAgentTo(
+        initiator.id,
+        { x: responder.position.x - 1.1, z: responder.position.z - 0.7 },
+        this.txt(`Discussing with ${responder.title}`, `Berdiskusi dengan ${responder.title}`)
+      );
+    }
+
     const context = this.buildCompanyContextSummary();
     const lang = this.config.language;
     const currency = this.config.currency;

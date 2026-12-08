@@ -5,10 +5,10 @@
   "description": "Production-ready AI Virtual Company Full Autopilot System with 3D CCTV Office Surveillance POV",
   "type": "module",
   "scripts": {
-    "dev": "concurrently -n API,WEB -c cyan,magenta \"npm.cmd run dev:server\" \"npm.cmd run dev:client\"",
+    "dev": "concurrently -n API,WEB -c cyan,magenta \"npm run dev:server\" \"npm run dev:client\"",
     "dev:server": "tsx watch server/src/index.ts",
     "dev:client": "vite --config client/vite.config.ts",
-    "build": "npm.cmd run build:client && npm.cmd run build:server",
+    "build": "npm run build:client && npm run build:server",
     "build:client": "vite build --config client/vite.config.ts",
     "build:server": "tsc -p server/tsconfig.json",
     "start": "node dist/server/server/src/index.js",

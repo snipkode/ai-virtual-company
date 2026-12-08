@@ -1,4 +1,11 @@
-import type { LanguageCode } from '../../shared/types';
+import type {
+  DeliverableArtifact,
+  LanguageCode,
+  RealProjectState,
+  TaskDomain,
+  TaskPriority,
+  TaskStatus,
+} from '../../shared/types';
 
 export interface UiTranslations {
   appTitle: string;
@@ -128,6 +135,29 @@ export interface UiTranslations {
   gitPrTitle: string;
   dockerReadyLabel: string;
   dockerOfflineLabel: string;
+  controlsBtn: string;
+  hideTopBar: string;
+  showTopBar: string;
+  hideSidebar: string;
+  showSidebar: string;
+  enterFullscreen: string;
+  exitFullscreen: string;
+  noTasksHint: string;
+  ghostModeBtn: string;
+  ghostModeActive: string;
+  ghostHudPrefix: string;
+  ghostControlsHint: string;
+  ghostCorridorLabel: string;
+  voiceRecordStart: string;
+  voiceRecordStop: string;
+  voiceListening: string;
+  voiceUnsupported: string;
+  noCommsHint: string;
+  taskStatusLabels: Record<TaskStatus, string>;
+  taskDomainLabels: Record<TaskDomain, string>;
+  priorityLabels: Record<TaskPriority, string>;
+  projectStageLabels: Record<RealProjectState['stage'], string>;
+  deliverableKindLabels: Record<DeliverableArtifact['kind'], string>;
 }
 
 export const TRANSLATIONS: Record<LanguageCode, UiTranslations> = {
@@ -209,7 +239,7 @@ export const TRANSLATIONS: Record<LanguageCode, UiTranslations> = {
     directiveObjLabel: 'Strategic Objectives',
     directiveObjPlaceholder: 'Scope for Engineering, UI/UX, Security, QA, Marketing & Finance...',
     priorityLabel: 'Priority',
-    budgetLabel: 'Budget Allocation ($)',
+    budgetLabel: 'Budget Allocation',
     cancel: 'Cancel',
     dispatching: 'Dispatching...',
     dispatchBtn: 'Dispatch to C-Suite',
@@ -239,7 +269,7 @@ export const TRANSLATIONS: Record<LanguageCode, UiTranslations> = {
     allDepartments: 'All Departments',
     allFilter: 'all',
 
-    realProjectsTitle: 'Real Project Outputs (From Board Directives)',
+    realProjectsTitle: 'Real Project Outputs',
     realProjectsEmptyHint:
       'Issue a Directive from the top bar to dynamically generate real product files & a live web preview here.',
     directiveExplain:
@@ -258,6 +288,73 @@ export const TRANSLATIONS: Record<LanguageCode, UiTranslations> = {
     gitPrTitle: 'Local Git Repo & Pull Requests',
     dockerReadyLabel: 'Local Docker Ready',
     dockerOfflineLabel: 'Docker Daemon Offline',
+    controlsBtn: 'Controls',
+    hideTopBar: 'Fold Top Bar',
+    showTopBar: 'Show Controls',
+    hideSidebar: 'Hide Panel',
+    showSidebar: 'Show Panel',
+    enterFullscreen: 'Fullscreen',
+    exitFullscreen: 'Exit Fullscreen',
+    noTasksHint: 'No active tasks yet. Issue a Directive to mobilize the AI teams.',
+    ghostModeBtn: 'Ghost Roam',
+    ghostModeActive: 'Exit Ghost',
+    ghostHudPrefix: 'GHOST OBSERVER',
+    ghostControlsHint: 'WASD / Arrows: Walk · Shift: Sprint · Drag: Look · Click Employee: Inspect',
+    ghostCorridorLabel: 'CENTRAL CORRIDOR',
+    voiceRecordStart: 'Record voice to text',
+    voiceRecordStop: 'Stop recording',
+    voiceListening: 'Listening...',
+    voiceUnsupported: 'Voice recording is not supported in this browser',
+    noCommsHint: 'No messages yet. Issue a Directive or send a message below to start talking.',
+    taskStatusLabels: {
+      backlog: 'Backlog',
+      in_progress: 'In Progress',
+      code_review: 'Code Review',
+      qa_security: 'QA & Security',
+      pending_approval: 'Pending Approval',
+      done: 'Done',
+      rejected: 'Rejected',
+    },
+    taskDomainLabels: {
+      strategy: 'Strategy',
+      product: 'Product',
+      architecture: 'Architecture',
+      design: 'UI/UX Design',
+      database: 'Database',
+      backend: 'Backend',
+      frontend: 'Frontend',
+      security: 'Security',
+      qa: 'QA Testing',
+      devops: 'DevOps',
+      marketing: 'Marketing',
+      finance: 'Finance',
+      hr: 'HR & People',
+      support: 'Support',
+    },
+    priorityLabels: {
+      critical: 'Critical',
+      high: 'High',
+      medium: 'Medium',
+      low: 'Low',
+    },
+    projectStageLabels: {
+      planning: 'Planning',
+      design_copy: 'Design & Copy',
+      building: 'Building',
+      verifying: 'Verifying & QA',
+      pending_deploy: 'Pending Deploy',
+      live: 'Live',
+    },
+    deliverableKindLabels: {
+      plan: 'Spec & Plan',
+      code: 'Source Code',
+      review: 'Code Review',
+      qa_report: 'QA Report',
+      security_audit: 'Security Audit',
+      campaign: 'Marketing',
+      financial_report: 'Financial Report',
+      hr_eval: 'HR Evaluation',
+    },
   },
   id: {
     appTitle: 'PERUSAHAAN VIRTUAL AI',
@@ -337,7 +434,7 @@ export const TRANSLATIONS: Record<LanguageCode, UiTranslations> = {
     directiveObjLabel: 'Target Strategis',
     directiveObjPlaceholder: 'Cakupan untuk Engineering, UI/UX, Keamanan, QA, Pemasaran & Keuangan...',
     priorityLabel: 'Prioritas',
-    budgetLabel: 'Alokasi Anggaran ($)',
+    budgetLabel: 'Alokasi Anggaran',
     cancel: 'Batal',
     dispatching: 'Mengirim...',
     dispatchBtn: 'Kirim ke C-Suite',
@@ -367,7 +464,7 @@ export const TRANSLATIONS: Record<LanguageCode, UiTranslations> = {
     allDepartments: 'Semua Departemen',
     allFilter: 'semua',
 
-    realProjectsTitle: 'Output Proyek Real (Dari Arahan Dewan Pengawas)',
+    realProjectsTitle: 'Output Proyek Real',
     realProjectsEmptyHint:
       'Buat Arahan baru di tombol atas agar tim AI membangun file produk nyata & live preview secara dinamis di sini.',
     directiveExplain:
@@ -386,5 +483,95 @@ export const TRANSLATIONS: Record<LanguageCode, UiTranslations> = {
     gitPrTitle: 'Repo Git Lokal & Pull Request',
     dockerReadyLabel: 'Docker Lokal Aktif',
     dockerOfflineLabel: 'Daemon Docker Offline',
+    controlsBtn: 'Kontrol',
+    hideTopBar: 'Lipat Bar Atas',
+    showTopBar: 'Buka Kontrol',
+    hideSidebar: 'Lipat Panel',
+    showSidebar: 'Buka Panel',
+    enterFullscreen: 'Layar Penuh',
+    exitFullscreen: 'Keluar Penuh',
+    noTasksHint: 'Belum ada tugas aktif. Buat Arahan baru untuk menggerakkan tim AI.',
+    ghostModeBtn: 'Mode Hantu',
+    ghostModeActive: 'Keluar Hantu',
+    ghostHudPrefix: 'PENGAWAS HANTU',
+    ghostControlsHint: 'WASD / Panah: Jalan · Shift: Lari · Geser: Putar Kamera · Klik Karyawan: Inspeksi',
+    ghostCorridorLabel: 'KORIDOR UTAMA',
+    voiceRecordStart: 'Rekam suara jadi teks',
+    voiceRecordStop: 'Hentikan rekaman',
+    voiceListening: 'Mendengarkan suara...',
+    voiceUnsupported: 'Browser ini tidak mendukung rekam suara',
+    noCommsHint: 'Belum ada percakapan. Buat Arahan atau kirim pesan di bawah untuk mulai bertanya.',
+    taskStatusLabels: {
+      backlog: 'Antrean',
+      in_progress: 'Dikerjakan',
+      code_review: 'Review Kode',
+      qa_security: 'QA & Keamanan',
+      pending_approval: 'Menunggu Izin',
+      done: 'Selesai',
+      rejected: 'Ditolak',
+    },
+    taskDomainLabels: {
+      strategy: 'Strategi',
+      product: 'Produk',
+      architecture: 'Arsitektur',
+      design: 'Desain UI/UX',
+      database: 'Basis Data',
+      backend: 'Backend',
+      frontend: 'Frontend',
+      security: 'Keamanan',
+      qa: 'Pengujian QA',
+      devops: 'DevOps',
+      marketing: 'Pemasaran',
+      finance: 'Keuangan',
+      hr: 'SDM & HR',
+      support: 'Dukungan',
+    },
+    priorityLabels: {
+      critical: 'Kritis',
+      high: 'Tinggi',
+      medium: 'Sedang',
+      low: 'Rendah',
+    },
+    projectStageLabels: {
+      planning: 'Perencanaan',
+      design_copy: 'Desain & Copy',
+      building: 'Pengembangan',
+      verifying: 'Verifikasi & QA',
+      pending_deploy: 'Siap Deploy',
+      live: 'Aktif Live',
+    },
+    deliverableKindLabels: {
+      plan: 'Rencana & Spesifikasi',
+      code: 'Kode Sumber',
+      review: 'Review Kode',
+      qa_report: 'Laporan QA',
+      security_audit: 'Audit Keamanan',
+      campaign: 'Pemasaran',
+      financial_report: 'Laporan Keuangan',
+      hr_eval: 'Evaluasi SDM',
+    },
   },
 };
+
+const TASK_TITLE_PREFIX_PAIRS: Array<[string, string]> = [
+  ['Product Spec & Roadmap:', 'Spesifikasi & Roadmap Produk:'],
+  ['System Architecture Blueprint:', 'Blueprint Arsitektur Sistem:'],
+  ['UX Flow & Design System:', 'Alur UX & Sistem Desain:'],
+  ['Schema & Indexing Migration:', 'Migrasi Skema & Indeks DB:'],
+  ['Core API & Service Layer:', 'API Inti & Service Layer:'],
+  ['Interactive Dashboard & Client UI:', 'Antarmuka Web & UI Interaktif:'],
+  ['Go-To-Market & SEO Campaign:', 'Kampanye Pemasaran & SEO:'],
+  ['ROI & Unit Economics Forecast:', 'Proyeksi ROI & Keuangan:'],
+];
+
+export function localizeTaskTitle(title: string, language: LanguageCode): string {
+  for (const [enPrefix, idPrefix] of TASK_TITLE_PREFIX_PAIRS) {
+    if (language === 'id' && title.startsWith(enPrefix)) {
+      return idPrefix + title.slice(enPrefix.length);
+    }
+    if (language === 'en' && title.startsWith(idPrefix)) {
+      return enPrefix + title.slice(idPrefix.length);
+    }
+  }
+  return title;
+}
