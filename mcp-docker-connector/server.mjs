@@ -149,8 +149,14 @@ async function executeTool(name, args = {}) {
 
       const imageTag = `avc-client-${slug}:latest`;
       const containerName = `avc-${slug}`;
+      const gitBranch = args.gitBranch ? String(args.gitBranch).slice(0, 64) : 'main';
+      const gitCommitSha = args.gitCommitSha ? String(args.gitCommitSha).slice(0, 40) : '';
 
-      await execFileAsync('docker', ['build', '-t', imageTag, '.'], {
+      const buildArgs = ['build', '-t', imageTag, '--label', `avc.git.branch=${gitBranch}`];
+      if (gitCommitSha) buildArgs.push('--label', `avc.git.commit=${gitCommitSha}`);
+      buildArgs.push('.');
+
+      await execFileAsync('docker', buildArgs, {
         cwd: projectDir,
         timeout: 90_000,
       });
@@ -163,21 +169,20 @@ async function executeTool(name, args = {}) {
         // Ignore if container does not exist
       }
 
-      await execFileAsync(
-        'docker',
-        [
-          'run',
-          '-d',
-          '--name',
-          containerName,
-          '--restart',
-          'unless-stopped',
-          '-p',
-          `${hostPort}:3000`,
-          imageTag,
-        ],
-        { timeout: 15_000 }
-      );
+      const runArgs = [
+        'run',
+        '-d',
+        '--name',
+        containerName,
+        '--restart',
+        'unless-stopped',
+        '--label',
+        `avc.git.branch=${gitBranch}`,
+      ];
+      if (gitCommitSha) runArgs.push('--label', `avc.git.commit=${gitCommitSha}`);
+      runArgs.push('-p', `${hostPort}:3000`, imageTag);
+
+      await execFileAsync('docker', runArgs, { timeout: 15_000 });
 
       return {
         ok: true,
@@ -185,6 +190,8 @@ async function executeTool(name, args = {}) {
         imageTag,
         containerName,
         hostPort,
+        gitBranch,
+        gitCommitSha: gitCommitSha || null,
         projectDir,
       };
     }

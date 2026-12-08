@@ -69,6 +69,9 @@ export class RealProjectWorkspace {
     const entries: ZipFileEntry[] = [];
     const walk = (current: string, prefix = '') => {
       for (const item of readdirSync(current)) {
+        if (item === '.git' || item === 'node_modules' || item === '.venv' || item === '__pycache__') {
+          continue;
+        }
         const full = join(current, item);
         const rel = prefix ? `${prefix}/${item}` : item;
         const st = statSync(full);

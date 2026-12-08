@@ -125,6 +125,9 @@ export interface UiTranslations {
   generatedFilesLabel: string;
   qaBadge: string;
   secBadge: string;
+  gitPrTitle: string;
+  dockerReadyLabel: string;
+  dockerOfflineLabel: string;
 }
 
 export const TRANSLATIONS: Record<LanguageCode, UiTranslations> = {
@@ -252,6 +255,9 @@ export const TRANSLATIONS: Record<LanguageCode, UiTranslations> = {
     generatedFilesLabel: 'Generated Files:',
     qaBadge: 'QA',
     secBadge: 'SEC',
+    gitPrTitle: 'Local Git Repo & Pull Requests',
+    dockerReadyLabel: 'Local Docker Ready',
+    dockerOfflineLabel: 'Docker Daemon Offline',
   },
   id: {
     appTitle: 'PERUSAHAAN VIRTUAL AI',
@@ -377,5 +383,8 @@ export const TRANSLATIONS: Record<LanguageCode, UiTranslations> = {
     generatedFilesLabel: 'File Dihasilkan:',
     qaBadge: 'QA',
     secBadge: 'SEC',
+    gitPrTitle: 'Repo Git Lokal & Pull Request',
+    dockerReadyLabel: 'Docker Lokal Aktif',
+    dockerOfflineLabel: 'Daemon Docker Offline',
   },
 };

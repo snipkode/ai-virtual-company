@@ -6,6 +6,8 @@ import {
   ExternalLink,
   FileCode2,
   FolderCode,
+  GitBranch,
+  GitPullRequest,
   Layers,
   MessageSquare,
   ShieldAlert,
@@ -13,7 +15,7 @@ import {
   Users,
   XCircle,
 } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type {
   AgentMessage,
   AgentRuntimeState,
@@ -76,6 +78,25 @@ export function RightSidebar({
   const [tab, setTab] = useState<SidebarTab>('comms');
   const [channelFilter, setChannelFilter] = useState<string>('all');
   const [deptFilter, setDeptFilter] = useState<DepartmentId | 'all'>('all');
+  const [dockerStatus, setDockerStatus] = useState<{
+    mode: string;
+    available: boolean;
+    serverVersion: string | null;
+  } | null>(null);
+
+  useEffect(() => {
+    if (tab !== 'workflows') return;
+    let active = true;
+    fetch('/api/docker/status')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (active && data) setDockerStatus(data);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [tab]);
 
   const pendingApprovals = approvals.filter((a) => a.status === 'pending');
 
@@ -237,6 +258,20 @@ export function RightSidebar({
                   <FolderCode className="h-3.5 w-3.5" />
                   {t.realProjectsTitle}
                 </h3>
+                {dockerStatus && (
+                  <span
+                    className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[9px] font-semibold ${
+                      dockerStatus.available
+                        ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
+                        : 'bg-slate-800 text-slate-400 border border-slate-700'
+                    }`}
+                  >
+                    <Container className="h-2.5 w-2.5" />
+                    {dockerStatus.available
+                      ? `${t.dockerReadyLabel}${dockerStatus.serverVersion ? ` v${dockerStatus.serverVersion}` : ''}`
+                      : t.dockerOfflineLabel}
+                  </span>
+                )}
               </div>
 
               {projects.length === 0 && (
@@ -312,6 +347,48 @@ export function RightSidebar({
                     {prj.testSummary && (
                       <div className="font-mono text-[10px] text-emerald-300/90">
                         Test Runner: {prj.testSummary}
+                      </div>
+                    )}
+
+                    {/* Local Git Repository & Pull Requests linked to Docker Deploy */}
+                    {prj.gitRepo && (
+                      <div className="rounded border border-slate-800 bg-slate-900/70 p-2 space-y-1">
+                        <div className="flex items-center justify-between font-mono text-[10px]">
+                          <span className="inline-flex items-center gap-1 text-sky-300 font-semibold">
+                            <GitBranch className="h-3 w-3" />
+                            {prj.gitRepo.defaultBranch}
+                            {prj.gitRepo.latestCommitSha && (
+                              <span className="text-slate-400">
+                                @{prj.gitRepo.latestCommitSha}
+                              </span>
+                            )}
+                          </span>
+                          <span className="text-[9px] text-slate-400">
+                            {t.gitPrTitle} ({prj.gitRepo.pullRequests.length})
+                          </span>
+                        </div>
+                        {prj.gitRepo.pullRequests.slice(-3).map((pr) => (
+                          <div
+                            key={pr.id}
+                            className="flex items-center justify-between gap-1.5 rounded bg-slate-950/75 px-1.5 py-0.5 font-mono text-[9px]"
+                          >
+                            <span className="inline-flex items-center gap-1 truncate text-slate-300">
+                              <GitPullRequest className="h-2.5 w-2.5 shrink-0 text-purple-400" />
+                              <span className="truncate">
+                                {pr.branch} → {pr.baseBranch}
+                              </span>
+                            </span>
+                            <span
+                              className={`shrink-0 rounded px-1 font-bold uppercase ${
+                                pr.status === 'merged'
+                                  ? 'bg-purple-500/20 text-purple-300'
+                                  : 'bg-emerald-500/20 text-emerald-300'
+                              }`}
+                            >
+                              {pr.status}
+                            </span>
+                          </div>
+                        ))}
                       </div>
                     )}
 

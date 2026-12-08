@@ -33,6 +33,7 @@ import {
 import type { CompanyDatabase } from './database.js';
 import type { HybridAiBrain } from './llmProvider.js';
 import { DockerDeployer } from './dockerDeployer.js';
+import { GitWorkspaceManager } from './gitManager.js';
 import { OfficePathfinder } from './pathfinding.js';
 import { RealProjectWorkspace } from './projectBuilder.js';
 import { ProjectSandboxVerifier } from './projectVerifier.js';
@@ -79,7 +80,10 @@ export class CompanySimulation {
   private readonly pendingPromises = new Set<Promise<unknown>>();
   public readonly workspace: RealProjectWorkspace;
   public readonly docker: DockerDeployer;
+  public readonly gitManager = new GitWorkspaceManager();
   private readonly verifier = new ProjectSandboxVerifier();
+  private readonly inFlightDialogues = new Set<string>();
+  private nextDialogueAllowedTick = 4;
   private disposed = false;
 
   private config: SimulationConfig;
@@ -472,9 +476,38 @@ export class CompanySimulation {
       qaPassed: false,
       securityPassed: false,
       testSummary: null,
+      gitRepo: {
+        initialized: false,
+        repoPath: this.workspace.getProjectDir(slug),
+        defaultBranch: 'main',
+        currentBranch: 'main',
+        latestCommitSha: null,
+        pullRequests: [],
+      },
       deployedAt: null,
     };
     this.projects.unshift(project);
+
+    // Ensure .dockerignore and local Git repository (`main`) exist from project creation
+    this.workspace.writeProjectFile(
+      project,
+      '.dockerignore',
+      this.workspace.generateProjectDockerignore(),
+      'devops',
+      'Docker Ignore'
+    );
+    const dirPath = this.workspace.getProjectDir(slug);
+    const gitInitJob = this.gitManager
+      .ensureRepoInitialized(dirPath, directive.title)
+      .then((res) => {
+        if (this.disposed || !project.gitRepo) return;
+        project.gitRepo.initialized = res.initialized;
+        project.gitRepo.latestCommitSha = res.commitSha;
+        this.broadcast({ type: 'project_upsert', payload: project });
+      })
+      .finally(() => this.pendingPromises.delete(gitInitJob));
+    this.pendingPromises.add(gitInitJob);
+
     this.broadcast({ type: 'project_upsert', payload: project });
 
     // Kick off AI copy + full multi-file code generation asynchronously using active LLM (Claude / Ollama / OpenAI)
@@ -755,9 +788,38 @@ export class CompanySimulation {
       qaPassed: false,
       securityPassed: false,
       testSummary: null,
+      gitRepo: {
+        initialized: false,
+        repoPath: this.workspace.getProjectDir(slug),
+        defaultBranch: 'main',
+        currentBranch: 'main',
+        latestCommitSha: null,
+        pullRequests: [],
+      },
       deployedAt: null,
     };
     this.projects.unshift(project);
+
+    // Ensure .dockerignore and local Git repository (`main`) exist from project creation
+    this.workspace.writeProjectFile(
+      project,
+      '.dockerignore',
+      this.workspace.generateProjectDockerignore(),
+      'devops',
+      'Docker Ignore'
+    );
+    const dirPath = this.workspace.getProjectDir(slug);
+    const gitInitJob = this.gitManager
+      .ensureRepoInitialized(dirPath, directive.title)
+      .then((res) => {
+        if (this.disposed || !project.gitRepo) return;
+        project.gitRepo.initialized = res.initialized;
+        project.gitRepo.latestCommitSha = res.commitSha;
+        this.broadcast({ type: 'project_upsert', payload: project });
+      })
+      .finally(() => this.pendingPromises.delete(gitInitJob));
+    this.pendingPromises.add(gitInitJob);
+
     this.broadcast({ type: 'project_upsert', payload: project });
 
     const projectSteps: Array<{
@@ -1136,16 +1198,7 @@ export class CompanySimulation {
             worker.tasksCompleted += 1;
             worker.statusNote = this.txt('Code handed off to AI Code Reviewer', 'Kode diserahkan ke AI Code Reviewer');
             this.syncRealProjectProgress(task, 'build');
-            this.postMessage(
-              worker.id,
-              'code_reviewer',
-              'engineering',
-              this.txt(
-                `PR ready for "${task.title}". Walking over to sync if needed.`,
-                `PR siap direview untuk "${task.title}". Saya menuju meja reviewer untuk sinkronisasi.`
-              ),
-              task.id
-            );
+            this.openGitPullRequestForTask(worker, task);
             // Physical collaboration: developer briefly walks near Code Reviewer
             const rev = this.agents.find((a) => a.id === 'code_reviewer');
             if (rev) {
@@ -1155,6 +1208,13 @@ export class CompanySimulation {
                 this.txt('Syncing PR with Code Reviewer', 'Sinkronisasi PR dengan Code Reviewer')
               );
             }
+            this.triggerAgentConversation(
+              worker.id,
+              'code_reviewer',
+              'engineering',
+              `PR for "${task.title}" committed to local Git feature branch targeting main & Docker deploy`,
+              task.id
+            );
           } else {
             this.syncRealProjectProgress(task, 'non_eng');
             this.finalizeNonEngineeringTask(worker, task);
@@ -1175,26 +1235,24 @@ export class CompanySimulation {
 
             if (task.progress >= 100) {
               this.triggerArtifactGeneration(reviewer, task, 'review');
+              this.mergeGitPullRequestForTask(reviewer, task);
               this.syncRealProjectProgress(task, 'review_qa');
               task.status = 'qa_security';
               task.progress = 0;
               reviewer.currentTaskId = null;
               reviewer.tasksCompleted += 1;
               this.moveAgentTo(reviewer.id, reviewer.deskPos, this.txt('Review complete', 'Review selesai'));
-              this.postMessage(
-                'code_reviewer',
-                'qa',
-                'engineering',
-                this.txt(
-                  `Code Review PASSED for "${task.title}". Handing off to QA & Security.`,
-                  `Review Kode LULUS untuk "${task.title}". Diteruskan ke tim QA & Keamanan.`
-                ),
-                task.id
-              );
               this.appendAgentLog(
                 'code_reviewer',
                 'review',
                 this.txt(`Approved PR: ${task.title}`, `Menyetujui PR: ${task.title}`)
+              );
+              this.triggerAgentConversation(
+                'code_reviewer',
+                'qa',
+                'engineering',
+                `Merged PR for "${task.title}" into main branch; handing off for QA & Docker verification`,
+                task.id
               );
               this.broadcast({ type: 'task_upsert', payload: task });
             }
@@ -1459,14 +1517,38 @@ export class CompanySimulation {
           const seat = BOARDROOM_SEATS[idx % BOARDROOM_SEATS.length];
           this.moveAgentTo(id, seat, this.txt('Executive Boardroom Sync', 'Rapat Eksekutif Boardroom'));
         });
-        this.postMessage(
+        const partner = this.directives.some((d) => d.status === 'active') ? 'cto' : 'cfo';
+        this.triggerAgentConversation(
           'ceo',
-          'all',
+          partner,
           'executive',
-          this.txt(
-            'Calling C-Suite strategy sync in the Glass Boardroom.',
-            'Mengundang jajaran C-Suite untuk sinkronisasi strategi di Glass Boardroom.'
-          )
+          this.directives.some((d) => d.status === 'active')
+            ? `Glass Boardroom sync on active delivery timeline, PR quality, and Docker releases`
+            : `Glass Boardroom sync on quarterly financial runway and readiness`
+        );
+      }
+    }
+
+    // 2b. Spontaneous real two-way peer conversations so active & roaming agents genuinely talk
+    if (this.config.tickCount >= this.nextDialogueAllowedTick && this.inFlightDialogues.size === 0) {
+      this.nextDialogueAllowedTick = this.config.tickCount + 22;
+      const pool = this.agents.filter((a) => a.activity !== 'walking' && a.activity !== 'break');
+      if (pool.length >= 2) {
+        const speaker = pool[Math.floor(Math.random() * pool.length)];
+        const sameZonePeers = pool.filter((a) => a.id !== speaker.id && a.zone === speaker.zone);
+        const listener =
+          sameZonePeers.length > 0
+            ? sameZonePeers[Math.floor(Math.random() * sameZonePeers.length)]
+            : pool.find((a) => a.id !== speaker.id)!;
+        const activeDir = this.directives.find((d) => d.status === 'active');
+        const topic = activeDir
+          ? `delivery progress on "${activeDir.title}"`
+          : `workstation status (${speaker.statusNote}) and upcoming company initiatives`;
+        this.triggerAgentConversation(
+          speaker.id,
+          listener.id,
+          speaker.department === 'executive' ? 'executive' : speaker.department === 'engineering' ? 'engineering' : 'business',
+          topic
         );
       }
     }
@@ -1491,14 +1573,11 @@ export class CompanySimulation {
         this.broadcast({ type: 'ticket_upsert', payload: ticket });
 
         if (tpl.severity === 'high') {
-          this.postMessage(
+          this.triggerAgentConversation(
             'support_lead',
             'fullstack',
             'operations',
-            this.txt(
-              `Escalated P1 customer ticket (${tpl.customer}): "${tpl.subject}".`,
-              `Eskalasi tiket pelanggan prioritas P1 (${tpl.customer}): "${tpl.subject}".`
-            )
+            `P1 customer ticket escalation (${tpl.customer}): "${tpl.subject}"`
           );
           const sup = this.agents.find((a) => a.id === 'support_lead');
           const fs = this.agents.find((a) => a.id === 'fullstack');
@@ -2028,6 +2107,19 @@ export class CompanySimulation {
     if (!project) return null;
 
     this.ensureFullstackProjectFiles(project);
+    const projectDir = this.workspace.getProjectDir(project.slug);
+    const syncedSha = await this.gitManager.syncMainWorkspace(
+      projectDir,
+      `release: package main branch for Docker container deploy`
+    );
+    if (project.gitRepo && syncedSha) {
+      project.gitRepo.initialized = true;
+      project.gitRepo.latestCommitSha = syncedSha;
+    }
+
+    const gitBranch = project.gitRepo?.defaultBranch ?? 'main';
+    const gitCommitSha = project.gitRepo?.latestCommitSha ?? syncedSha ?? null;
+
     project.deployment = {
       target: this.docker.getMode(),
       status: 'deploying',
@@ -2036,6 +2128,8 @@ export class CompanySimulation {
       hostPort: preferredPort ?? null,
       liveUrl: null,
       lastError: null,
+      gitBranch,
+      gitCommitSha,
       updatedAt: Date.now(),
     };
     this.broadcast({ type: 'project_upsert', payload: project });
@@ -2045,21 +2139,27 @@ export class CompanySimulation {
 
     const result = await this.docker.deployProject(
       project.slug,
-      this.workspace.getProjectDir(project.slug),
-      preferredPort
+      projectDir,
+      preferredPort,
+      { branch: gitBranch, commitSha: gitCommitSha }
     );
     project.deployment = result;
     if (result.status === 'running') {
       project.stage = 'live';
       project.deployedAt = Date.now();
-      this.postMessage(
+      this.appendAgentLog(
         'devops',
-        'all',
-        'operations',
+        'deploy',
         this.txt(
-          `Docker container "${result.containerName}" (${result.target}) is RUNNING at ${result.liveUrl}`,
-          `Container Docker "${result.containerName}" (${result.target}) AKTIF di ${result.liveUrl}`
+          `Docker container running (${result.containerName} @ ${gitBranch}${gitCommitSha ? `:${gitCommitSha}` : ''}) -> ${result.liveUrl}`,
+          `Container Docker aktif (${result.containerName} @ ${gitBranch}${gitCommitSha ? `:${gitCommitSha}` : ''}) -> ${result.liveUrl}`
         )
+      );
+      this.triggerAgentConversation(
+        'devops',
+        'cto',
+        'operations',
+        `Deployed "${project.title}" from Git branch ${gitBranch}${gitCommitSha ? ` (${gitCommitSha})` : ''} into Docker container ${result.containerName} at ${result.liveUrl}`
       );
     } else {
       this.postMessage(
@@ -2077,6 +2177,193 @@ export class CompanySimulation {
     return project;
   }
 
+  private buildCompanyContextSummary(): string {
+    const activeTasks = this.tasks.filter((t) => t.status !== 'done').length;
+    const cashStr = formatMoneyValue(this.financials.cashBalanceUsd, this.config.currency);
+    const revStr = formatMoneyValue(this.financials.monthlyRevenueUsd, this.config.currency);
+    const burnStr = formatMoneyValue(this.financials.monthlyBurnUsd, this.config.currency);
+    return this.config.language === 'id'
+      ? `Tugas aktif: ${activeTasks}, Selesai: ${this.kpis.completedTasksCount}, Kas: ${cashStr}, Pendapatan/Bln: ${revStr}, Biaya/Bln: ${burnStr}.`
+      : `Active tasks: ${activeTasks}, Completed: ${this.kpis.completedTasksCount}, Cash: ${cashStr}, Monthly Rev: ${revStr}, Monthly Burn: ${burnStr}.`;
+  }
+
+  private openGitPullRequestForTask(worker: AgentRuntimeState, task: WorkTask): void {
+    const project = this.projects.find((p) => p.directiveId === task.directiveId);
+    if (!project) return;
+    if (!project.gitRepo) {
+      project.gitRepo = {
+        initialized: false,
+        repoPath: this.workspace.getProjectDir(project.slug),
+        defaultBranch: 'main',
+        currentBranch: 'main',
+        latestCommitSha: null,
+        pullRequests: [],
+      };
+    }
+
+    const prId = `pr-${task.id.slice(-6)}`;
+    if (project.gitRepo.pullRequests.some((pr) => pr.taskId === task.id)) return;
+
+    const branchName = `pr/${task.domain}-${task.id.slice(-4)}`;
+    const projectDir = this.workspace.getProjectDir(project.slug);
+    const authorEmail = `${worker.id}@ai-virtual-company.local`;
+
+    const job = this.gitManager
+      .commitFeatureBranch(
+        projectDir,
+        branchName,
+        worker.name,
+        authorEmail,
+        `feat(${task.domain}): ${task.title}`
+      )
+      .then((res) => {
+        if (this.disposed || !project.gitRepo) return;
+        project.gitRepo.initialized = Boolean(res.commitSha) || project.gitRepo.initialized;
+        project.gitRepo.pullRequests.push({
+          id: prId,
+          taskId: task.id,
+          title: task.title,
+          branch: res.branch,
+          baseBranch: 'main',
+          commitSha: res.commitSha,
+          mergeCommitSha: null,
+          authorId: worker.id,
+          reviewerId: 'code_reviewer',
+          status: 'open',
+          diffSummary: res.diffSummary,
+          filesChanged: res.filesChanged,
+          createdAt: Date.now(),
+          mergedAt: null,
+        });
+        this.appendAgentLog(
+          worker.id,
+          'work',
+          this.txt(
+            `Opened Git PR ${res.branch} (${res.commitSha ?? 'local'}): ${res.diffSummary}`,
+            `Membuka Git PR ${res.branch} (${res.commitSha ?? 'lokal'}): ${res.diffSummary}`
+          )
+        );
+        this.broadcast({ type: 'project_upsert', payload: project });
+      })
+      .finally(() => this.pendingPromises.delete(job));
+    this.pendingPromises.add(job);
+  }
+
+  private mergeGitPullRequestForTask(reviewer: AgentRuntimeState, task: WorkTask): void {
+    const project = this.projects.find((p) => p.directiveId === task.directiveId);
+    if (!project || !project.gitRepo) return;
+
+    const pr =
+      project.gitRepo.pullRequests.find((p) => p.taskId === task.id) ??
+      project.gitRepo.pullRequests[project.gitRepo.pullRequests.length - 1];
+    if (!pr || pr.status === 'merged') return;
+
+    const projectDir = this.workspace.getProjectDir(project.slug);
+    const job = this.gitManager
+      .mergePullRequest(projectDir, pr.branch, reviewer.name, pr.title)
+      .then(async (res) => {
+        if (this.disposed || !project.gitRepo) return;
+        pr.status = 'merged';
+        pr.mergeCommitSha = res.mergeCommitSha ?? pr.commitSha;
+        pr.mergedAt = Date.now();
+        project.gitRepo.latestCommitSha = pr.mergeCommitSha ?? project.gitRepo.latestCommitSha;
+        this.appendAgentLog(
+          reviewer.id,
+          'review',
+          this.txt(
+            `Merged PR ${pr.branch} -> main (${pr.mergeCommitSha ?? 'clean'})`,
+            `Menggabungkan PR ${pr.branch} -> main (${pr.mergeCommitSha ?? 'clean'})`
+          )
+        );
+        this.broadcast({ type: 'project_upsert', payload: project });
+
+        // Integrate directly with installed local Docker if project is live/verified & daemon is reachable
+        if (task.domain === 'frontend' && !project.deployment?.liveUrl) {
+          const dockerState = await this.docker.checkStatus();
+          if (dockerState.available && !this.disposed) {
+            await this.deployProjectToDocker(project.slug);
+          }
+        }
+      })
+      .finally(() => this.pendingPromises.delete(job));
+    this.pendingPromises.add(job);
+  }
+
+  private triggerAgentConversation(
+    initiatorId: string,
+    responderId: string,
+    channel: AgentMessage['channel'],
+    topic: string,
+    taskId?: string
+  ): void {
+    if (this.disposed || initiatorId === responderId) return;
+    const convKey = `${initiatorId}:${responderId}:${topic.slice(0, 32)}`;
+    if (this.inFlightDialogues.has(convKey) || this.inFlightDialogues.size >= 2) {
+      return;
+    }
+
+    const initiator = this.agents.find((a) => a.id === initiatorId);
+    const responder = this.agents.find((a) => a.id === responderId);
+    if (!initiator || !responder) return;
+
+    this.inFlightDialogues.add(convKey);
+    const context = this.buildCompanyContextSummary();
+    const lang = this.config.language;
+    const currency = this.config.currency;
+
+    const job = (async () => {
+      const turn1 = await this.brain.generatePeerDialogueTurn(
+        initiator,
+        responder,
+        topic,
+        null,
+        context,
+        lang,
+        currency
+      );
+      if (this.disposed) return;
+
+      initiator.tokensUsed += turn1.tokens;
+      this.financials.totalComputeCostUsd += (turn1.tokens / 1000) * 0.002;
+      initiator.speechBubble = turn1.reply.slice(0, 72) + (turn1.reply.length > 72 ? '...' : '');
+      initiator.speechExpiresAt = Date.now() + 6500;
+      this.postMessage(initiator.id, responder.id, channel, turn1.reply, taskId);
+      this.appendAgentLog(
+        initiator.id,
+        'comms',
+        `-> ${responder.title}: ${turn1.reply.slice(0, 75)}`
+      );
+
+      const turn2 = await this.brain.generatePeerDialogueTurn(
+        responder,
+        initiator,
+        topic,
+        turn1.reply,
+        context,
+        lang,
+        currency
+      );
+      if (this.disposed) return;
+
+      responder.tokensUsed += turn2.tokens;
+      this.financials.totalComputeCostUsd += (turn2.tokens / 1000) * 0.002;
+      responder.speechBubble = turn2.reply.slice(0, 72) + (turn2.reply.length > 72 ? '...' : '');
+      responder.speechExpiresAt = Date.now() + 6500;
+      this.postMessage(responder.id, initiator.id, channel, turn2.reply, taskId);
+      this.appendAgentLog(
+        responder.id,
+        'comms',
+        `-> ${initiator.title}: ${turn2.reply.slice(0, 75)}`
+      );
+      this.persist();
+    })().finally(() => {
+      this.inFlightDialogues.delete(convKey);
+      this.pendingPromises.delete(job);
+    });
+
+    this.pendingPromises.add(job);
+  }
+
   public async stopProjectDocker(slug: string): Promise<RealProjectState | null> {
     const project = this.projects.find((p) => p.slug === slug);
     if (!project) return null;
@@ -2092,8 +2379,14 @@ export class CompanySimulation {
     const project = this.projects.find((p) => p.slug === slug);
     if (!project) return null;
     this.ensureFullstackProjectFiles(project);
+    const projectDir = this.workspace.getProjectDir(project.slug);
+    const gitState = await this.gitManager.ensureRepoInitialized(projectDir, project.title);
+    if (project.gitRepo) {
+      project.gitRepo.initialized = gitState.initialized || project.gitRepo.initialized;
+      project.gitRepo.latestCommitSha = gitState.commitSha ?? project.gitRepo.latestCommitSha;
+    }
     const res = await this.verifier.verifyProjectDirectory(
-      this.workspace.getProjectDir(project.slug),
+      projectDir,
       project.slug
     );
     this.applyVerificationResult(project, res);

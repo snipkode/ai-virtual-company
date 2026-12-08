@@ -313,7 +313,35 @@ export interface ProjectDeploymentInfo {
   hostPort: number | null;
   liveUrl: string | null;
   lastError: string | null;
+  gitBranch?: string | null;
+  gitCommitSha?: string | null;
   updatedAt: number | null;
+}
+
+export interface ProjectPullRequest {
+  id: string;
+  taskId: string;
+  title: string;
+  branch: string;
+  baseBranch: string;
+  commitSha: string | null;
+  mergeCommitSha: string | null;
+  authorId: string;
+  reviewerId: string;
+  status: 'open' | 'approved' | 'merged';
+  diffSummary: string;
+  filesChanged: number;
+  createdAt: number;
+  mergedAt: number | null;
+}
+
+export interface ProjectGitRepoInfo {
+  initialized: boolean;
+  repoPath: string;
+  defaultBranch: string;
+  currentBranch: string;
+  latestCommitSha: string | null;
+  pullRequests: ProjectPullRequest[];
 }
 
 export interface RealProjectState {
@@ -333,6 +361,7 @@ export interface RealProjectState {
   qaPassed: boolean;
   securityPassed: boolean;
   testSummary: string | null;
+  gitRepo?: ProjectGitRepoInfo;
   deployment?: ProjectDeploymentInfo;
   deployedAt: number | null;
 }

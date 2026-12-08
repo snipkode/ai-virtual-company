@@ -378,6 +378,53 @@ export class HybridAiBrain {
     };
   }
 
+  public async generatePeerDialogueTurn(
+    speaker: AgentRuntimeState,
+    listener: AgentRuntimeState,
+    topic: string,
+    previousUtterance: string | null,
+    companyContext: string,
+    language: LanguageCode = 'en',
+    currency: CurrencyCode = 'IDR'
+  ): Promise<{ reply: string; tokens: number; source: 'llm' | 'fallback' }> {
+    const langInstruction =
+      language === 'id'
+        ? 'Speak naturally in Bahasa Indonesia as a colleague talking inside the office.'
+        : 'Speak concisely in natural English as a colleague collaborating inside the office.';
+    const currencyInstruction =
+      currency === 'IDR'
+        ? 'Express any financial/budget figures in Indonesian Rupiah (Rp).'
+        : 'Express any financial/budget figures in USD ($).';
+
+    const prompt = previousUtterance
+      ? `Colleague ${listener.name} (${listener.title}) just said to you: "${previousUtterance}"\nTopic context: ${topic}\nReply directly to ${listener.name}'s point in 1-2 concrete sentences (reference PR/code/test/Docker/metrics if relevant).`
+      : `You are initiating a quick, concrete 1-2 sentence work conversation with ${listener.name} (${listener.title}) about: ${topic}.\nSpeak directly to ${listener.name} with specific technical/business context.`;
+
+    const live = await this.callChatCompletion(
+      `You are ${speaker.name}, ${speaker.title} (${speaker.department}) inside an autonomous AI Virtual Company. ${langInstruction} ${currencyInstruction} Keep it concise (1-2 sentences, natural teammate dialogue, no markdown bullet lists). Responsibilities: ${speaker.responsibilities.join('; ')}. Company snapshot: ${companyContext}`,
+      prompt,
+      140,
+      true
+    );
+
+    if (live) {
+      return { reply: live.text, tokens: live.tokens, source: 'llm' };
+    }
+
+    return {
+      reply: this.buildOfflinePeerTurn(
+        speaker,
+        listener,
+        topic,
+        previousUtterance,
+        companyContext,
+        language
+      ),
+      tokens: 72,
+      source: 'fallback',
+    };
+  }
+
   public async generateProjectCopy(
     title: string,
     description: string,
@@ -641,5 +688,26 @@ Generate all required project files using ===FILE: <path>=== ... ===END_FILE=== 
       return `Copy that. As ${agent.title}, I enforce code review, QA verification, and security audit gates before any production rollout moves to executive approval.`;
     }
     return `Understood — ${agent.name} (${agent.title}) here. I'm ${statusDesc}. I'll factor your note ("${userMessage.slice(0, 70)}") directly into our ${agent.department} workflow and coordinate with ${agent.reportsTo ? agent.reportsTo.toUpperCase() : 'the C-Suite'}.`;
+  }
+
+  private buildOfflinePeerTurn(
+    speaker: AgentRuntimeState,
+    listener: AgentRuntimeState,
+    topic: string,
+    previousUtterance: string | null,
+    companyContext: string,
+    language: LanguageCode = 'en'
+  ): string {
+    const firstName = listener.name.split(' ')[0];
+    if (language === 'id') {
+      if (!previousUtterance) {
+        return `${firstName}, terkait ${topic} — saya sedang ${speaker.statusNote}. Bagaimana pengecekan dari sisi ${listener.title}? (${companyContext})`;
+      }
+      return `Siap, poin soal "${previousUtterance.slice(0, 55)}" saya tangkap. Saya langsung sinkronkan branch/tugas saya supaya alur kerja ke ${speaker.department} dan Docker tetap aman.`;
+    }
+    if (!previousUtterance) {
+      return `${firstName}, quick sync on ${topic} — I'm currently handling "${speaker.statusNote}". How does it look from ${listener.title}'s side? (${companyContext})`;
+    }
+    return `Got it — noted on "${previousUtterance.slice(0, 55)}". I'll align my ${speaker.department} deliverables and local repo/Docker checks right away.`;
   }
 }

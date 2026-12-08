@@ -104,7 +104,8 @@ export class DockerDeployer {
   public async deployProject(
     slug: string,
     projectDir: string,
-    preferredPort?: number
+    preferredPort?: number,
+    gitMeta?: { branch?: string | null; commitSha?: string | null }
   ): Promise<ProjectDeploymentInfo> {
     if (!SAFE_SLUG_RE.test(slug)) {
       throw new Error('Invalid project slug for Docker deployment.');
@@ -113,6 +114,8 @@ export class DockerDeployer {
     const hostPort = this.allocatePort(preferredPort);
     const containerName = `avc-${slug.toLowerCase()}`;
     const imageTag = `avc-client-${slug.toLowerCase()}:latest`;
+    const gitBranch = gitMeta?.branch ?? 'main';
+    const gitCommitSha = gitMeta?.commitSha ?? null;
 
     if (this.mcpUrl) {
       try {
@@ -121,6 +124,8 @@ export class DockerDeployer {
           slug: slug.toLowerCase(),
           hostPort,
           files,
+          gitBranch,
+          gitCommitSha: gitCommitSha ?? '',
         });
         if (!result.ok) {
           throw new Error(String(result.error || 'MCP Docker deployment failed'));
@@ -133,6 +138,8 @@ export class DockerDeployer {
           hostPort: Number(result.hostPort || hostPort),
           liveUrl: `http://${this.publicHost}:${Number(result.hostPort || hostPort)}`,
           lastError: null,
+          gitBranch,
+          gitCommitSha,
           updatedAt: Date.now(),
         };
       } catch (err) {
@@ -144,13 +151,21 @@ export class DockerDeployer {
           hostPort,
           liveUrl: null,
           lastError: err instanceof Error ? err.message : String(err),
+          gitBranch,
+          gitCommitSha,
           updatedAt: Date.now(),
         };
       }
     }
 
     try {
-      await execFileAsync('docker', ['build', '-t', imageTag, '.'], {
+      const buildArgs = ['build', '-t', imageTag];
+      if (gitCommitSha) {
+        buildArgs.push('--label', `avc.git.commit=${gitCommitSha}`);
+      }
+      buildArgs.push('--label', `avc.git.branch=${gitBranch}`, '.');
+
+      await execFileAsync('docker', buildArgs, {
         cwd: projectDir,
         timeout: 90_000,
       });
@@ -163,21 +178,22 @@ export class DockerDeployer {
         // Ignore if container did not previously exist
       }
 
-      await execFileAsync(
-        'docker',
-        [
-          'run',
-          '-d',
-          '--name',
-          containerName,
-          '--restart',
-          'unless-stopped',
-          '-p',
-          `${hostPort}:3000`,
-          imageTag,
-        ],
-        { timeout: 15_000 }
-      );
+      const runArgs = [
+        'run',
+        '-d',
+        '--name',
+        containerName,
+        '--restart',
+        'unless-stopped',
+        '--label',
+        `avc.git.branch=${gitBranch}`,
+      ];
+      if (gitCommitSha) {
+        runArgs.push('--label', `avc.git.commit=${gitCommitSha}`);
+      }
+      runArgs.push('-p', `${hostPort}:3000`, imageTag);
+
+      await execFileAsync('docker', runArgs, { timeout: 15_000 });
 
       return {
         target: 'docker_cli',
@@ -187,6 +203,8 @@ export class DockerDeployer {
         hostPort,
         liveUrl: `http://${this.publicHost}:${hostPort}`,
         lastError: null,
+        gitBranch,
+        gitCommitSha,
         updatedAt: Date.now(),
       };
     } catch (err) {
@@ -201,6 +219,8 @@ export class DockerDeployer {
           err instanceof Error
             ? err.message.split('\n').slice(0, 2).join(' ')
             : String(err),
+        gitBranch,
+        gitCommitSha,
         updatedAt: Date.now(),
       };
     }
@@ -321,6 +341,9 @@ export class DockerDeployer {
     const out: Record<string, string> = {};
     if (!existsSync(dir)) return out;
     for (const item of readdirSync(dir)) {
+      if (item === '.git' || item === 'node_modules' || item === '.venv' || item === '__pycache__') {
+        continue;
+      }
       const full = join(dir, item);
       const rel = prefix ? `${prefix}/${item}` : item;
       const st = statSync(full);

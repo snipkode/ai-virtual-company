@@ -60,6 +60,12 @@ test('Board Directive Software Factory builds multi-file app, runs real node --t
       qaPassed: boolean;
       securityPassed: boolean;
       testSummary: string | null;
+      gitRepo?: {
+        initialized: boolean;
+        defaultBranch: string;
+        latestCommitSha: string | null;
+        pullRequests: Array<{ status: string; branch: string }>;
+      };
       files: Array<{ filename: string }>;
     };
 
@@ -68,6 +74,32 @@ test('Board Directive Software Factory builds multi-file app, runs real node --t
     assert.equal(verifiedProject.qaPassed, true);
     assert.equal(verifiedProject.securityPassed, true);
     assert.match(verifiedProject.testSummary ?? '', /node --test/);
+
+    // Allow queued git PR commits & async peer dialogues to settle cleanly
+    let finalPrj = verifiedProject;
+    for (let w = 0; w < 25; w++) {
+      if (
+        finalPrj.gitRepo?.initialized &&
+        (finalPrj.gitRepo?.pullRequests.length ?? 0) >= 1 &&
+        srv.simulation
+          .getSnapshot()
+          .messages.some((m) => m.fromAgentId !== 'ceo' && m.toAgentId !== 'all')
+      ) {
+        break;
+      }
+      await new Promise((r) => setTimeout(r, 200));
+      finalPrj =
+        (srv.simulation.getSnapshot().projects.find((p) => p.slug === slug) as typeof verifiedProject) ??
+        finalPrj;
+    }
+
+    assert.equal(finalPrj.gitRepo?.defaultBranch, 'main');
+    assert.equal(finalPrj.gitRepo?.initialized, true);
+    assert.ok((finalPrj.gitRepo?.pullRequests.length ?? 0) >= 1);
+
+    // Verify two-way peer agent messages took place during pipeline execution
+    const snapMessages = srv.simulation.getSnapshot().messages;
+    assert.ok(snapMessages.some((m) => m.fromAgentId !== 'ceo' && m.toAgentId !== 'all'));
 
     const fileNames = verifiedProject.files.map((f) => f.filename);
     for (const expected of [
