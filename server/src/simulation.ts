@@ -28,6 +28,7 @@ import type {
 } from '../../shared/types.js';
 import type { CompanyDatabase } from './database.js';
 import type { HybridAiBrain } from './llmProvider.js';
+import { DockerDeployer } from './dockerDeployer.js';
 import { OfficePathfinder } from './pathfinding.js';
 import { RealProjectWorkspace } from './projectBuilder.js';
 import { ProjectSandboxVerifier } from './projectVerifier.js';
@@ -73,6 +74,7 @@ export class CompanySimulation {
   private readonly inFlightVerifications = new Set<string>();
   private readonly pendingPromises = new Set<Promise<unknown>>();
   public readonly workspace: RealProjectWorkspace;
+  public readonly docker: DockerDeployer;
   private readonly verifier = new ProjectSandboxVerifier();
   private disposed = false;
 
@@ -97,12 +99,14 @@ export class CompanySimulation {
     broadcast: (event: WsServerEvent) => void,
     defaultRequireApproval = true,
     workspaceDir?: string,
-    defaultAutopilot = false
+    defaultAutopilot = false,
+    dockerOptions?: { mcpUrl?: string; mcpToken?: string; publicHost?: string }
   ) {
     this.db = db;
     this.brain = brain;
     this.broadcast = broadcast;
     this.workspace = new RealProjectWorkspace(workspaceDir);
+    this.docker = new DockerDeployer(dockerOptions);
 
     const saved = this.db.loadState();
     if (saved) {
@@ -1741,6 +1745,101 @@ export class CompanySimulation {
         'Interactive JS & API Wiring'
       );
     }
+    if (!this.workspace.readProjectFile(project.slug, 'Dockerfile')) {
+      this.workspace.writeProjectFile(
+        project,
+        'Dockerfile',
+        this.workspace.generateProjectDockerfile(),
+        'devops',
+        'Docker Container Spec'
+      );
+    }
+    if (!this.workspace.readProjectFile(project.slug, 'docker-compose.yml')) {
+      this.workspace.writeProjectFile(
+        project,
+        'docker-compose.yml',
+        this.workspace.generateProjectCompose(project.slug),
+        'devops',
+        'Docker Compose'
+      );
+    }
+    if (!this.workspace.readProjectFile(project.slug, '.dockerignore')) {
+      this.workspace.writeProjectFile(
+        project,
+        '.dockerignore',
+        this.workspace.generateProjectDockerignore(),
+        'devops',
+        'Docker Ignore'
+      );
+    }
+  }
+
+  public async deployProjectToDocker(
+    slug: string,
+    preferredPort?: number
+  ): Promise<RealProjectState | null> {
+    const project = this.projects.find((p) => p.slug === slug);
+    if (!project) return null;
+
+    this.ensureFullstackProjectFiles(project);
+    project.deployment = {
+      target: this.docker.getMode(),
+      status: 'deploying',
+      containerName: `avc-${slug.toLowerCase()}`,
+      imageTag: `avc-client-${slug.toLowerCase()}:latest`,
+      hostPort: preferredPort ?? null,
+      liveUrl: null,
+      lastError: null,
+      updatedAt: Date.now(),
+    };
+    this.broadcast({ type: 'project_upsert', payload: project });
+
+    const spot = SERVER_CHECK_SPOTS[Math.floor(Math.random() * SERVER_CHECK_SPOTS.length)];
+    this.moveAgentTo('devops', spot, `${this.txt('Containerizing', 'Membangun Docker')} ${slug}`);
+
+    const result = await this.docker.deployProject(
+      project.slug,
+      this.workspace.getProjectDir(project.slug),
+      preferredPort
+    );
+    project.deployment = result;
+    if (result.status === 'running') {
+      project.stage = 'live';
+      project.deployedAt = Date.now();
+      this.postMessage(
+        'devops',
+        'all',
+        'operations',
+        this.txt(
+          `Docker container "${result.containerName}" (${result.target}) is RUNNING at ${result.liveUrl}`,
+          `Container Docker "${result.containerName}" (${result.target}) AKTIF di ${result.liveUrl}`
+        )
+      );
+    } else {
+      this.postMessage(
+        'devops',
+        'cto',
+        'operations',
+        this.txt(
+          `Docker deployment failed for "${project.title}": ${result.lastError}`,
+          `Deploy Docker gagal untuk "${project.title}": ${result.lastError}`
+        )
+      );
+    }
+    this.broadcast({ type: 'project_upsert', payload: project });
+    this.persist();
+    return project;
+  }
+
+  public async stopProjectDocker(slug: string): Promise<RealProjectState | null> {
+    const project = this.projects.find((p) => p.slug === slug);
+    if (!project) return null;
+
+    const result = await this.docker.stopProject(project.slug);
+    project.deployment = result;
+    this.broadcast({ type: 'project_upsert', payload: project });
+    this.persist();
+    return project;
   }
 
   public async verifyProjectNow(slug: string): Promise<RealProjectState | null> {

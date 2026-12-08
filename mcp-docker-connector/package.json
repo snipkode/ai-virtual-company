@@ -1,0 +1,16 @@
+{
+  "name": "mcp-docker-connector",
+  "version": "1.0.0",
+  "description": "Portable zero-dependency Docker MCP Connector (Stdio + HTTP JSON-RPC Bridge) for host-side container deployments",
+  "type": "module",
+  "bin": {
+    "mcp-docker-connector": "./server.mjs"
+  },
+  "scripts": {
+    "start": "node server.mjs --http",
+    "stdio": "node server.mjs --stdio"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

@@ -109,6 +109,10 @@ export interface UiTranslations {
   createRealOutputLabel: string;
   openLivePreview: string;
   downloadZip: string;
+  deployDocker: string;
+  stopDocker: string;
+  deployingDocker: string;
+  openContainer: string;
   leadsCapturedLabel: string;
   generatedFilesLabel: string;
   qaBadge: string;
@@ -224,6 +228,10 @@ export const TRANSLATIONS: Record<LanguageCode, UiTranslations> = {
     createRealOutputLabel: 'Build real web product & live preview in workspace',
     openLivePreview: 'Open Live Preview',
     downloadZip: 'Download .zip',
+    deployDocker: 'Deploy Docker',
+    stopDocker: 'Stop',
+    deployingDocker: 'Deploying...',
+    openContainer: 'Open Container',
     leadsCapturedLabel: 'Leads Captured:',
     generatedFilesLabel: 'Generated Files:',
     qaBadge: 'QA',
@@ -337,6 +345,10 @@ export const TRANSLATIONS: Record<LanguageCode, UiTranslations> = {
     createRealOutputLabel: 'Bangun produk web nyata & live preview di workspace',
     openLivePreview: 'Buka Live Preview',
     downloadZip: 'Unduh .zip',
+    deployDocker: 'Deploy Docker',
+    stopDocker: 'Hentikan',
+    deployingDocker: 'Mendeploy...',
+    openContainer: 'Buka Container',
     leadsCapturedLabel: 'Prospek Masuk:',
     generatedFilesLabel: 'File Dihasilkan:',
     qaBadge: 'QA',

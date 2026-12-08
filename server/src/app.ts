@@ -22,6 +22,9 @@ export interface ServerOptions {
   rateLimitMax?: number;
   staticDir?: string;
   workspaceDir?: string;
+  mcpDockerUrl?: string;
+  mcpDockerToken?: string;
+  dockerPublicHost?: string;
 }
 
 export interface VirtualCompanyServer {
@@ -137,7 +140,12 @@ export function createVirtualCompanyServer(
     broadcast,
     options.requireHumanBoardApproval ?? true,
     options.workspaceDir,
-    options.defaultAutopilot ?? false
+    options.defaultAutopilot ?? false,
+    {
+      mcpUrl: options.mcpDockerUrl,
+      mcpToken: options.mcpDockerToken,
+      publicHost: options.dockerPublicHost,
+    }
   );
 
   wss.on('connection', (socket) => {
@@ -404,6 +412,52 @@ export function createVirtualCompanyServer(
       leadsCaptured: result.project.leadsCaptured,
       lead: result.lead,
     });
+  });
+
+  app.get('/api/docker/status', async (_req, res, next) => {
+    try {
+      const status = await simulation.docker.checkStatus();
+      res.json(status);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.post('/api/projects/:slug/deploy-docker', writeLimiter, async (req, res, next) => {
+    try {
+      const slug = paramStr(req.params.slug);
+      if (!SAFE_SLUG_RE.test(slug)) {
+        res.status(400).json({ error: 'Invalid project slug.' });
+        return;
+      }
+      const { port } = (req.body ?? {}) as { port?: number };
+      const updated = await simulation.deployProjectToDocker(slug, port);
+      if (!updated) {
+        res.status(404).json({ error: 'Project not found.' });
+        return;
+      }
+      res.json(updated);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.post('/api/projects/:slug/stop-docker', writeLimiter, async (req, res, next) => {
+    try {
+      const slug = paramStr(req.params.slug);
+      if (!SAFE_SLUG_RE.test(slug)) {
+        res.status(400).json({ error: 'Invalid project slug.' });
+        return;
+      }
+      const updated = await simulation.stopProjectDocker(slug);
+      if (!updated) {
+        res.status(404).json({ error: 'Project not found.' });
+        return;
+      }
+      res.json(updated);
+    } catch (err) {
+      next(err);
+    }
   });
 
   // Serve generated project previews live at /preview/<slug>/index.html

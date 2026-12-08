@@ -17,6 +17,9 @@ services:
       LLM_API_KEY: ${LLM_API_KEY:-}
       LLM_BASE_URL: ${LLM_BASE_URL:-http://host.docker.internal:11434/v1}
       LLM_MODEL: ${LLM_MODEL:-qwen2.5-coder:3b}
+      MCP_DOCKER_URL: ${MCP_DOCKER_URL:-http://host.docker.internal:4099}
+      MCP_DOCKER_TOKEN: ${MCP_DOCKER_TOKEN:-}
+      DOCKER_PUBLIC_HOST: ${DOCKER_PUBLIC_HOST:-localhost}
       REQUIRE_HUMAN_BOARD_APPROVAL: ${REQUIRE_HUMAN_BOARD_APPROVAL:-true}
     extra_hosts:
       - "host.docker.internal:host-gateway"

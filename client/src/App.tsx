@@ -260,6 +260,21 @@ export function App() {
     }
   };
 
+  const handleDeployDocker = async (slug: string) => {
+    await fetch(`/api/projects/${encodeURIComponent(slug)}/deploy-docker`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({}),
+    });
+  };
+
+  const handleStopDocker = async (slug: string) => {
+    await fetch(`/api/projects/${encodeURIComponent(slug)}/stop-docker`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+    });
+  };
+
   if (!state) {
     return (
       <div className="flex h-screen items-center justify-center bg-slate-950 font-mono text-sm text-cyan-400">
@@ -329,6 +344,8 @@ export function App() {
           onDecideApproval={handleDecideApproval}
           onInspectTask={(task) => setInspectedTaskId(task.id)}
           onInspectProjectFile={handleInspectProjectFile}
+          onDeployDocker={handleDeployDocker}
+          onStopDocker={handleStopDocker}
         />
       </main>
 

@@ -20,7 +20,9 @@ A production-ready full-stack autonomous AI company simulation with a **3D Offli
 - **Hybrid AI Brain (Local Ollama Q4 + Anthropic Claude API + OpenAI + Offline Fallback)**
   - **Ollama Q4**: Local `http://localhost:11434/v1` (default `qwen2.5-coder:3b` Q4_K_M, auto-detects installed models via `/api/settings/llm/models`).
   - **Anthropic Claude API**: Native `/v1/messages` integration (`x-api-key` + `anthropic-version: 2023-06-01`). Set `CLAUDE_API_KEY=sk-ant-...` in `.env` or switch to **Claude API** in the UI modal.
-  - **Production Hardening**: Security headers, sliding-window rate limiting, path-traversal protection, `/api/health` & `/api/ready` probes, graceful SQLite flush on shutdown, and split Vite vendor chunks.
+  - **Docker CLI & Portable Host MCP Docker Connector** ([mcp-docker-connector](file:///D:/repositories/ai-virtual-company/mcp-docker-connector/README.md))
+  - Every generated client project includes its own `Dockerfile`, `docker-compose.yml`, and `.dockerignore`.
+  - Deploy client projects directly via host `docker` CLI or through the standalone `mcp-docker-connector` running on the host server (`MCP_DOCKER_URL`).
 
 ## Quick Start (Development)
 

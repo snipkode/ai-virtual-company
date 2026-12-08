@@ -267,6 +267,17 @@ export interface ProjectLeadRecord {
   createdAt: number;
 }
 
+export interface ProjectDeploymentInfo {
+  target: 'preview_only' | 'docker_cli' | 'mcp_docker';
+  status: 'not_deployed' | 'deploying' | 'running' | 'stopped' | 'failed';
+  containerName: string | null;
+  imageTag: string | null;
+  hostPort: number | null;
+  liveUrl: string | null;
+  lastError: string | null;
+  updatedAt: number | null;
+}
+
 export interface RealProjectState {
   id: string;
   directiveId: string;
@@ -282,6 +293,7 @@ export interface RealProjectState {
   qaPassed: boolean;
   securityPassed: boolean;
   testSummary: string | null;
+  deployment?: ProjectDeploymentInfo;
   deployedAt: number | null;
 }
 

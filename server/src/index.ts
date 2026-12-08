@@ -49,6 +49,9 @@ const server = createVirtualCompanyServer({
   llmModel: resolvedModel,
   corsOrigin: process.env.CORS_ORIGIN,
   workspaceDir: process.env.WORKSPACE_DIR,
+  mcpDockerUrl: process.env.MCP_DOCKER_URL,
+  mcpDockerToken: process.env.MCP_DOCKER_TOKEN,
+  dockerPublicHost: process.env.DOCKER_PUBLIC_HOST,
 });
 
 server.httpServer.listen(PORT, () => {

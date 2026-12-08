@@ -1,6 +1,7 @@
 import {
   BarChart3,
   CheckCircle2,
+  Container,
   Download,
   ExternalLink,
   FileCode2,
@@ -8,6 +9,7 @@ import {
   Layers,
   MessageSquare,
   ShieldAlert,
+  Square,
   Users,
   XCircle,
 } from 'lucide-react';
@@ -47,6 +49,8 @@ interface RightSidebarProps {
   onDecideApproval: (id: string, decision: 'approved' | 'rejected') => void;
   onInspectTask: (task: WorkTask) => void;
   onInspectProjectFile: (slug: string, filename: string) => void;
+  onDeployDocker: (slug: string) => Promise<void>;
+  onStopDocker: (slug: string) => Promise<void>;
 }
 
 export function RightSidebar({
@@ -66,6 +70,8 @@ export function RightSidebar({
   onDecideApproval,
   onInspectTask,
   onInspectProjectFile,
+  onDeployDocker,
+  onStopDocker,
 }: RightSidebarProps) {
   const [tab, setTab] = useState<SidebarTab>('comms');
   const [channelFilter, setChannelFilter] = useState<string>('all');
@@ -324,23 +330,64 @@ export function RightSidebar({
                     )}
 
                     {hasHtml && (
-                      <div className="flex gap-1.5">
-                        <a
-                          href={prj.previewUrl}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="inline-flex flex-1 items-center justify-center gap-1.5 rounded bg-cyan-500 py-1.5 text-xs font-bold text-slate-950 hover:bg-cyan-400 transition"
-                        >
-                          <ExternalLink className="h-3.5 w-3.5" />
-                          {t.openLivePreview}
-                        </a>
-                        <a
-                          href={`/api/projects/${encodeURIComponent(prj.slug)}/export.zip`}
-                          className="inline-flex items-center justify-center gap-1 rounded border border-emerald-500/50 bg-emerald-500/15 px-2.5 py-1.5 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/25 transition"
-                        >
-                          <Download className="h-3.5 w-3.5" />
-                          {t.downloadZip}
-                        </a>
+                      <div className="space-y-1.5">
+                        <div className="flex gap-1.5">
+                          <a
+                            href={prj.previewUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex flex-1 items-center justify-center gap-1.5 rounded bg-cyan-500 py-1.5 text-xs font-bold text-slate-950 hover:bg-cyan-400 transition"
+                          >
+                            <ExternalLink className="h-3.5 w-3.5" />
+                            {t.openLivePreview}
+                          </a>
+                          <a
+                            href={`/api/projects/${encodeURIComponent(prj.slug)}/export.zip`}
+                            className="inline-flex items-center justify-center gap-1 rounded border border-emerald-500/50 bg-emerald-500/15 px-2.5 py-1.5 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/25 transition"
+                          >
+                            <Download className="h-3.5 w-3.5" />
+                            {t.downloadZip}
+                          </a>
+                        </div>
+
+                        <div className="flex items-center gap-1.5">
+                          {prj.deployment?.status === 'running' && prj.deployment.liveUrl ? (
+                            <>
+                              <a
+                                href={prj.deployment.liveUrl}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="inline-flex flex-1 items-center justify-center gap-1.5 rounded border border-sky-400/50 bg-sky-500/20 py-1 text-[11px] font-semibold text-sky-200 hover:bg-sky-500/30 transition"
+                              >
+                                <Container className="h-3.5 w-3.5" />
+                                {t.openContainer} (:{prj.deployment.hostPort})
+                              </a>
+                              <button
+                                onClick={() => void onStopDocker(prj.slug)}
+                                className="inline-flex items-center gap-1 rounded border border-rose-500/50 bg-rose-500/15 px-2.5 py-1 text-[11px] font-semibold text-rose-300 hover:bg-rose-500/25 cursor-pointer"
+                              >
+                                <Square className="h-3 w-3" />
+                                {t.stopDocker}
+                              </button>
+                            </>
+                          ) : (
+                            <button
+                              disabled={prj.deployment?.status === 'deploying'}
+                              onClick={() => void onDeployDocker(prj.slug)}
+                              className="inline-flex w-full items-center justify-center gap-1.5 rounded border border-indigo-500/50 bg-indigo-500/15 py-1 text-[11px] font-semibold text-indigo-200 hover:bg-indigo-500/25 disabled:opacity-50 cursor-pointer"
+                            >
+                              <Container className="h-3.5 w-3.5" />
+                              {prj.deployment?.status === 'deploying'
+                                ? t.deployingDocker
+                                : t.deployDocker}
+                            </button>
+                          )}
+                        </div>
+                        {prj.deployment?.lastError && (
+                          <div className="text-[10px] text-rose-400 font-mono">
+                            Docker: {prj.deployment.lastError}
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>
