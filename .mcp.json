@@ -1,0 +1,37 @@
+{
+  "mcpServers": {
+    "docker": {
+      "command": "node",
+      "args": ["mcp-servers/docker/server.mjs", "--stdio"],
+      "env": { "MCP_DOCKER_WORKSPACE": "./workspace_outputs/_deployed" }
+    },
+    "memory": {
+      "command": "node",
+      "args": ["mcp-servers/memory/server.mjs", "--stdio"],
+      "env": { "MCP_MEMORY_FILE": "./data/mcp-memory.jsonl" }
+    },
+    "gaming": {
+      "command": "node",
+      "args": ["mcp-servers/gaming/server.mjs", "--stdio"],
+      "env": { "MCP_GAMING_FILE": "./data/mcp-gaming.json" }
+    },
+    "browser": {
+      "command": "node",
+      "args": ["mcp-servers/browser/server.mjs", "--stdio"]
+    },
+    "git": {
+      "command": "node",
+      "args": ["mcp-servers/git/server.mjs", "--stdio"],
+      "env": { "MCP_GIT_WORKSPACE": "." }
+    },
+    "sqlite": {
+      "command": "node",
+      "args": ["mcp-servers/sqlite/server.mjs", "--stdio"],
+      "env": { "MCP_SQLITE_DB": "./data/virtual-company.db" }
+    },
+    "time": {
+      "command": "node",
+      "args": ["mcp-servers/time/server.mjs", "--stdio"]
+    }
+  }
+}

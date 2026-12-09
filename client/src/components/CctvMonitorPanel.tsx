@@ -5,6 +5,7 @@ import {
   ArrowUp,
   Building2,
   Camera,
+  ChevronsUp,
   Clock,
   Crosshair,
   Eye,
@@ -361,6 +362,14 @@ export function CctvMonitorPanel({
               <span className="hidden xl:inline">{t.focusLaptop3dBtn}</span>
             </button>
             <button
+              onClick={() => sceneRef.current?.triggerAgentJump(selectedAgentId)}
+              className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-emerald-500/15 px-1.5 xl:px-2 py-1 text-[11px] font-medium text-emerald-200 transition hover:bg-emerald-500/25 active:scale-95 cursor-pointer"
+              title={`${t.agentJumpBtn} (Space)`}
+            >
+              <ChevronsUp className="h-3.5 w-3.5" />
+              <span className="hidden xl:inline">{t.agentJumpBtn}</span>
+            </button>
+            <button
               onClick={handleCycleFollowMode}
               className={`inline-flex shrink-0 items-center gap-1 rounded-xl px-1.5 xl:px-2 py-1 text-[11px] font-medium transition active:scale-95 cursor-pointer ${
                 followMode !== 'off'
@@ -609,6 +618,26 @@ export function CctvMonitorPanel({
               <ArrowRight className="h-3.5 w-3.5" />
             </button>
           </div>
+          <button
+            type="button"
+            onPointerDown={() =>
+              sceneRef.current?.setGhostVirtualInput({ jump: true })
+            }
+            onPointerUp={() =>
+              sceneRef.current?.setGhostVirtualInput({ jump: false })
+            }
+            onPointerLeave={() =>
+              sceneRef.current?.setGhostVirtualInput({ jump: false })
+            }
+            onPointerCancel={() =>
+              sceneRef.current?.setGhostVirtualInput({ jump: false })
+            }
+            className="flex h-[60px] flex-col items-center justify-center gap-0.5 rounded-xl border border-cyan-400/45 bg-cyan-500/20 px-2.5 font-mono text-[9px] font-bold tracking-wider text-cyan-200 shadow-sm transition hover:bg-cyan-500/35 active:scale-95 active:bg-cyan-400 active:text-slate-950 cursor-pointer select-none"
+            title="Space: Jump (2x / Hold)"
+          >
+            <ChevronsUp className="h-4 w-4" />
+            <span>{t.ghostJumpBtn}</span>
+          </button>
           <div className="space-y-1.5 text-[11px]">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5 font-mono font-bold text-cyan-300">
@@ -817,6 +846,7 @@ export function CctvMonitorPanel({
                 <ul className="space-y-1.5 text-[11px] text-slate-300 list-disc pl-4 leading-relaxed">
                   <li>{t.helpGhostWalk}</li>
                   <li>{t.helpGhostSprint}</li>
+                  <li>{t.helpGhostJump}</li>
                   <li>{t.helpGhostLook}</li>
                   <li>{t.helpGhostExit}</li>
                 </ul>

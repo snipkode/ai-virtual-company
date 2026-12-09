@@ -62,6 +62,10 @@ export interface CharacterRig {
   targetRotY: number;
   activity: AgentActivityState;
   walkPhase: number;
+  jumpOffset: number;
+  jumpVelY: number;
+  jumpSquash: number;
+  wasDeploying: boolean;
 }
 
 export interface GhostObserverRig {
@@ -824,6 +828,10 @@ export function buildCharactersHD(
       targetRotY: bp.deskFacing,
       activity: 'idle',
       walkPhase: 0,
+      jumpOffset: 0,
+      jumpVelY: 0,
+      jumpSquash: 0,
+      wasDeploying: false,
     };
     renderInitialScreen(initialRig);
     rigs.set(bp.id, initialRig);

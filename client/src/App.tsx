@@ -5,7 +5,7 @@ import {
   PanelRightClose,
   PanelRightOpen,
 } from 'lucide-react';
-import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   AgentWorkLogEntry,
   AuthStatusResponse,
@@ -19,6 +19,8 @@ import type {
   WsServerEvent,
 } from '../../shared/types';
 import { AgentInspectorDrawer } from './components/AgentInspectorDrawer';
+import { GamingToasts } from './components/GamingHud';
+import { computeLeaderboard, computePlayerStats } from './gaming';
 import { RightSidebar } from './components/RightSidebar';
 import { TopControlBar } from './components/TopControlBar';
 import type { CurrencyCode } from './currency';
@@ -90,6 +92,7 @@ export function App() {
   const [showLlmModal, setShowLlmModal] = useState(false);
   const [topBarHidden, setTopBarHidden] = useState(false);
   const [sidebarHidden, setSidebarHidden] = useState(false);
+  const [rpgTabNonce, setRpgTabNonce] = useState(0);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const preFullscreenRef = useRef<{ top: boolean; side: boolean }>({
     top: false,
@@ -117,6 +120,28 @@ export function App() {
   const [previewRole, setPreviewRole] = useState<PortalRole>('board_admin');
 
   const t = TRANSLATIONS[language];
+
+  const playerStats = useMemo(
+    () =>
+      state
+        ? computePlayerStats({
+            agents: state.agents,
+            tasks: state.tasks,
+            kpis: state.kpis,
+            financials: state.financials,
+            projects: state.projects ?? [],
+          })
+        : null,
+    [state]
+  );
+  const leaderboard = useMemo(
+    () => (state ? computeLeaderboard(state.agents, state.tasks) : []),
+    [state]
+  );
+  const handleOpenRpg = useCallback(() => {
+    setSidebarHidden(false);
+    setRpgTabNonce((n) => n + 1);
+  }, []);
 
   const authHeaders = useCallback(
     (extra?: Record<string, string>): Record<string, string> => ({
@@ -685,6 +710,17 @@ export function App() {
           onToggleSidebar={() => setSidebarHidden((v) => !v)}
           onHideTopBar={() => setTopBarHidden(true)}
           onToggleFullscreen={() => void handleToggleFullscreen()}
+          player={
+            playerStats
+              ? {
+                  level: playerStats.level,
+                  xpProgressPct: playerStats.xpProgressPct,
+                  rank: playerStats.rank,
+                  title: playerStats.title,
+                }
+              : null
+          }
+          onOpenRpg={handleOpenRpg}
         />
       )}
 
@@ -727,8 +763,8 @@ export function App() {
         </div>
       )}
 
-      <main className="relative flex flex-1 flex-col md:flex-row overflow-hidden">
-        <div className="relative flex flex-1 overflow-hidden">
+      <main className="relative flex min-h-0 flex-1 flex-col md:flex-row overflow-hidden">
+        <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
           <Suspense
             fallback={
               <div className="flex flex-1 items-center justify-center bg-slate-950 font-mono text-xs text-cyan-400">
@@ -805,9 +841,16 @@ export function App() {
             }
             onOpenDirectiveModal={() => setShowDirectiveModal(true)}
             onSendMessage={handleSendAgentMessage}
+            playerStats={playerStats}
+            leaderboard={leaderboard}
+            rpgOpenNonce={rpgTabNonce}
           />
         )}
       </main>
+
+      {playerStats && (
+        <GamingToasts stats={playerStats} language={language} />
+      )}
 
       <Suspense fallback={null}>
         {showDirectiveModal && (

@@ -1,0 +1,85 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "servers": {
+      "docker": {
+        "type": "local",
+        "protocol": "legacy",
+        "command": ["node", "mcp-servers/docker/server.mjs", "--stdio"],
+        "cwd": ".",
+        "environment": {
+          "MCP_DOCKER_WORKSPACE": "./workspace_outputs/_deployed"
+        }
+      },
+      "memory": {
+        "type": "local",
+        "protocol": "legacy",
+        "command": ["node", "mcp-servers/memory/server.mjs", "--stdio"],
+        "cwd": ".",
+        "environment": {
+          "MCP_MEMORY_FILE": "./data/mcp-memory.jsonl"
+        }
+      },
+      "gaming": {
+        "type": "local",
+        "protocol": "legacy",
+        "command": ["node", "mcp-servers/gaming/server.mjs", "--stdio"],
+        "cwd": ".",
+        "environment": {
+          "MCP_GAMING_FILE": "./data/mcp-gaming.json"
+        }
+      },
+      "browser": {
+        "type": "local",
+        "protocol": "legacy",
+        "command": ["node", "mcp-servers/browser/server.mjs", "--stdio"],
+        "cwd": "."
+      },
+      "git": {
+        "type": "local",
+        "protocol": "legacy",
+        "command": ["node", "mcp-servers/git/server.mjs", "--stdio"],
+        "cwd": ".",
+        "environment": {
+          "MCP_GIT_WORKSPACE": "."
+        }
+      },
+      "context7": {
+        "type": "remote",
+        "url": "https://mcp.context7.com/mcp"
+      },
+      "sequential-thinking": {
+        "type": "local",
+        "protocol": "legacy",
+        "command": ["npx", "-y", "@modelcontextprotocol/server-sequential-thinking"]
+      },
+      "filesystem": {
+        "type": "local",
+        "protocol": "legacy",
+        "command": [
+          "npx",
+          "-y",
+          "@modelcontextprotocol/server-filesystem",
+          "./workspace_outputs",
+          "./client/src",
+          "./server/src"
+        ]
+      },
+      "sqlite": {
+        "type": "local",
+        "protocol": "legacy",
+        "command": ["node", "mcp-servers/sqlite/server.mjs", "--stdio"],
+        "cwd": ".",
+        "environment": {
+          "MCP_SQLITE_DB": "./data/virtual-company.db"
+        }
+      },
+      "time": {
+        "type": "local",
+        "protocol": "legacy",
+        "command": ["node", "mcp-servers/time/server.mjs", "--stdio"],
+        "cwd": "."
+      }
+    }
+  }
+}

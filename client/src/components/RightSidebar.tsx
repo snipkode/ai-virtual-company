@@ -6,6 +6,7 @@ import {
   ExternalLink,
   FileCode2,
   FolderCode,
+  Gamepad2,
   GitBranch,
   GitPullRequest,
   Layers,
@@ -39,11 +40,13 @@ import type {
 import { formatAgentLabel } from '../../../shared/roster';
 import { formatMoney, type CurrencyCode } from '../currency';
 import { localizeTaskTitle, type UiTranslations } from '../i18n';
+import type { LeaderboardEntry, PlayerStats } from '../gaming';
 import { AgentAvatarFace } from './AgentAvatarFace';
+import { GamingPanel } from './GamingHud';
 import { StreamingText, useLiveTypingIds } from './StreamingText';
 import { VoiceMicButton } from './VoiceMicButton';
 
-type SidebarTab = 'comms' | 'workflows' | 'approvals' | 'org' | 'sdlc';
+type SidebarTab = 'comms' | 'workflows' | 'approvals' | 'org' | 'sdlc' | 'rpg';
 
 interface RightSidebarProps {
   agents: AgentRuntimeState[];
@@ -80,6 +83,9 @@ interface RightSidebarProps {
   ) => void;
   onOpenDirectiveModal?: () => void;
   onSendMessage?: (agentId: string, text: string) => Promise<void>;
+  playerStats?: PlayerStats | null;
+  leaderboard?: LeaderboardEntry[];
+  rpgOpenNonce?: number;
 }
 
 export function RightSidebar({
@@ -114,6 +120,9 @@ export function RightSidebar({
   onOpenProjectModal,
   onOpenDirectiveModal,
   onSendMessage,
+  playerStats,
+  leaderboard = [],
+  rpgOpenNonce = 0,
 }: RightSidebarProps) {
   const [tab, setTab] = useState<SidebarTab>(isClientPortal ? 'workflows' : 'comms');
 
@@ -122,6 +131,10 @@ export function RightSidebar({
       setTab('workflows');
     }
   }, [isClientPortal, tab]);
+
+  useEffect(() => {
+    if (rpgOpenNonce > 0) setTab('rpg');
+  }, [rpgOpenNonce]);
   const [channelFilter, setChannelFilter] = useState<string>('all');
   const [deptFilter, setDeptFilter] = useState<DepartmentId | 'all'>('all');
   const [chatTargetId, setChatTargetId] = useState<string>('ceo');
@@ -217,14 +230,14 @@ export function RightSidebar({
   );
 
   return (
-    <aside className="flex h-[44vh] md:h-full w-full md:w-[330px] lg:w-[390px] xl:w-[430px] shrink-0 flex-col border-t md:border-t-0 md:border-l border-white/10 bg-slate-950/90 backdrop-blur-xl">
+    <aside className="flex h-[44dvh] md:h-full w-full md:w-[330px] lg:w-[390px] xl:w-[430px] min-h-0 shrink-0 flex-col border-t md:border-t-0 md:border-l border-white/10 bg-slate-950/90 backdrop-blur-xl">
       {/* Apple-Style Segmented Tab Navigation */}
       {isClientPortal ? (
         <div className="mx-2.5 mt-2.5 space-y-2">
           <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] font-medium text-amber-200">
             {t.clientReadOnlyHint}
           </div>
-          <nav className="grid grid-cols-2 gap-1 rounded-xl border border-white/10 bg-white/[0.04] p-1">
+          <nav className="grid grid-cols-3 gap-1 rounded-xl border border-white/10 bg-white/[0.04] p-1">
             <button
               onClick={() => setTab('workflows')}
               className={`flex items-center justify-center gap-1 rounded-lg py-1.5 text-[11px] font-medium transition cursor-pointer ${
@@ -247,10 +260,26 @@ export function RightSidebar({
               <Workflow className="h-3.5 w-3.5 shrink-0" />
               <span className="truncate">{t.tabSdlc}</span>
             </button>
+            <button
+              onClick={() => setTab('rpg')}
+              className={`flex items-center justify-center gap-1 rounded-lg py-1.5 text-[11px] font-medium transition cursor-pointer ${
+                tab === 'rpg'
+                  ? 'bg-white/15 text-cyan-300 shadow-sm'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <Gamepad2 className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">RPG</span>
+              {playerStats && (
+                <span className="shrink-0 rounded bg-fuchsia-500/25 px-1 font-mono text-[8px] font-bold text-fuchsia-200">
+                  Lv{playerStats.level}
+                </span>
+              )}
+            </button>
           </nav>
         </div>
       ) : (
-        <nav className="mx-2.5 mt-2.5 grid grid-cols-5 gap-1 rounded-xl border border-white/10 bg-white/[0.04] p-1">
+        <nav className="mx-2.5 mt-2.5 grid grid-cols-6 gap-1 rounded-xl border border-white/10 bg-white/[0.04] p-1">
           <button
             onClick={() => setTab('comms')}
             className={`flex items-center justify-center gap-1 rounded-lg py-1.5 text-[11px] font-medium transition cursor-pointer ${
@@ -321,6 +350,24 @@ export function RightSidebar({
           >
             <Users className="h-3.5 w-3.5 shrink-0" />
             <span className="truncate">{t.tabOrgBi}</span>
+          </button>
+
+          <button
+            onClick={() => setTab('rpg')}
+            className={`flex items-center justify-center gap-1 rounded-lg py-1.5 text-[11px] font-medium transition cursor-pointer ${
+              tab === 'rpg'
+                ? 'bg-white/15 text-cyan-300 shadow-sm'
+                : 'text-slate-400 hover:text-slate-200'
+            }`}
+            title={language === 'id' ? 'Panel RPG — level, quest & achievement' : 'RPG panel — levels, quests & achievements'}
+          >
+            <Gamepad2 className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">RPG</span>
+            {playerStats && (
+              <span className="shrink-0 rounded bg-fuchsia-500/25 px-1 font-mono text-[8px] font-bold text-fuchsia-200">
+                Lv{playerStats.level}
+              </span>
+            )}
           </button>
         </nav>
       )}
@@ -503,6 +550,15 @@ export function RightSidebar({
               </form>
             )}
           </div>
+        )}
+
+        {/* TAB: RPG PANEL (level, quests, achievements, leaderboard) */}
+        {tab === 'rpg' && playerStats && (
+          <GamingPanel
+            stats={playerStats}
+            leaderboard={leaderboard}
+            language={language}
+          />
         )}
 
         {/* TAB 2: WORKFLOWS & TASKS */}

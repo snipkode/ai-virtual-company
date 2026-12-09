@@ -206,6 +206,8 @@ export interface UiTranslations {
   ghostHudPrefix: string;
   ghostControlsHint: string;
   ghostCorridorLabel: string;
+  ghostJumpBtn: string;
+  agentJumpBtn: string;
   voiceRecordStart: string;
   voiceRecordStop: string;
   voiceListening: string;
@@ -227,6 +229,7 @@ export interface UiTranslations {
   helpGhostSection: string;
   helpGhostWalk: string;
   helpGhostSprint: string;
+  helpGhostJump: string;
   helpGhostLook: string;
   helpGhostExit: string;
   helpCloseBtn: string;
@@ -414,8 +417,10 @@ export const TRANSLATIONS: Record<LanguageCode, UiTranslations> = {
     ghostModeBtn: 'Ghost Roam',
     ghostModeActive: 'Exit Ghost',
     ghostHudPrefix: 'GHOST OBSERVER',
-    ghostControlsHint: 'WASD / Arrows: Walk · Shift: Sprint · Drag: Look · Click Employee: Inspect',
+    ghostControlsHint: 'WASD / Arrows: Walk · Space: Jump (2x / Hold Hop) · Shift: Sprint · Drag: Look',
     ghostCorridorLabel: 'CENTRAL CORRIDOR',
+    ghostJumpBtn: 'JUMP',
+    agentJumpBtn: 'Jump',
     voiceRecordStart: 'Record voice to text',
     voiceRecordStop: 'Stop recording',
     voiceListening: 'Listening...',
@@ -513,6 +518,7 @@ export const TRANSLATIONS: Record<LanguageCode, UiTranslations> = {
     helpGhostSection: 'Ghost Observer Mode (GTA-Style Roam)',
     helpGhostWalk: 'W A S D / Arrow Keys (or D-Pad): Walk across all rooms & pass through partitions',
     helpGhostSprint: 'Hold Shift: Sprint faster between departments',
+    helpGhostJump: 'Space (or JUMP button): Jump · Press twice for Double Jump · Hold to hop continuously',
     helpGhostLook: 'Drag Mouse: Rotate third-person camera around your Ghost Avatar',
     helpGhostExit: 'Click CAM-01..05 or Exit Ghost to return to fixed CCTV feeds',
     helpCloseBtn: 'Got It',
@@ -698,8 +704,10 @@ export const TRANSLATIONS: Record<LanguageCode, UiTranslations> = {
     ghostModeBtn: 'Mode Hantu',
     ghostModeActive: 'Keluar Hantu',
     ghostHudPrefix: 'PENGAWAS HANTU',
-    ghostControlsHint: 'WASD / Panah: Jalan · Shift: Lari · Geser: Putar Kamera · Klik Karyawan: Inspeksi',
+    ghostControlsHint: 'WASD / Panah: Jalan · Spasi: Loncat (2x / Tahan Loncat-Loncat) · Shift: Lari · Geser: Kamera',
     ghostCorridorLabel: 'KORIDOR UTAMA',
+    ghostJumpBtn: 'LONCAT',
+    agentJumpBtn: 'Loncat',
     voiceRecordStart: 'Rekam suara jadi teks',
     voiceRecordStop: 'Hentikan rekaman',
     voiceListening: 'Mendengarkan suara...',
@@ -797,6 +805,7 @@ export const TRANSLATIONS: Record<LanguageCode, UiTranslations> = {
     helpGhostSection: 'Mode Hantu Dewan Pengawas (Gaya GTA)',
     helpGhostWalk: 'W A S D / Tombol Panah (atau D-Pad): Berjalan ke seluruh ruangan menembus sekat',
     helpGhostSprint: 'Tahan Shift: Lari lebih cepat antar departemen',
+    helpGhostJump: 'Spasi (atau tombol LONCAT): Melompat · Tekan 2x untuk Double Jump · Tahan untuk loncat-loncat terus',
     helpGhostLook: 'Seret Mouse: Putar kamera third-person mengelilingi avatar Hantu Anda',
     helpGhostExit: 'Klik CAM-01..05 atau Keluar Hantu untuk kembali ke kamera CCTV',
     helpCloseBtn: 'Tutup',

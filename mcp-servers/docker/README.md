@@ -1,4 +1,4 @@
-# Portable Docker MCP Connector (`mcp-docker-connector`)
+# Portable Docker MCP Connector (`mcp-servers/docker`)
 
 A zero-dependency Node.js (`>=20`) **Model Context Protocol (MCP)** server designed to run directly on your **host server / VPS**, allowing the AI Virtual Company (whether running locally or inside Docker) to build, deploy, monitor, and stop client project containers portably without mounting `/var/run/docker.sock` inside the main web container.
 
@@ -13,7 +13,7 @@ A zero-dependency Node.js (`>=20`) **Model Context Protocol (MCP)** server desig
 ## 1. Run on Host Server (HTTP Bridge for AI Virtual Company)
 
 ```bash
-cd mcp-docker-connector
+cd mcp-servers/docker
 MCP_DOCKER_PORT=4099 MCP_DOCKER_TOKEN=change-me-secret node server.mjs --http
 ```
 
@@ -32,7 +32,7 @@ DOCKER_PUBLIC_HOST=localhost
   "mcpServers": {
     "docker-deployer": {
       "command": "node",
-      "args": ["/path/to/mcp-docker-connector/server.mjs", "--stdio"],
+      "args": ["/path/to/mcp-servers/docker/server.mjs", "--stdio"],
       "env": {
         "MCP_DOCKER_WORKSPACE": "/path/to/deployed_projects"
       }

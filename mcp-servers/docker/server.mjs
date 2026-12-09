@@ -1,10 +1,13 @@
 #!/usr/bin/env node
+// MCP Docker Connector — portable host-side Docker deployments for generated
+// client projects (avc-* containers), without mounting docker.sock in the
+// main app. Env: MCP_DOCKER_WORKSPACE, MCP_DOCKER_PORT=4099,
+// MCP_DOCKER_HOST, MCP_DOCKER_TOKEN.
 import { execFile } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
-import { createServer } from 'node:http';
 import { dirname, join, resolve } from 'node:path';
-import { createInterface } from 'node:readline';
 import { promisify } from 'node:util';
+import { createMcpHandler, isMainEntry, serveMcpServer } from '../_shared.mjs';
 
 const execFileAsync = promisify(execFile);
 
@@ -14,11 +17,8 @@ const SAFE_CONTAINER_RE = /^[a-zA-Z0-9_.-]{1,80}$/;
 const DEPLOY_BASE_DIR = resolve(
   process.env.MCP_DOCKER_WORKSPACE || './deployed_projects'
 );
-const HTTP_PORT = Number(process.env.MCP_DOCKER_PORT || 4099);
-const HTTP_HOST = process.env.MCP_DOCKER_HOST || '0.0.0.0';
-const AUTH_TOKEN = process.env.MCP_DOCKER_TOKEN?.trim() || '';
 
-const TOOLS = [
+export const TOOLS = [
   {
     name: 'docker_health',
     description: 'Check host Docker daemon availability and server version.',
@@ -71,7 +71,7 @@ const TOOLS = [
   },
 ];
 
-async function executeTool(name, args = {}) {
+export async function executeTool(name, args = {}) {
   switch (name) {
     case 'docker_health': {
       try {
@@ -226,167 +226,20 @@ async function executeTool(name, args = {}) {
   }
 }
 
-async function handleJsonRpc(msg) {
-  const id = msg?.id ?? null;
-  const method = msg?.method;
-  const params = msg?.params || {};
+export const { handleJsonRpc } = createMcpHandler({
+  name: 'mcp-docker-connector',
+  tools: TOOLS,
+  executeTool,
+});
 
-  if (method === 'initialize') {
-    return {
-      jsonrpc: '2.0',
-      id,
-      result: {
-        protocolVersion: '2024-11-05',
-        capabilities: { tools: {} },
-        serverInfo: { name: 'mcp-docker-connector', version: '1.0.0' },
-      },
-    };
-  }
-
-  if (method === 'notifications/initialized') {
-    return null;
-  }
-
-  if (method === 'tools/list') {
-    return {
-      jsonrpc: '2.0',
-      id,
-      result: { tools: TOOLS },
-    };
-  }
-
-  if (method === 'tools/call') {
-    try {
-      const toolName = String(params.name || '');
-      const args = (params.arguments && typeof params.arguments === 'object')
-        ? params.arguments
-        : {};
-      const output = await executeTool(toolName, args);
-      return {
-        jsonrpc: '2.0',
-        id,
-        result: {
-          content: [{ type: 'text', text: JSON.stringify(output, null, 2) }],
-          structuredContent: output,
-        },
-      };
-    } catch (err) {
-      return {
-        jsonrpc: '2.0',
-        id,
-        error: {
-          code: -32000,
-          message: err instanceof Error ? err.message : String(err),
-        },
-      };
-    }
-  }
-
-  return {
-    jsonrpc: '2.0',
-    id,
-    error: { code: -32601, message: `Method not found: ${method}` },
-  };
-}
-
-function startStdioServer() {
-  const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
-  rl.on('line', async (line) => {
-    const trimmed = line.trim();
-    if (!trimmed) return;
-    try {
-      const req = JSON.parse(trimmed);
-      const res = await handleJsonRpc(req);
-      if (res) {
-        process.stdout.write(`${JSON.stringify(res)}\n`);
-      }
-    } catch (err) {
-      process.stdout.write(
-        `${JSON.stringify({
-          jsonrpc: '2.0',
-          id: null,
-          error: {
-            code: -32700,
-            message: err instanceof Error ? err.message : 'Parse error',
-          },
-        })}\n`
-      );
-    }
+if (isMainEntry(import.meta.url)) {
+  serveMcpServer({
+    name: 'mcp-docker-connector',
+    tools: TOOLS,
+    executeTool,
+    defaultPort: 4099,
+    portEnv: 'MCP_DOCKER_PORT',
+    tokenEnv: 'MCP_DOCKER_TOKEN',
+    hostEnv: 'MCP_DOCKER_HOST',
   });
-}
-
-function startHttpServer() {
-  const server = createServer((req, res) => {
-    if (req.method === 'GET' && req.url === '/health') {
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(
-        JSON.stringify({
-          ok: true,
-          service: 'mcp-docker-connector',
-          authRequired: Boolean(AUTH_TOKEN),
-          workspace: DEPLOY_BASE_DIR,
-        })
-      );
-      return;
-    }
-
-    if (req.method === 'POST' && req.url === '/mcp') {
-      if (AUTH_TOKEN) {
-        const auth = req.headers.authorization || '';
-        if (auth !== `Bearer ${AUTH_TOKEN}`) {
-          res.writeHead(401, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ error: 'Unauthorized' }));
-          return;
-        }
-      }
-
-      const chunks = [];
-      req.on('data', (c) => chunks.push(c));
-      req.on('end', async () => {
-        try {
-          const payload = JSON.parse(
-            Buffer.concat(chunks).toString('utf-8') || '{}'
-          );
-          const rpcRes = await handleJsonRpc(payload);
-          res.writeHead(200, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify(rpcRes ?? { jsonrpc: '2.0', ok: true }));
-        } catch (err) {
-          res.writeHead(400, { 'Content-Type': 'application/json' });
-          res.end(
-            JSON.stringify({
-              jsonrpc: '2.0',
-              error: {
-                code: -32700,
-                message: err instanceof Error ? err.message : 'Invalid JSON',
-              },
-            })
-          );
-        }
-      });
-      return;
-    }
-
-    res.writeHead(404, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ error: 'Not found' }));
-  });
-
-  server.listen(HTTP_PORT, HTTP_HOST, () => {
-    console.log(
-      `[MCP-DOCKER-CONNECTOR] Listening on http://${HTTP_HOST}:${HTTP_PORT}/mcp (workspace: ${DEPLOY_BASE_DIR})`
-    );
-  });
-}
-
-export { executeTool, handleJsonRpc, TOOLS };
-
-const isMain =
-  process.argv[1] &&
-  resolve(process.argv[1]) === resolve(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1'));
-
-if (isMain) {
-  if (process.argv.includes('--stdio')) {
-    startStdioServer();
-  } else {
-    startHttpServer();
-  }
 }

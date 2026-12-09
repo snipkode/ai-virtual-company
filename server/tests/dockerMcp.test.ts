@@ -5,7 +5,7 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { handleJsonRpc } from '../../mcp-docker-connector/server.mjs';
+import { handleJsonRpc } from '../../mcp-servers/docker/server.mjs';
 import { createVirtualCompanyServer } from '../src/app.js';
 
 test('mcp-docker-connector handles MCP initialize and tools/list JSON-RPC', async () => {

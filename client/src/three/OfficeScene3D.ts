@@ -158,6 +158,11 @@ export class OfficeScene3D {
   private empSmoothedEyeY = 1.54;
   private ghostVelX = 0;
   private ghostVelZ = 0;
+  private ghostGroundY = 0;
+  private ghostJumpOffset = 0;
+  private ghostVelY = 0;
+  private ghostJumpsUsed = 0;
+  private ghostJumpSquash = 0;
   private camGlide: {
     pos: THREE.Vector3;
     target: THREE.Vector3;
@@ -176,6 +181,7 @@ export class OfficeScene3D {
     left: false,
     right: false,
     sprint: false,
+    jump: false,
   };
   private rafId = 0;
   private lastFrameMs = performance.now();
@@ -490,6 +496,12 @@ export class OfficeScene3D {
 
     gr.root.position.set(ELEVATOR_BOUNDS.cx, startY, ELEVATOR_BOUNDS.cz);
     gr.targetRotY = 0;
+    this.ghostGroundY = startY;
+    this.ghostJumpOffset = 0;
+    this.ghostVelY = 0;
+    this.ghostJumpsUsed = 0;
+    this.ghostJumpSquash = 0;
+    gr.haloRing.position.y = 0.03;
     if (this.ghostCameraMode !== 'first_person') {
       this.primaryCamera.position.x += dx;
       this.primaryCamera.position.y += dy;
@@ -526,9 +538,77 @@ export class OfficeScene3D {
     this.selectGhostElevatorFloor(nextFloor);
   }
 
+  private resetGhostJumpState(): void {
+    this.ghostJumpOffset = 0;
+    this.ghostVelY = 0;
+    this.ghostJumpsUsed = 0;
+    this.ghostJumpSquash = 0;
+    this.ghostRig.root.position.y = this.ghostGroundY;
+    this.ghostRig.haloRing.position.y = 0.03;
+    this.ghostRig.leftArm.rotation.z = 0;
+    this.ghostRig.rightArm.rotation.z = 0;
+  }
+
+  private launchGhostJump(velocity: number, jumpsUsed: number, isDoubleJump: boolean): void {
+    this.ghostVelY = velocity;
+    this.ghostJumpsUsed = jumpsUsed;
+    this.ghostJumpSquash = 0;
+    this.spatialAudio.playJumpSound(isDoubleJump);
+  }
+
+  public triggerGhostJump(): void {
+    if (!this.ghostMode || this.ghostRidingElevator) return;
+    if (this.ghostJumpOffset <= 0.04) {
+      this.launchGhostJump(5.4, 1, false);
+    } else if (this.ghostJumpsUsed < 2) {
+      this.launchGhostJump(4.9, 2, true);
+    }
+  }
+
+  public triggerAgentJump(agentId: string): void {
+    const rig = this.rigs.get(agentId);
+    if (!rig) return;
+    if (rig.jumpOffset <= 0.04) {
+      rig.jumpVelY = 4.9;
+      rig.jumpSquash = 0;
+      this.spatialAudio.playJumpSound(false);
+    }
+  }
+
+  public triggerAllAgentsJump(): void {
+    let jumped = false;
+    for (const rig of this.rigs.values()) {
+      if (rig.jumpOffset <= 0.04) {
+        rig.jumpVelY = 4.6 + (rig.animSeed % 7) * 0.12;
+        rig.jumpSquash = 0;
+        jumped = true;
+      }
+    }
+    if (jumped) {
+      this.spatialAudio.playJumpSound(false);
+    }
+  }
+
   private handleKeyDown = (e: KeyboardEvent): void => {
     const tag = (e.target as HTMLElement | null)?.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+    if (e.code === 'Space') {
+      if (this.ghostMode) {
+        e.preventDefault();
+        if (!e.repeat) {
+          this.triggerGhostJump();
+        }
+        this.pressedKeys.add('Space');
+        return;
+      }
+      if (this.followMode !== 'off' && this.selectedAgentId) {
+        e.preventDefault();
+        if (!e.repeat) {
+          this.triggerAgentJump(this.selectedAgentId);
+        }
+        return;
+      }
+    }
     if (e.code === 'KeyE' && this.ghostMode) {
       e.preventDefault();
       this.triggerGhostElevator();
@@ -568,6 +648,7 @@ export class OfficeScene3D {
       left: false,
       right: false,
       sprint: false,
+      jump: false,
     };
   };
 
@@ -578,9 +659,14 @@ export class OfficeScene3D {
       left: boolean;
       right: boolean;
       sprint: boolean;
+      jump: boolean;
     }>
   ): void {
+    const jumpPressedNow = Boolean(patch.jump) && !this.ghostVirtualInput.jump;
     this.ghostVirtualInput = { ...this.ghostVirtualInput, ...patch };
+    if (jumpPressedNow) {
+      this.triggerGhostJump();
+    }
   }
 
   private handleOrbitStart = (): void => {
@@ -642,14 +728,17 @@ export class OfficeScene3D {
     if (enabled) {
       this.quadMode = false;
       this.followMode = 'off';
+      this.ghostGroundY = this.ghostRig.root.position.y;
+      this.resetGhostJumpState();
       this.setGhostCameraMode(this.ghostCameraMode);
 
       const gp = this.ghostRig.root.position;
-      const zone = this.detectGhostZone(gp.x, gp.z, gp.y);
+      const zone = this.detectGhostZone(gp.x, gp.z, this.ghostGroundY);
       this.lastGhostZone = zone;
       this.onGhostZoneChangeCallback?.(zone);
-      this.syncGhostFloorNotifications(gp.y, this.ghostRidingElevator, true);
+      this.syncGhostFloorNotifications(this.ghostGroundY, this.ghostRidingElevator, true);
     } else {
+      this.resetGhostJumpState();
       this.controls.enabled = true;
       this.controls.minDistance = 4;
       this.controls.maxDistance = 54;
@@ -1401,7 +1490,63 @@ export class OfficeScene3D {
       rig.leftBrow.position.y = 0.048 + browOffset;
       rig.rightBrow.position.y = 0.048 + browOffset;
 
-      if (rig.activity === 'walking' || visualWalkOverride) {
+      // Celebratory hop when entering deploying + vertical jump physics
+      const isDeployingNow = rig.activity === 'deploying';
+      if (isDeployingNow && !rig.wasDeploying && rig.jumpOffset <= 0.04) {
+        rig.jumpVelY = 4.6;
+        rig.jumpSquash = 0;
+      }
+      rig.wasDeploying = isDeployingNow;
+
+      if (rig.jumpOffset > 0 || rig.jumpVelY > 0) {
+        rig.jumpVelY -= 15.5 * dt;
+        rig.jumpOffset += rig.jumpVelY * dt;
+        if (rig.jumpOffset <= 0) {
+          rig.jumpOffset = 0;
+          if (rig.jumpVelY < -1.8) {
+            rig.jumpSquash = Math.min(1, Math.abs(rig.jumpVelY) / 6.0);
+          }
+          rig.jumpVelY = 0;
+        }
+      }
+      rig.jumpSquash = Math.max(0, rig.jumpSquash - dt * 5.2);
+
+      const isAirborne = rig.jumpOffset > 0.02;
+      if (isAirborne) {
+        const airFactor = Math.min(1, rig.jumpOffset / 0.32);
+        const rising = rig.jumpVelY >= 0;
+        rig.leftLeg.rotation.x = -0.36 * airFactor;
+        rig.rightLeg.rotation.x = 0.24 * airFactor;
+        rig.leftKnee.rotation.x = 0.78 * airFactor;
+        rig.rightKnee.rotation.x = (rising ? 0.48 : 0.22) * airFactor;
+        rig.leftAnkle.rotation.x = 0.22 * airFactor;
+        rig.rightAnkle.rotation.x = -0.15 * airFactor;
+
+        rig.leftArm.rotation.x = rising ? -0.95 : -0.45;
+        rig.rightArm.rotation.x = rising ? -0.95 : -0.45;
+        rig.leftElbow.rotation.x = -0.48;
+        rig.rightElbow.rotation.x = -0.48;
+        rig.leftWrist.rotation.x = 0.08;
+        rig.rightWrist.rotation.x = 0.08;
+        rig.leftWrist.rotation.z = -0.16;
+        rig.rightWrist.rotation.z = 0.16;
+
+        rig.waistPivot.rotation.y = 0;
+        rig.waistPivot.rotation.z = 0;
+        rig.leftClavicle.rotation.z = -0.06;
+        rig.rightClavicle.rotation.z = 0.06;
+        rig.leftClavicle.rotation.y = 0;
+        rig.rightClavicle.rotation.y = 0;
+        rig.torsoGroup.rotation.y = 0;
+        rig.torsoGroup.rotation.x = rising ? -0.05 : 0.08;
+        rig.neckPivot.rotation.y = 0;
+        rig.headGroup.rotation.y = 0;
+        rig.headGroup.rotation.x = rising ? -0.06 : 0.06;
+        rig.headGroup.rotation.z = 0;
+        rig.hairFlowPivot.rotation.x = rising ? 0.14 : -0.18;
+        rig.hairFlowPivot.rotation.z = 0;
+        rig.bodyGroup.position.y = rig.jumpOffset;
+      } else if (rig.activity === 'walking' || visualWalkOverride) {
         const wp = visualWalkOverride ? rb.walkPhase : rig.walkPhase;
         const swing = Math.sin(wp) * 0.56;
         rig.leftLeg.rotation.x = swing;
@@ -1570,8 +1715,15 @@ export class OfficeScene3D {
         rig.headGroup.rotation.z = Math.sin(tSec * 0.75) * 0.025;
         rig.hairFlowPivot.rotation.x = breath * 0.015;
         rig.hairFlowPivot.rotation.z = 0;
-        rig.bodyGroup.position.y = breath * 0.01;
+        rig.bodyGroup.position.y = breath * 0.01 - rig.jumpSquash * 0.09;
       }
+      if (!isAirborne && rig.jumpSquash > 0.01) {
+        rig.leftKnee.rotation.x += rig.jumpSquash * 0.38;
+        rig.rightKnee.rotation.x += rig.jumpSquash * 0.38;
+      }
+      rig.labelSprite.position.y = 2.02 + rig.jumpOffset;
+      rig.speechSprite.position.y = 2.47 + rig.jumpOffset;
+      rig.statusRing.scale.setScalar(Math.max(0.65, 1 - rig.jumpOffset * 0.25));
     }
 
     // Ghost Observer Roam Mode update (3rd-Person Chase / 1st-Person POV / Free Orbit)
@@ -1605,7 +1757,7 @@ export class OfficeScene3D {
 
       const gr = this.ghostRig;
       const gx = gr.root.position.x;
-      const gy = gr.root.position.y;
+      const gy = this.ghostGroundY;
       const gz = gr.root.position.z;
 
       // Elevator proximity & floor-selection vertical ride logic
@@ -1644,6 +1796,9 @@ export class OfficeScene3D {
           this.elevatorY += dir * stepY;
 
           const dy = this.elevatorY - prevElevY;
+          this.ghostGroundY = this.elevatorY;
+          this.ghostJumpOffset = 0;
+          this.ghostVelY = 0;
           gr.root.position.y = this.elevatorY;
           if (this.ghostCameraMode !== 'first_person' && !this.camGlide) {
             this.primaryCamera.position.y += dy;
@@ -1655,6 +1810,7 @@ export class OfficeScene3D {
           if (Math.abs(this.elevatorTargetY - this.elevatorY) < 0.015) {
             const snapDy = this.elevatorTargetY - this.elevatorY;
             this.elevatorY = this.elevatorTargetY;
+            this.ghostGroundY = this.elevatorY;
             gr.root.position.y = this.elevatorY;
             if (this.ghostCameraMode !== 'first_person' && !this.camGlide) {
               this.primaryCamera.position.y += snapDy;
@@ -1726,16 +1882,20 @@ export class OfficeScene3D {
       const actualSpeed = Math.hypot(this.ghostVelX, this.ghostVelZ);
       const isActuallyMoving = !this.ghostRidingElevator && actualSpeed > 0.08;
 
+      const prevRootY = gr.root.position.y;
+      let nextX = gr.root.position.x;
+      let nextZ = gr.root.position.z;
+
       if (isActuallyMoving) {
         const prevX = gr.root.position.x;
-        const prevY = gr.root.position.y;
+        const prevGroundY = this.ghostGroundY;
         const prevZ = gr.root.position.z;
         const candX = Math.max(
           OFFICE_BOUNDS.minX + 0.7,
           Math.min(OFFICE_BOUNDS.maxX - 0.7, prevX + this.ghostVelX * dt)
         );
         const maxZAllow =
-          prevY < 1.0 && Math.abs(candX) < 1.75
+          prevGroundY < 1.0 && Math.abs(candX) < 1.75
             ? OFFICE_BOUNDS.maxZ + 1.25
             : OFFICE_BOUNDS.maxZ - 0.7;
         const candZ = Math.max(
@@ -1744,80 +1904,141 @@ export class OfficeScene3D {
         );
 
         const canWalkPoint = (tx: number, tz: number): { ok: boolean; y: number } => {
-          if (prevY >= 2.9) {
+          if (prevGroundY >= 2.9) {
             // Prevent falling into Boardroom Skylight Atrium on Rooftop
             if (tx >= -3.95 && tx <= 6.55 && tz >= -12.65 && tz <= -2.35) {
-              return { ok: false, y: prevY };
+              return { ok: false, y: prevGroundY };
             }
           }
-          const stair = resolveStaircaseElevation(tx, tz, prevY);
+          const stair = resolveStaircaseElevation(tx, tz, prevGroundY);
           return { ok: stair.allowed, y: stair.y };
         };
 
-        let nextX = prevX;
-        let nextZ = prevZ;
-        let targetY = prevY;
+        let targetGroundY = prevGroundY;
         const fullCheck = canWalkPoint(candX, candZ);
         if (fullCheck.ok) {
           nextX = candX;
           nextZ = candZ;
-          targetY = fullCheck.y;
+          targetGroundY = fullCheck.y;
         } else {
           const slideX = canWalkPoint(candX, prevZ);
           if (slideX.ok) {
             nextX = candX;
-            targetY = slideX.y;
+            targetGroundY = slideX.y;
           } else {
             const slideZ = canWalkPoint(prevX, candZ);
             if (slideZ.ok) {
               nextZ = candZ;
-              targetY = slideZ.y;
+              targetGroundY = slideZ.y;
             }
           }
         }
 
-        const nextY = prevY + (targetY - prevY) * dampFactor(18, dt);
+        this.ghostGroundY =
+          prevGroundY + (targetGroundY - prevGroundY) * dampFactor(18, dt);
         const dx = nextX - prevX;
-        const dy = nextY - prevY;
         const dz = nextZ - prevZ;
-        gr.root.position.set(nextX, nextY, nextZ);
 
         if (this.ghostCameraMode !== 'first_person' && !this.camGlide) {
           this.primaryCamera.position.x += dx;
-          this.primaryCamera.position.y += dy;
           this.primaryCamera.position.z += dz;
           this.controls.target.x += dx;
-          this.controls.target.y += dy;
           this.controls.target.z += dz;
         }
 
+        const zone = this.detectGhostZone(nextX, nextZ, this.ghostGroundY);
+        if (zone !== this.lastGhostZone) {
+          this.lastGhostZone = zone;
+          this.onGhostZoneChangeCallback?.(zone);
+        }
+        this.syncGhostFloorNotifications(this.ghostGroundY, false);
+      }
+
+      // Vertical jump & continuous hop ("loncat-loncat") physics
+      const jumpHeld =
+        this.pressedKeys.has('Space') || this.ghostVirtualInput.jump;
+      if (!this.ghostRidingElevator) {
+        if (this.ghostJumpOffset > 0 || this.ghostVelY > 0) {
+          this.ghostVelY -= 16.0 * dt;
+          this.ghostJumpOffset += this.ghostVelY * dt;
+          if (this.ghostJumpOffset <= 0) {
+            this.ghostJumpOffset = 0;
+            if (this.ghostVelY < -1.8) {
+              this.ghostJumpSquash = Math.min(1, Math.abs(this.ghostVelY) / 6.5);
+              this.spatialAudio.playLandSound();
+            }
+            this.ghostVelY = 0;
+            this.ghostJumpsUsed = 0;
+            if (jumpHeld) {
+              this.launchGhostJump(5.2, 1, false);
+            }
+          }
+        } else if (jumpHeld) {
+          this.launchGhostJump(5.4, 1, false);
+        }
+      }
+      this.ghostJumpSquash = Math.max(0, this.ghostJumpSquash - dt * 5.4);
+
+      const nextRootY = this.ghostGroundY + this.ghostJumpOffset;
+      const rootDy = nextRootY - prevRootY;
+      gr.root.position.set(nextX, nextRootY, nextZ);
+
+      if (
+        Math.abs(rootDy) > 0.0001 &&
+        this.ghostCameraMode !== 'first_person' &&
+        !this.camGlide
+      ) {
+        this.primaryCamera.position.y += rootDy;
+        this.controls.target.y += rootDy;
+      }
+
+      // Limb animation: Airborne Jump > Walking > Idle + Landing Squash
+      if (this.ghostJumpOffset > 0.02) {
+        const airFactor = Math.min(1, this.ghostJumpOffset / 0.35);
+        const rising = this.ghostVelY >= 0;
+        const dblBoost = this.ghostJumpsUsed >= 2 ? 0.16 : 0;
+        gr.leftLeg.rotation.x = (-0.38 - dblBoost) * airFactor;
+        gr.rightLeg.rotation.x = 0.24 * airFactor;
+        gr.leftKnee.rotation.x = (0.78 + dblBoost) * airFactor;
+        gr.rightKnee.rotation.x = (rising ? 0.45 : 0.2) * airFactor;
+        gr.leftArm.rotation.x = rising ? -0.88 : -0.45;
+        gr.rightArm.rotation.x = rising ? -0.88 : -0.45;
+        gr.leftArm.rotation.z = -0.28;
+        gr.rightArm.rotation.z = 0.28;
+        gr.leftElbow.rotation.x = -0.55;
+        gr.rightElbow.rotation.x = -0.55;
+        gr.bodyGroup.position.y = 0.06;
+      } else if (isActuallyMoving) {
         gr.walkPhase += dt * Math.max(4, actualSpeed * 2.2);
 
         const swing = Math.sin(gr.walkPhase) * 0.52;
         gr.leftLeg.rotation.x = swing;
         gr.rightLeg.rotation.x = -swing;
-        gr.leftKnee.rotation.x = Math.max(0, -Math.cos(gr.walkPhase) * 0.48);
-        gr.rightKnee.rotation.x = Math.max(0, Math.cos(gr.walkPhase) * 0.48);
+        gr.leftKnee.rotation.x =
+          Math.max(0, -Math.cos(gr.walkPhase) * 0.48) + this.ghostJumpSquash * 0.36;
+        gr.rightKnee.rotation.x =
+          Math.max(0, Math.cos(gr.walkPhase) * 0.48) + this.ghostJumpSquash * 0.36;
         gr.leftArm.rotation.x = -swing * 0.6;
         gr.rightArm.rotation.x = swing * 0.6;
+        gr.leftArm.rotation.z *= 0.84;
+        gr.rightArm.rotation.z *= 0.84;
         gr.leftElbow.rotation.x = -0.3;
         gr.rightElbow.rotation.x = -0.3;
-        gr.bodyGroup.position.y = 0.06 + Math.abs(Math.cos(gr.walkPhase)) * 0.035;
-
-        const zone = this.detectGhostZone(nextX, nextZ, nextY);
-        if (zone !== this.lastGhostZone) {
-          this.lastGhostZone = zone;
-          this.onGhostZoneChangeCallback?.(zone);
-        }
-        this.syncGhostFloorNotifications(nextY, false);
+        gr.bodyGroup.position.y =
+          0.06 + Math.abs(Math.cos(gr.walkPhase)) * 0.035 - this.ghostJumpSquash * 0.1;
       } else {
         gr.leftLeg.rotation.x *= 0.86;
         gr.rightLeg.rotation.x *= 0.86;
-        gr.leftKnee.rotation.x *= 0.86;
-        gr.rightKnee.rotation.x *= 0.86;
+        gr.leftKnee.rotation.x =
+          gr.leftKnee.rotation.x * 0.86 + this.ghostJumpSquash * 0.4;
+        gr.rightKnee.rotation.x =
+          gr.rightKnee.rotation.x * 0.86 + this.ghostJumpSquash * 0.4;
         gr.leftArm.rotation.x *= 0.86;
         gr.rightArm.rotation.x *= 0.86;
-        gr.bodyGroup.position.y = 0.07 + Math.sin(now * 0.0028) * 0.025;
+        gr.leftArm.rotation.z *= 0.84;
+        gr.rightArm.rotation.z *= 0.84;
+        gr.bodyGroup.position.y =
+          0.07 + Math.sin(now * 0.0028) * 0.025 - this.ghostJumpSquash * 0.1;
       }
 
       if (this.ghostCameraMode === 'first_person') {
@@ -1876,25 +2097,35 @@ export class OfficeScene3D {
         }
       }
 
-      gr.haloRing.scale.setScalar(1 + Math.sin(now * 0.004) * 0.06);
-      gr.orbitRing.rotation.z = now * 0.0012;
+      // Keep halo ring projected onto the ground below Ghost while airborne
+      gr.haloRing.position.y = 0.03 - this.ghostJumpOffset;
+      const haloJumpScale = Math.max(0.55, 1 - this.ghostJumpOffset * 0.32);
+      gr.haloRing.scale.setScalar((1 + Math.sin(now * 0.004) * 0.06) * haloJumpScale);
+      gr.orbitRing.rotation.z =
+        now * (this.ghostJumpOffset > 0.02 ? (this.ghostJumpsUsed >= 2 ? 0.007 : 0.0035) : 0.0012);
     }
 
     // Selection ring & Employee tracking (PTZ / 3rd Chase / 1st POV)
     if (this.selectedAgentId) {
       const sel = this.rigs.get(this.selectedAgentId);
       if (sel) {
-        this.selectionRing.position.x = sel.root.position.x;
-        this.selectionRing.position.z = sel.root.position.z;
-        this.selectionRing.scale.setScalar(1 + Math.sin(now * 0.005) * 0.06);
+        this.selectionRing.position.set(
+          sel.root.position.x,
+          sel.root.position.y + 0.032,
+          sel.root.position.z
+        );
+        this.selectionRing.scale.setScalar(
+          (1 + Math.sin(now * 0.005) * 0.06) * Math.max(0.65, 1 - sel.jumpOffset * 0.25)
+        );
 
         if (this.followMode !== 'off' && !this.quadMode && !this.ghostMode) {
           if (this.followMode === 'first_person') {
             const isSeated =
-              sel.activity === 'working' ||
-              sel.activity === 'reviewing' ||
-              sel.activity === 'meeting';
-            const targetEyeY = sel.root.position.y + (isSeated ? 1.24 : 1.54);
+              sel.jumpOffset < 0.02 &&
+              (sel.activity === 'working' ||
+                sel.activity === 'reviewing' ||
+                sel.activity === 'meeting');
+            const targetEyeY = sel.root.position.y + sel.jumpOffset + (isSeated ? 1.24 : 1.54);
             this.empSmoothedEyeY +=
               (targetEyeY - this.empSmoothedEyeY) * dampFactor(4.5, dt);
 
@@ -1929,7 +2160,7 @@ export class OfficeScene3D {
           } else if (this.followMode === 'chase' && !this.camGlide) {
             const desiredTarget = new THREE.Vector3(
               sel.root.position.x,
-              sel.root.position.y + 1.2,
+              sel.root.position.y + sel.jumpOffset + 1.2,
               sel.root.position.z
             );
             this.controls.target.lerp(desiredTarget, dampFactor(6.5, dt));
@@ -1954,13 +2185,13 @@ export class OfficeScene3D {
               this.primaryCamera.position.z =
                 this.controls.target.z + Math.cos(nextAngle) * horizDist;
               this.primaryCamera.position.y +=
-                (sel.root.position.y + 2.25 - this.primaryCamera.position.y) *
+                (sel.root.position.y + sel.jumpOffset + 2.25 - this.primaryCamera.position.y) *
                 dampFactor(3.5, dt);
             }
           } else if (this.followMode === 'ptz') {
             const desiredTarget = new THREE.Vector3(
               sel.root.position.x,
-              sel.root.position.y + 1.1,
+              sel.root.position.y + sel.jumpOffset + 1.1,
               sel.root.position.z
             );
             this.controls.target.lerp(desiredTarget, dampFactor(4.5, dt));

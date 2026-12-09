@@ -61,6 +61,13 @@ interface TopControlBarProps {
   onToggleSidebar: () => void;
   onHideTopBar: () => void;
   onToggleFullscreen: () => void;
+  player?: {
+    level: number;
+    xpProgressPct: number;
+    rank: string;
+    title: string;
+  } | null;
+  onOpenRpg?: () => void;
 }
 
 export function TopControlBar({
@@ -86,16 +93,19 @@ export function TopControlBar({
   onToggleSidebar,
   onHideTopBar,
   onToggleFullscreen,
+  player,
+  onOpenRpg,
 }: TopControlBarProps) {
   const [showMoreControls, setShowMoreControls] = useState(false);
 
   return (
-    <header className="border-b border-white/10 bg-slate-950/85 backdrop-blur-xl">
+    <header className="relative border-b border-white/10 bg-slate-950/85 backdrop-blur-xl">
+      <div className="neon-top-line absolute inset-x-0 top-0 h-[2px]" aria-hidden="true" />
       {/* Compact Apple-style Single-Row Toolbar */}
-      <div className="flex items-center justify-between gap-2 px-3 py-1.5">
+      <div className="flex items-center justify-between gap-2 overflow-x-auto px-3 py-1.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         {/* Left Brand + Connection + Tablet/Desktop Metrics Pill */}
         <div className="flex min-w-0 items-center gap-2.5">
-          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-cyan-400 to-indigo-600 shadow-md shadow-cyan-500/20">
+          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-cyan-400 via-fuchsia-500 to-indigo-600 shadow-md shadow-fuchsia-500/30">
             <Bot className="h-4 w-4 text-white" />
           </div>
           <div className="min-w-0">
@@ -120,7 +130,19 @@ export function TopControlBar({
                 </span>
               </span>
             </div>
-            <p className="hidden xl:block text-[10px] text-slate-400">{t.appSubtitle}</p>
+            <div className="hidden items-center gap-1.5 xl:flex">
+              <p className="min-w-0 truncate text-[10px] text-slate-400">{t.appSubtitle}</p>
+              {player && (
+                <button
+                  type="button"
+                  onClick={onOpenRpg}
+                  title={`${player.title} — Lv.${player.level}`}
+                  className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full border border-fuchsia-500/40 bg-fuchsia-500/15 px-1.5 py-px font-mono text-[9px] font-bold text-fuchsia-200 transition hover:bg-fuchsia-500/25 active:scale-95"
+                >
+                  Lv.{player.level} · {player.rank} · {player.xpProgressPct}% XP
+                </button>
+              )}
+            </div>
           </div>
 
           <div className="hidden md:flex items-center gap-1.5 rounded-xl border border-white/10 bg-white/[0.04] px-2 py-1 text-[10px]">
