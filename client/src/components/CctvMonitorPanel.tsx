@@ -71,7 +71,8 @@ export function CctvMonitorPanel({
   const [quadMode, setQuadMode] = useState(false);
   const [ghostMode, setGhostMode] = useState(false);
   const [ghostCamMode, setGhostCamMode] = useState<GhostCameraMode>('chase');
-  const [ghostOnRooftop, setGhostOnRooftop] = useState(false);
+  const [ghostFloor, setGhostFloor] = useState<number>(1);
+  const [ghostRiding, setGhostRiding] = useState<boolean>(false);
   const [ghostZone, setGhostZone] = useState<string>('CENTRAL CORRIDOR');
   const [visionFilter, setVisionFilter] = useState<VisionFilter>('rgb');
   const [scanlines, setScanlines] = useState(true);
@@ -98,7 +99,10 @@ export function CctvMonitorPanel({
           setFollowMode('off');
         },
         onGhostZoneChange: (zone) => setGhostZone(zone),
-        onGhostFloorChange: (onRoof) => setGhostOnRooftop(onRoof),
+        onGhostFloorLevelChange: (floorNumber, riding) => {
+          setGhostFloor(floorNumber);
+          setGhostRiding(riding);
+        },
       });
       sceneRef.current = engine;
       engine.syncAgents(latestAgentsRef.current);
@@ -617,13 +621,46 @@ export function CctvMonitorPanel({
                 type="button"
                 onClick={() => sceneRef.current?.triggerGhostElevator()}
                 className="rounded-md border border-amber-400/50 bg-amber-500/20 px-2 py-0.5 font-mono text-[10px] font-semibold text-amber-200 transition hover:bg-amber-500/35 active:scale-95 cursor-pointer"
-                title="Ride Glass Elevator between 1F Office & Rooftop (Key E)"
+                title="Cycle Elevator Floor (Key E)"
               >
-                {ghostOnRooftop ? t.ghostLiftDownBtn : t.ghostLiftUpBtn}
+                {t.elevatorNextBtn}
               </button>
             </div>
-            <p className="max-w-[270px] text-[10px] leading-snug text-slate-300">
-              {t.ghostControlsHint}
+            <div className="mt-1.5 flex items-center gap-1 rounded-lg border border-slate-700/80 bg-slate-900/90 px-1.5 py-1">
+              <span className="mr-1 font-mono text-[9px] font-bold tracking-wider text-slate-400">
+                {t.elevatorLabel}
+              </span>
+              {(
+                [
+                  [1, '1F', '1F Lobby & Main Office'],
+                  [2, '2F', '2F R&D & Motion Studio'],
+                  [3, '3F', '3F Theater & War Room'],
+                  [4, '4F', '4F VIP Lounge & Bistro'],
+                  [5, 'RF', 'RF Rooftop Helipad & Sky Garden'],
+                ] as const
+              ).map(([num, label, desc]) => {
+                const isActive = ghostFloor === num;
+                return (
+                  <button
+                    key={num}
+                    type="button"
+                    onClick={() => sceneRef.current?.selectGhostElevatorFloor(num)}
+                    title={`${desc} (Key ${num})`}
+                    className={`min-w-[26px] rounded px-1.5 py-0.5 font-mono text-[10px] font-bold transition cursor-pointer ${
+                      isActive
+                        ? ghostRiding
+                          ? 'bg-amber-400 text-slate-950 animate-pulse shadow-sm shadow-amber-400/50'
+                          : 'bg-cyan-400 text-slate-950 shadow-sm shadow-cyan-400/40'
+                        : 'border border-slate-700 bg-slate-800/80 text-slate-300 hover:border-cyan-400/60 hover:text-cyan-200'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
+            <p className="mt-1 max-w-[270px] text-[10px] leading-snug text-slate-300">
+              {t.ghostControlsHint} (1-5 / E)
             </p>
           </div>
         </div>

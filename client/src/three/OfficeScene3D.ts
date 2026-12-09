@@ -29,6 +29,9 @@ import { type RoofMode, buildOfficeRoofAndFacadeHD } from './OfficeRoofBuilder';
 import { OfficeSpatialAudio } from './OfficeSpatialAudio';
 import {
   ELEVATOR_BOUNDS,
+  FLOOR_ELEVATIONS,
+  FLOOR_HEIGHT,
+  NUM_FLOORS,
   ROOFTOP_FLOOR_Y,
   buildStairAndElevatorHD,
   resolveStaircaseElevation,
@@ -114,6 +117,7 @@ export class OfficeScene3D {
   private readonly rooftopBreakStates = new Map<string, RooftopBreakState>();
   private readonly cabGroup: THREE.Group;
   private readonly cabFloorLed: THREE.Mesh;
+  private readonly cabFloorButtons: THREE.Mesh[];
   private readonly cabDoorLeft: THREE.Mesh;
   private readonly cabDoorRight: THREE.Mesh;
   private readonly doorGateItems: Array<{ item: AnimatedGateOrDoor; openAmount: number; wasOpen: boolean }> = [];
@@ -136,6 +140,8 @@ export class OfficeScene3D {
   private justExitedElevator = false;
   private elevatorDwellMs = 0;
   private lastGhostOnRooftop = false;
+  private lastGhostFloor = 1;
+  private lastGhostRiding = false;
   private selectedAgentId: string | null = null;
   private followMode: EmployeeFollowMode = 'off';
   private ghostMode = false;
@@ -178,6 +184,7 @@ export class OfficeScene3D {
   private onSelectCameraCallback?: (cameraId: string) => void;
   private onGhostZoneChangeCallback?: (zoneLabel: string) => void;
   private onGhostFloorChangeCallback?: (onRooftop: boolean) => void;
+  private onGhostFloorLevelChangeCallback?: (floorNumber: number, riding: boolean) => void;
 
   constructor(
     container: HTMLElement,
@@ -186,6 +193,7 @@ export class OfficeScene3D {
       onSelectCamera?: (cameraId: string) => void;
       onGhostZoneChange?: (zoneLabel: string) => void;
       onGhostFloorChange?: (onRooftop: boolean) => void;
+      onGhostFloorLevelChange?: (floorNumber: number, riding: boolean) => void;
     }
   ) {
     this.container = container;
@@ -193,6 +201,7 @@ export class OfficeScene3D {
     this.onSelectCameraCallback = callbacks?.onSelectCamera;
     this.onGhostZoneChangeCallback = callbacks?.onGhostZoneChange;
     this.onGhostFloorChangeCallback = callbacks?.onGhostFloorChange;
+    this.onGhostFloorLevelChangeCallback = callbacks?.onGhostFloorLevelChange;
 
     this.scene.background = new THREE.Color('#050a14');
     this.scene.fog = new THREE.FogExp2('#071022', 0.0052);
@@ -328,6 +337,7 @@ export class OfficeScene3D {
     const stairElev = buildStairAndElevatorHD(this.scene, maxAnisotropy);
     this.cabGroup = stairElev.cabGroup;
     this.cabFloorLed = stairElev.cabFloorLed;
+    this.cabFloorButtons = stairElev.cabFloorButtons;
     this.cabDoorLeft = stairElev.doorLeft;
     this.cabDoorRight = stairElev.doorRight;
     this.envTextures.push(...stairElev.textures);
@@ -406,13 +416,22 @@ export class OfficeScene3D {
   }
 
   private detectGhostZone(x: number, z: number, y = 0): string {
-    if (y >= 3.0) {
+    if (y >= 13.5) {
       if (x >= 2.8 && x <= 6.6 && z >= -2.3 && z <= 1.6) return 'ROOFTOP PENTHOUSE';
       if (x < -5.5 && z < 0) return 'ROOFTOP HELIPAD';
       if (x < -4.5 && z >= 1.0) return 'ROOFTOP SOLAR FARM';
       if (x > 7.5 && z < -1.0) return 'ROOFTOP HVAC YARD';
       if (x > 7.5 && z >= 2.0) return 'ROOFTOP SKY GARDEN';
       return 'ROOFTOP PROMENADE';
+    }
+    if (y >= 9.5) {
+      return x < 0 ? '4F VIP PENTHOUSE LOUNGE' : '4F WELLNESS & SKY BISTRO';
+    }
+    if (y >= 5.8) {
+      return x < 0 ? '3F BRIEFING THEATER' : '3F WAR ROOM & BROADCAST';
+    }
+    if (y >= 2.2) {
+      return x < 0 ? '2F R&D INNOVATION LAB' : '2F MOTION & GPU STUDIO';
     }
     if (z > 13.8) return 'MAIN LOBBY ENTRANCE';
     const found = OFFICE_ZONES.find(
@@ -421,14 +440,46 @@ export class OfficeScene3D {
     return found ? found.label : 'CENTRAL CORRIDOR';
   }
 
-  public triggerGhostElevator(): void {
+  private getNearestFloorNumber(y: number): number {
+    const idx = Math.max(0, Math.min(NUM_FLOORS, Math.round(y / FLOOR_HEIGHT)));
+    return idx + 1;
+  }
+
+  private updateCabFloorButtons(targetFloorNumber: number): void {
+    this.cabFloorButtons.forEach((btn, idx) => {
+      const mat = btn.material as THREE.MeshBasicMaterial;
+      if (idx + 1 === targetFloorNumber) {
+        mat.color.setHex(this.ghostRidingElevator ? 0xf59e0b : 0x22d3ee);
+      } else {
+        mat.color.setHex(0x334155);
+      }
+    });
+  }
+
+  private syncGhostFloorNotifications(y: number, riding: boolean, force = false): void {
+    const floorNumber = this.getNearestFloorNumber(y);
+    const onRoof = y >= ROOFTOP_FLOOR_Y - 1.2;
+    if (force || onRoof !== this.lastGhostOnRooftop) {
+      this.lastGhostOnRooftop = onRoof;
+      this.onGhostFloorChangeCallback?.(onRoof);
+    }
+    if (force || floorNumber !== this.lastGhostFloor || riding !== this.lastGhostRiding) {
+      this.lastGhostFloor = floorNumber;
+      this.lastGhostRiding = riding;
+      this.updateCabFloorButtons(floorNumber);
+      this.onGhostFloorLevelChangeCallback?.(floorNumber, riding);
+    }
+  }
+
+  public selectGhostElevatorFloor(floorNumber: number): void {
     if (!this.ghostMode) {
       this.setGhostMode(true);
     }
+    const clampedFloor = Math.max(1, Math.min(FLOOR_ELEVATIONS.length, Math.round(floorNumber)));
     const gr = this.ghostRig;
-    const onRooftop = gr.root.position.y >= 2.2;
-    const startY = onRooftop ? ROOFTOP_FLOOR_Y : 0;
-    const targetY = onRooftop ? 0 : ROOFTOP_FLOOR_Y;
+    const currentFloor = this.getNearestFloorNumber(gr.root.position.y);
+    const startY = FLOOR_ELEVATIONS[currentFloor - 1];
+    const targetY = FLOOR_ELEVATIONS[clampedFloor - 1];
 
     const prevX = gr.root.position.x;
     const prevY = gr.root.position.y;
@@ -450,9 +501,29 @@ export class OfficeScene3D {
 
     this.elevatorY = startY;
     this.elevatorTargetY = targetY;
-    this.ghostRidingElevator = true;
     this.justExitedElevator = false;
     this.elevatorDwellMs = 500;
+
+    if (Math.abs(targetY - startY) < 0.05) {
+      this.ghostRidingElevator = false;
+      this.syncGhostFloorNotifications(targetY, false, true);
+      this.updateCabFloorButtons(clampedFloor);
+      return;
+    }
+
+    this.ghostRidingElevator = true;
+    this.syncGhostFloorNotifications(startY, true, true);
+    this.updateCabFloorButtons(clampedFloor);
+  }
+
+  public triggerGhostElevator(floorNumber?: number): void {
+    if (typeof floorNumber === 'number') {
+      this.selectGhostElevatorFloor(floorNumber);
+      return;
+    }
+    const currentFloor = this.getNearestFloorNumber(this.ghostRig.root.position.y);
+    const nextFloor = currentFloor < FLOOR_ELEVATIONS.length ? currentFloor + 1 : 1;
+    this.selectGhostElevatorFloor(nextFloor);
   }
 
   private handleKeyDown = (e: KeyboardEvent): void => {
@@ -461,6 +532,11 @@ export class OfficeScene3D {
     if (e.code === 'KeyE' && this.ghostMode) {
       e.preventDefault();
       this.triggerGhostElevator();
+      return;
+    }
+    if (this.ghostMode && /^Digit[1-5]$/.test(e.code)) {
+      e.preventDefault();
+      this.selectGhostElevatorFloor(Number(e.code.slice(-1)));
       return;
     }
     if (
@@ -572,8 +648,7 @@ export class OfficeScene3D {
       const zone = this.detectGhostZone(gp.x, gp.z, gp.y);
       this.lastGhostZone = zone;
       this.onGhostZoneChangeCallback?.(zone);
-      this.lastGhostOnRooftop = gp.y >= 3.0;
-      this.onGhostFloorChangeCallback?.(this.lastGhostOnRooftop);
+      this.syncGhostFloorNotifications(gp.y, this.ghostRidingElevator, true);
     } else {
       this.controls.enabled = true;
       this.controls.minDistance = 4;
@@ -1533,7 +1608,7 @@ export class OfficeScene3D {
       const gy = gr.root.position.y;
       const gz = gr.root.position.z;
 
-      // Elevator proximity & automated/manual vertical ride logic
+      // Elevator proximity & floor-selection vertical ride logic
       const inElevatorCabXZ =
         Math.abs(gx - ELEVATOR_BOUNDS.cx) < 0.56 &&
         Math.abs(gz - ELEVATOR_BOUNDS.cz) < 0.6;
@@ -1544,14 +1619,6 @@ export class OfficeScene3D {
       if (!inElevatorCabXZ) {
         this.justExitedElevator = false;
         this.elevatorDwellMs = 0;
-      } else if (!this.ghostRidingElevator && !this.justExitedElevator) {
-        if (Math.abs(this.elevatorY - gy) < 0.45) {
-          this.elevatorDwellMs += dt * 1000;
-          if (this.elevatorDwellMs > 420) {
-            this.elevatorTargetY = gy < 2.0 ? ROOFTOP_FLOOR_Y : 0;
-            this.ghostRidingElevator = true;
-          }
-        }
       }
 
       // Animate Elevator Doors & Cab Position
@@ -1573,7 +1640,7 @@ export class OfficeScene3D {
           const prevElevY = this.elevatorY;
           const dir = Math.sign(this.elevatorTargetY - this.elevatorY);
           const distRem = Math.abs(this.elevatorTargetY - this.elevatorY);
-          const stepY = Math.min(distRem, Math.max(0.45, Math.min(2.1, distRem * 2.5)) * dt);
+          const stepY = Math.min(distRem, Math.max(0.45, Math.min(2.4, distRem * 2.5)) * dt);
           this.elevatorY += dir * stepY;
 
           const dy = this.elevatorY - prevElevY;
@@ -1582,6 +1649,8 @@ export class OfficeScene3D {
             this.primaryCamera.position.y += dy;
             this.controls.target.y += dy;
           }
+
+          this.syncGhostFloorNotifications(this.elevatorY, true);
 
           if (Math.abs(this.elevatorTargetY - this.elevatorY) < 0.015) {
             const snapDy = this.elevatorTargetY - this.elevatorY;
@@ -1601,18 +1670,14 @@ export class OfficeScene3D {
               this.lastGhostZone = zone;
               this.onGhostZoneChangeCallback?.(zone);
             }
-            const onRoof = this.elevatorY >= 3.0;
-            if (onRoof !== this.lastGhostOnRooftop) {
-              this.lastGhostOnRooftop = onRoof;
-              this.onGhostFloorChangeCallback?.(onRoof);
-            }
+            this.syncGhostFloorNotifications(this.elevatorY, false, true);
           }
         }
       } else {
         ledMat.color.setHex(0x22c55e);
         // Summon elevator smoothly if Ghost approaches elevator from a different floor
         if (nearElevator && Math.abs(this.elevatorY - gy) > 0.5) {
-          const callTarget = gy >= 2.5 ? ROOFTOP_FLOOR_Y : 0;
+          const callTarget = FLOOR_ELEVATIONS[this.getNearestFloorNumber(gy) - 1];
           this.elevatorY += (callTarget - this.elevatorY) * dampFactor(3.5, dt);
         }
       }
@@ -1744,11 +1809,7 @@ export class OfficeScene3D {
           this.lastGhostZone = zone;
           this.onGhostZoneChangeCallback?.(zone);
         }
-        const onRoof = nextY >= 3.0;
-        if (onRoof !== this.lastGhostOnRooftop) {
-          this.lastGhostOnRooftop = onRoof;
-          this.onGhostFloorChangeCallback?.(onRoof);
-        }
+        this.syncGhostFloorNotifications(nextY, false);
       } else {
         gr.leftLeg.rotation.x *= 0.86;
         gr.rightLeg.rotation.x *= 0.86;

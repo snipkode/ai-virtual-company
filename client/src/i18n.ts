@@ -45,6 +45,8 @@ export interface UiTranslations {
   ghostCamOrbit: string;
   ghostLiftUpBtn: string;
   ghostLiftDownBtn: string;
+  elevatorLabel: string;
+  elevatorNextBtn: string;
   rgbMode: string;
   nightMode: string;
   contrastMode: string;
@@ -252,6 +254,8 @@ export const TRANSLATIONS: Record<LanguageCode, UiTranslations> = {
     ghostCamOrbit: 'Free Orbit',
     ghostLiftUpBtn: 'Lift → Rooftop (E)',
     ghostLiftDownBtn: 'Lift → 1F Office (E)',
+    elevatorLabel: 'ELEVATOR FLOOR',
+    elevatorNextBtn: 'Next (E)',
     rgbMode: 'RGB',
     nightMode: 'IR Night',
     contrastMode: 'Contrast',
@@ -512,6 +516,8 @@ export const TRANSLATIONS: Record<LanguageCode, UiTranslations> = {
     ghostCamOrbit: 'Orbit Bebas',
     ghostLiftUpBtn: 'Naik Lift → Rooftop (E)',
     ghostLiftDownBtn: 'Turun Lift → 1F (E)',
+    elevatorLabel: 'PILIH LANTAI LIFT',
+    elevatorNextBtn: 'Berikutnya (E)',
     rgbMode: 'RGB',
     nightMode: 'IR Malam',
     contrastMode: 'Kontras',

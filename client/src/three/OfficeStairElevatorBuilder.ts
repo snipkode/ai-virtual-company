@@ -6,6 +6,7 @@ export const FLOOR_HEIGHT = 3.6;
 export const NUM_FLOORS = 4;
 export const ROOFTOP_FLOOR_Y = FLOOR_HEIGHT * NUM_FLOORS; // 14.4m
 export const FLOOR_ELEVATIONS = [0, 3.6, 7.2, 10.8, 14.4] as const;
+export const FLOOR_LABELS = ['1F', '2F', '3F', '4F', 'RF'] as const;
 
 export const ELEVATOR_BOUNDS = {
   cx: 5.65,
@@ -17,6 +18,7 @@ export const ELEVATOR_BOUNDS = {
 export interface StairElevatorResult {
   cabGroup: THREE.Group;
   cabFloorLed: THREE.Mesh;
+  cabFloorButtons: THREE.Mesh[];
   doorLeft: THREE.Mesh;
   doorRight: THREE.Mesh;
   textures: THREE.Texture[];
@@ -274,12 +276,35 @@ export function buildStairAndElevatorHD(
   cabFloorLed.position.set(0, 2.18, hd * 0.92);
   cabGroup.add(cabFloorLed);
 
+  // Interior 5-Floor Elevator Button Panel (1F, 2F, 3F, 4F, RF) mounted inside cab frame
+  const interiorPanel = new THREE.Mesh(
+    new RoundedBoxGeometry(0.11, 0.36, 0.035, 2, 0.008),
+    steelMat
+  );
+  interiorPanel.position.set(hw * 0.78, 1.24, hd * 0.78);
+  interiorPanel.rotation.y = -Math.PI * 0.25;
+  cabGroup.add(interiorPanel);
+
+  const cabFloorButtons: THREE.Mesh[] = [];
+  for (let b = 0; b < FLOOR_ELEVATIONS.length; b++) {
+    const btnMesh = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.016, 0.016, 0.014, 14),
+      new THREE.MeshBasicMaterial({ color: b === 0 ? '#22d3ee' : '#334155' })
+    );
+    btnMesh.rotation.x = Math.PI / 2;
+    btnMesh.position.set(hw * 0.76, 1.12 + b * 0.056, hd * 0.76);
+    btnMesh.rotation.y = -Math.PI * 0.25;
+    cabGroup.add(btnMesh);
+    cabFloorButtons.push(btnMesh);
+  }
+
   coreGroup.add(cabGroup);
   scene.add(coreGroup);
 
   return {
     cabGroup,
     cabFloorLed,
+    cabFloorButtons,
     doorLeft,
     doorRight,
     textures,
