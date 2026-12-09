@@ -1548,16 +1548,15 @@ export function RightSidebar({
         {/* TAB: STAGED SDLC REVIEWS */}
         {tab === 'sdlc' && (
           <div className="space-y-2.5">
-            <div className="rounded-lg border border-violet-500/25 bg-violet-500/10 p-2.5 text-[10px] leading-relaxed text-violet-200">
-              {t.sdlcGateHint}
-            </div>
             {projects.length === 0 && (
               <div className="rounded-lg border border-slate-800 bg-slate-900/50 p-4 text-center text-xs text-slate-400">
                 {t.sdlcEmpty}
               </div>
             )}
             {projects.map((prj) => {
-              const reviews = prj.reviews ?? [];
+              const reviews = (prj.reviews ?? []).filter(
+                (r) => (r.stage as string) !== 'release'
+              );
               const infraLine = [
                 prj.database
                   ? `${t.sdlcDatabase}: ${prj.database.engine} · ${prj.database.name} · ${prj.database.initFile}`

@@ -96,13 +96,6 @@ const SDLC_STAGE_META: Array<{
     titleId: 'Persetujuan QA & Keamanan',
   },
   {
-    stage: 'release',
-    reviewerAgentId: 'cto',
-    reviewerRole: 'executive',
-    titleEn: 'CTO Release Approval',
-    titleId: 'Persetujuan Rilis oleh CTO',
-  },
-  {
     stage: 'deployment',
     reviewerAgentId: 'devops',
     reviewerRole: 'operations',
@@ -118,6 +111,39 @@ const CUSTOMER_TICKET_TEMPLATES = [
   { customer: 'Kinetix Health', subject: 'Audit log pagination latency on 50k rows', severity: 'high' as const },
   { customer: 'BrightWave Media', subject: 'Seat provisioning role permissions guide', severity: 'low' as const },
 ];
+
+function readableLogTextFromJson(raw: string): string {
+  try {
+    const parsed = JSON.parse(raw) as {
+      type?: unknown;
+      text?: unknown;
+      part?: {
+        type?: unknown;
+        text?: unknown;
+        tool?: unknown;
+        toolName?: unknown;
+        state?: { status?: unknown; input?: unknown };
+      };
+    };
+    const part = parsed?.part;
+    if (part?.type === 'text' && typeof part.text === 'string' && part.text.trim()) {
+      return part.text;
+    }
+    if (part && (typeof part.tool === 'string' || typeof part.toolName === 'string' || parsed.type === 'tool_use')) {
+      const toolRaw = part.tool ?? part.toolName;
+      const tool = typeof toolRaw === 'string' ? toolRaw : 'tool';
+      const input = ((part.state?.input ?? {}) as Record<string, unknown>);
+      const detailRaw =
+        input.command ?? input.filePath ?? input.file_path ?? input.pattern ?? input.url ?? input.path;
+      const detail =
+        typeof detailRaw === 'string' ? (detailRaw.split('\n')[0] ?? '').slice(0, 60) : '';
+      const status = typeof part.state?.status === 'string' ? part.state.status : '';
+      return [detail ? `${tool}: ${detail}` : tool, status].filter(Boolean).join(' · ');
+    }
+    if (typeof parsed?.text === 'string' && parsed.text.trim()) return parsed.text;
+  } catch { /* not JSON */ }
+  return '';
+}
 
 export class CompanySimulation {
   private readonly db: CompanyDatabase;
@@ -1135,11 +1161,19 @@ export class CompanySimulation {
     const agent = this.agents.find((a) => a.id === agentId);
     if (!agent) return;
 
+    // Logs must never carry raw JSON: extract readable text from agent
+    // event envelopes, and drop events with no readable content.
+    let text = message;
+    if (message.trim().startsWith('{')) {
+      text = readableLogTextFromJson(message);
+      if (!text) return;
+    }
+
     const entry: AgentWorkLogEntry = {
       id: `log-${randomUUID().slice(0, 8)}`,
       agentId,
       kind,
-      message,
+      message: text,
       timestamp: Date.now(),
     };
     if (!Array.isArray(agent.logs)) agent.logs = [];
@@ -1467,16 +1501,6 @@ export class CompanySimulation {
           `Verifikasi lulus: ${res.testSummary}`
         ),
         'qa'
-      );
-      this.recordSdlcReview(
-        project,
-        'release',
-        'approved',
-        this.txt(
-          'CTO release approval granted after QA & security sign-off.',
-          'Persetujuan rilis CTO diberikan setelah sign-off QA & keamanan.'
-        ),
-        'cto'
       );
     } else {
       this.recordSdlcReview(

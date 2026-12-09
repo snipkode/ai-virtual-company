@@ -83,7 +83,11 @@ function dampFactor(lambda: number, dt: number): number {
   return 1 - Math.exp(-lambda * dt);
 }
 
+const PIXEL_RATIO_STEPS = [2, 1.5, 1.25, 1, 0.75];
+
 export class OfficeScene3D {
+  private frameRateCap = 0;
+  private lastRenderMs = 0;
   private readonly container: HTMLElement;
   private readonly scene = new THREE.Scene();
   private readonly renderer: THREE.WebGLRenderer;
@@ -129,6 +133,9 @@ export class OfficeScene3D {
   private activeCameraId = 'cam-01';
   private quadMode = false;
   private hdMode = false;
+  private pixelRatioLevel = 1;
+  private frameEmaMs = 16.7;
+  private lastQualityCheckMs = 0;
   private roofMode: RoofMode = 'full';
   private atmosphereMode: AtmosphereMode = 'night';
   private simHourUtc = 22;
@@ -214,7 +221,7 @@ export class OfficeScene3D {
 
     const width = Math.max(1, container.clientWidth);
     const height = Math.max(1, container.clientHeight);
-    const dpr = Math.min(window.devicePixelRatio, 2);
+    const dpr = Math.min(window.devicePixelRatio || 1, PIXEL_RATIO_STEPS[this.pixelRatioLevel] ?? 1.5);
 
     this.renderer = new THREE.WebGLRenderer({
       antialias: true,
@@ -832,9 +839,15 @@ export class OfficeScene3D {
     }
   }
 
+  public setFrameRateCap(fps: number): void {
+    this.frameRateCap = fps > 0 ? fps : 0;
+  }
+
   public setHdMode(enabled: boolean): void {
     this.hdMode = enabled;
-    const dpr = enabled ? Math.min(window.devicePixelRatio, 2) : 1;
+    const dpr = enabled
+      ? Math.min(window.devicePixelRatio || 1, PIXEL_RATIO_STEPS[this.pixelRatioLevel] ?? 1.5)
+      : 1;
     this.renderer.setPixelRatio(dpr);
     this.composer.setPixelRatio(dpr);
     this.scene.environmentIntensity = enabled ? 0.52 : 0.25;
@@ -1171,6 +1184,22 @@ export class OfficeScene3D {
     const now = performance.now();
     const dt = Math.min(0.08, (now - this.lastFrameMs) / 1000);
     this.lastFrameMs = now;
+
+    // Adaptive quality: if frames stay slow, step pixel ratio down (never up).
+    this.frameEmaMs = this.frameEmaMs * 0.95 + dt * 1000 * 0.05;
+    if (now - this.lastQualityCheckMs > 2000) {
+      this.lastQualityCheckMs = now;
+      if (this.frameEmaMs > 26 && this.pixelRatioLevel < PIXEL_RATIO_STEPS.length - 1) {
+        this.pixelRatioLevel += 1;
+        const ratio = Math.min(
+          window.devicePixelRatio || 1,
+          PIXEL_RATIO_STEPS[this.pixelRatioLevel] ?? 1
+        );
+        this.renderer.setPixelRatio(ratio);
+        this.composer.setPixelRatio(ratio);
+        this.handleResize();
+      }
+    }
 
     // Blink server & CCTV LEDs authentically
     const blinkOn = Math.floor(now / 550) % 2 === 0;
@@ -2266,6 +2295,11 @@ export class OfficeScene3D {
 
     this.spatialAudio.updateListener(this.primaryCamera.position);
 
+    if (this.frameRateCap > 0) {
+      if (now - this.lastRenderMs < 1000 / this.frameRateCap) return;
+      this.lastRenderMs = now;
+    }
+
     const w = this.container.clientWidth;
     const h = this.container.clientHeight;
 
@@ -2331,6 +2365,9 @@ export class OfficeScene3D {
     this.composer.dispose();
     this.controls.dispose();
     this.renderer.dispose();
+    // Release the GL context explicitly so repeated 2D↔3D switches do not
+    // exhaust the browser's WebGL context limit (black screen on recreate).
+    this.renderer.forceContextLoss();
     if (this.renderer.domElement.parentNode === this.container) {
       this.container.removeChild(this.renderer.domElement);
     }

@@ -273,7 +273,7 @@ export function createBoardroomScreenTexture(anisotropy: number): THREE.CanvasTe
 
   ctx.fillStyle = '#38bdf8';
   ctx.font = 'bold 26px monospace';
-  ctx.fillText('AI VIRTUAL COMPANY // EXECUTIVE TELEMETRY', 32, 42);
+  ctx.fillText('CO PILOT BISNIS // EXECUTIVE TELEMETRY', 32, 42);
 
   ctx.fillStyle = '#10b981';
   ctx.beginPath();

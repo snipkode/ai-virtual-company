@@ -158,9 +158,7 @@ test('new directive: Agent Code build auto-executes directly (no planner, no aut
       await new Promise((r) => setTimeout(r, 100));
     }
     assert.ok(qaDecision === 'approved' || qaDecision === 'rejected', `qa_security tracked: ${qaDecision}`);
-    if (qaDecision === 'approved') {
-      assert.equal(reviewOf('release'), 'approved');
-    }
+    assert.equal(reviewOf('release'), undefined);
 
     // QA keeps failing on the minimal fake project: bounded auto-fix retries
     // run, then the flow stops and escalates for manual intervention.

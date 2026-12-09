@@ -27,6 +27,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { formatAgentLabel } from '../../../shared/roster';
+import { Office2DView } from './Office2DView';
 import type {
   AgentRuntimeState,
   AgentWorkLogEntry,
@@ -53,6 +54,67 @@ interface CctvMonitorPanelProps {
 }
 
 type VisionFilter = 'rgb' | 'night' | 'thermal';
+
+function readableLogMessage(message: string): string {
+  const trimmed = message.trim();
+  if (!trimmed.startsWith('{')) return message;
+  try {
+    const parsed = JSON.parse(trimmed) as {
+      type?: unknown;
+      text?: unknown;
+      part?: {
+        type?: unknown;
+        text?: unknown;
+        tool?: unknown;
+        toolName?: unknown;
+        state?: { status?: unknown; input?: unknown };
+      };
+    };
+    const part = parsed?.part;
+    if (part?.type === 'text' && typeof part.text === 'string' && part.text.trim()) {
+      return part.text;
+    }
+    if (
+      part &&
+      (typeof part.tool === 'string' ||
+        typeof part.toolName === 'string' ||
+        parsed.type === 'tool_use')
+    ) {
+      const toolRaw = part.tool ?? part.toolName;
+      const tool = typeof toolRaw === 'string' ? toolRaw : 'tool';
+      const input = ((part.state?.input ?? {}) as Record<string, unknown>);
+      const detailRaw =
+        input.command ??
+        input.filePath ??
+        input.file_path ??
+        input.pattern ??
+        input.url ??
+        input.path;
+      const detail =
+        typeof detailRaw === 'string' ? (detailRaw.split('\n')[0] ?? '').slice(0, 48) : '';
+      const status = typeof part.state?.status === 'string' ? part.state.status : '';
+      return [detail ? `${tool}: ${detail}` : tool, status].filter(Boolean).join(' · ');
+    }
+    if (typeof parsed?.text === 'string' && parsed.text.trim()) return parsed.text;
+  } catch { /* not JSON */ }
+  return '';
+}
+
+type RenderMode = '3d' | '2d';
+
+function detectDefaultRenderMode(): RenderMode {
+  try {
+    const nav = navigator as Navigator & { deviceMemory?: number };
+    const smallCoarse =
+      window.matchMedia('(max-width: 640px)').matches &&
+      window.matchMedia('(pointer: coarse)').matches;
+    const lowMemory = (nav.deviceMemory ?? 8) <= 2;
+    const lowCpu = (nav.hardwareConcurrency ?? 8) <= 2;
+    return smallCoarse || lowMemory || lowCpu ? '2d' : '3d';
+  } catch {
+    return '3d';
+  }
+}
 
 export function CctvMonitorPanel({
   cameras,
@@ -88,6 +150,39 @@ export function CctvMonitorPanel({
   const [followMode, setFollowMode] = useState<EmployeeFollowMode>('off');
   const [showHelpModal, setShowHelpModal] = useState(false);
   const [cameraMenuOpen, setCameraMenuOpen] = useState(false);
+  const [renderMode, setRenderMode] = useState<RenderMode>(() => {
+    try {
+      const saved = localStorage.getItem('avc_render_mode');
+      if (saved === '2d' || saved === '3d') return saved;
+    } catch { /* storage unavailable */ }
+    return detectDefaultRenderMode();
+  });
+  const applyRenderMode = (mode: RenderMode) => {
+    setRenderMode(mode);
+    try {
+      localStorage.setItem('avc_render_mode', mode);
+    } catch { /* ignore */ }
+    if (mode === '2d') {
+      setQuadMode(false);
+      setGhostMode(false);
+      setFollowMode('off');
+    }
+  };
+  const [fpsCap, setFpsCap] = useState<number>(() => {
+    try {
+      const saved = Number(localStorage.getItem('avc_fps_cap') ?? 0);
+      return saved === 15 || saved === 30 ? saved : 0;
+    } catch {
+      return 0;
+    }
+  });
+  const applyFpsCap = (fps: number) => {
+    setFpsCap(fps);
+    try {
+      localStorage.setItem('avc_fps_cap', String(fps));
+    } catch { /* ignore */ }
+    sceneRef.current?.setFrameRateCap(fps);
+  };
 
   useEffect(() => {
     if (!cameraMenuOpen && !logsMenuOpen && !controlsOpen) return;
@@ -103,7 +198,8 @@ export function CctvMonitorPanel({
   }, [cameraMenuOpen, logsMenuOpen, controlsOpen]);
 
   useEffect(() => {
-    if (!mountRef.current) return;
+    if (renderMode !== '3d' || !mountRef.current) return;
+    setSceneReady(false);
     let disposed = false;
     let engine: OfficeScene3D | null = null;
 
@@ -124,6 +220,7 @@ export function CctvMonitorPanel({
         },
       });
       sceneRef.current = engine;
+      engine.setFrameRateCap(fpsCap);
       engine.syncAgents(latestAgentsRef.current);
       setSceneReady(true);
     });
@@ -133,7 +230,11 @@ export function CctvMonitorPanel({
       engine?.dispose();
       sceneRef.current = null;
     };
-  }, [onSelectAgent]);
+  }, [onSelectAgent, renderMode]);
+
+  useEffect(() => {
+    sceneRef.current?.setFrameRateCap(fpsCap);
+  }, [fpsCap]);
 
   useEffect(() => {
     sceneRef.current?.syncAgents(agents);
@@ -243,7 +344,15 @@ export function CctvMonitorPanel({
 
   return (
     <div className="relative flex-1 overflow-hidden bg-slate-950 select-none">
-      {/* 3D WebGL Canvas Mount */}
+      {/* 3D WebGL Canvas Mount / 2D floor-plan fallback */}
+      {renderMode === '2d' ? (
+        <Office2DView
+          agents={agents}
+          selectedAgentId={selectedAgentId}
+          activeZone={activePreset?.zone ?? null}
+          onSelectAgent={onSelectAgent}
+        />
+      ) : (
       <div
         ref={mountRef}
         className={`h-full w-full ${
@@ -254,19 +363,20 @@ export function CctvMonitorPanel({
               : ''
         }`}
       />
-      {!sceneReady && (
+      )}
+      {renderMode === '3d' && !sceneReady && (
         <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-slate-950/90 font-mono text-xs text-cyan-300">
           Initializing 3D WebGL Office Scene...
         </div>
       )}
 
       {/* CRT Scanline + Vignette Security Overlay */}
-      {scanlines && (
+      {renderMode === '3d' && scanlines && (
         <div className="cctv-scanlines cctv-vignette pointer-events-none absolute inset-0 z-10" />
       )}
 
       {/* Quad-Cam 2x2 Matrix Grid Dividers & Corner Labels */}
-      {quadMode && (
+      {renderMode === '3d' && quadMode && (
         <div className="pointer-events-none absolute inset-0 z-20 grid grid-cols-2 grid-rows-2">
           {cameras.slice(1, 5).map((cam) => (
             <div
@@ -338,20 +448,62 @@ export function CctvMonitorPanel({
         }}
         title={t.settingsBtn}
         aria-expanded={controlsOpen}
-        className={`absolute right-2.5 top-2.5 z-30 flex h-11 min-w-11 cursor-pointer flex-col items-center justify-center gap-0.5 rounded-2xl border px-1.5 shadow-2xl backdrop-blur-xl transition active:scale-95 ${
+        className={`absolute right-0 top-1/2 z-30 flex -translate-y-1/2 cursor-pointer flex-col items-center justify-center gap-1.5 rounded-l-xl border border-r-0 px-1.5 py-3 shadow-2xl backdrop-blur-xl transition ${
           controlsOpen
             ? 'border-cyan-400/50 bg-cyan-400 text-slate-950 shadow-cyan-400/30'
             : 'border-white/15 bg-slate-950/75 text-cyan-200 hover:bg-white/10'
         }`}
       >
-        <SlidersHorizontal className="h-4 w-4" />
-        <span className="whitespace-nowrap font-mono text-[8px] font-bold leading-none">{t.settingsBtn}</span>
+        <SlidersHorizontal className="h-4 w-4 shrink-0" />
+        <span className="[writing-mode:vertical-rl] whitespace-nowrap font-mono text-[9px] font-bold uppercase leading-none tracking-widest">
+          {t.settingsBtn}
+        </span>
       </button>
       {controlsOpen && (
-      <div className="absolute right-2.5 top-16 z-30 flex max-h-[calc(100dvh-6rem)] w-60 max-w-[calc(100%-1.25rem)] flex-col gap-1 overflow-y-auto rounded-2xl border border-white/10 bg-slate-950/90 p-1.5 shadow-2xl backdrop-blur-xl">
+      <div className="absolute right-11 top-1/2 z-30 flex max-h-[calc(100dvh-3rem)] w-60 max-w-[calc(100%-3.25rem)] -translate-y-1/2 flex-col gap-1 overflow-y-auto rounded-2xl border border-white/10 bg-slate-950/90 p-1.5 shadow-2xl backdrop-blur-xl">
+        <div className="flex gap-1 rounded-lg border border-white/10 bg-white/[0.04] p-0.5 text-[10px] font-bold">
+          {(['3d', '2d'] as const).map((mode) => (
+            <button
+              key={mode}
+              type="button"
+              onClick={() => applyRenderMode(mode)}
+              className={`flex-1 cursor-pointer rounded-md px-2 py-1 transition ${
+                renderMode === mode
+                  ? 'bg-cyan-400 text-slate-950'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              {mode.toUpperCase()}
+            </button>
+          ))}
+        </div>
+        <div className="flex items-center gap-1 rounded-lg border border-white/10 bg-white/[0.04] p-0.5 text-[10px] font-bold">
+          <span className="px-1.5 font-mono text-slate-500">FPS</span>
+          {(
+            [
+              { label: 'Auto', value: 0 },
+              { label: '30', value: 30 },
+              { label: '15', value: 15 },
+            ] as const
+          ).map((opt) => (
+            <button
+              key={opt.label}
+              type="button"
+              onClick={() => applyFpsCap(opt.value)}
+              className={`flex-1 cursor-pointer rounded-md px-2 py-1 transition ${
+                fpsCap === opt.value
+                  ? 'bg-cyan-400 text-slate-950'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
+        <div className="grid grid-cols-2 gap-1">
         <button
           onClick={handleToggleGhostMode}
-          className={`flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-[11px] font-semibold transition active:scale-95 cursor-pointer ${
+          className={`flex flex-col items-center justify-center gap-1 rounded-xl px-1 py-2 text-center text-[11px] font-semibold transition active:scale-95 cursor-pointer ${
             ghostMode
               ? 'bg-cyan-400 text-slate-950 shadow-sm shadow-cyan-400/40'
               : 'text-cyan-300 hover:bg-white/10'
@@ -366,7 +518,7 @@ export function CctvMonitorPanel({
 
         <button
           onClick={handleToggleQuad}
-          className={`flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-[11px] font-medium transition active:scale-95 cursor-pointer ${
+          className={`flex flex-col items-center justify-center gap-1 rounded-xl px-1 py-2 text-center text-[11px] font-medium transition active:scale-95 cursor-pointer ${
             quadMode
               ? 'bg-cyan-500/25 text-cyan-200'
               : 'text-slate-300 hover:bg-white/10'
@@ -401,7 +553,7 @@ export function CctvMonitorPanel({
             </button>
             <button
               onClick={handleCycleFollowMode}
-              className={`flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-[11px] font-medium transition active:scale-95 cursor-pointer ${
+              className={`flex flex-col items-center justify-center gap-1 rounded-xl px-1 py-2 text-center text-[11px] font-medium transition active:scale-95 cursor-pointer ${
                 followMode !== 'off'
                   ? 'bg-amber-500/25 text-amber-200'
                   : 'text-slate-300 hover:bg-white/10'
@@ -428,7 +580,7 @@ export function CctvMonitorPanel({
               prev === 'rgb' ? 'night' : prev === 'night' ? 'thermal' : 'rgb'
             )
           }
-          className={`flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-[11px] font-medium transition active:scale-95 cursor-pointer ${
+          className={`flex flex-col items-center justify-center gap-1 rounded-xl px-1 py-2 text-center text-[11px] font-medium transition active:scale-95 cursor-pointer ${
             visionFilter !== 'rgb'
               ? 'bg-emerald-500/25 text-emerald-200'
               : 'text-slate-300 hover:bg-white/10'
@@ -451,7 +603,7 @@ export function CctvMonitorPanel({
 
         <button
           onClick={handleCycleRoofMode}
-          className={`flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-[11px] font-semibold transition active:scale-95 cursor-pointer ${
+          className={`flex flex-col items-center justify-center gap-1 rounded-xl px-1 py-2 text-center text-[11px] font-semibold transition active:scale-95 cursor-pointer ${
             roofMode === 'full'
               ? 'bg-indigo-500/25 text-indigo-200'
               : roofMode === 'glass'
@@ -472,7 +624,7 @@ export function CctvMonitorPanel({
 
         <button
           onClick={handleCycleAtmosMode}
-          className={`flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-[11px] font-semibold transition active:scale-95 cursor-pointer ${
+          className={`flex flex-col items-center justify-center gap-1 rounded-xl px-1 py-2 text-center text-[11px] font-semibold transition active:scale-95 cursor-pointer ${
             atmosMode === 'day'
               ? 'bg-sky-400/25 text-sky-200'
               : atmosMode === 'sunset'
@@ -505,7 +657,7 @@ export function CctvMonitorPanel({
 
         <button
           onClick={handleToggleAudio}
-          className={`flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-[11px] font-medium transition active:scale-95 cursor-pointer ${
+          className={`flex flex-col items-center justify-center gap-1 rounded-xl px-1 py-2 text-center text-[11px] font-medium transition active:scale-95 cursor-pointer ${
             audioOn
               ? 'bg-emerald-500/25 text-emerald-200'
               : 'text-slate-400 hover:bg-white/10'
@@ -518,7 +670,7 @@ export function CctvMonitorPanel({
 
         <button
           onClick={handleToggleHd}
-          className={`flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-[11px] font-semibold transition active:scale-95 cursor-pointer ${
+          className={`flex flex-col items-center justify-center gap-1 rounded-xl px-1 py-2 text-center text-[11px] font-semibold transition active:scale-95 cursor-pointer ${
             hdMode
               ? 'bg-sky-500/25 text-sky-200'
               : 'text-slate-400 hover:bg-white/10'
@@ -531,7 +683,7 @@ export function CctvMonitorPanel({
 
         <button
           onClick={() => setScanlines((s) => !s)}
-          className={`flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-[11px] font-medium transition active:scale-95 cursor-pointer ${
+          className={`flex flex-col items-center justify-center gap-1 rounded-xl px-1 py-2 text-center text-[11px] font-medium transition active:scale-95 cursor-pointer ${
             scanlines
               ? 'bg-white/10 text-cyan-300'
               : 'text-slate-400 hover:bg-white/10'
@@ -542,21 +694,22 @@ export function CctvMonitorPanel({
           <span className="inline">{t.crtBtn}</span>
         </button>
 
-        <div className="my-0.5 h-px w-full shrink-0 bg-white/10" />
+        <div className="col-span-2 my-0.5 h-px w-full shrink-0 bg-white/10" />
 
         <button
           onClick={() => setShowHelpModal(true)}
-          className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-[11px] font-medium text-cyan-300 hover:bg-white/10 transition active:scale-95 cursor-pointer"
+          className="flex flex-col items-center justify-center gap-1 rounded-xl px-1 py-2 text-center text-[11px] font-medium text-cyan-300 hover:bg-white/10 transition active:scale-95 cursor-pointer"
           title={t.helpBtn}
         >
           <HelpCircle className="h-3.5 w-3.5" />
           <span className="inline">{t.helpBtn}</span>
         </button>
+        </div>
       </div>
       )}
 
       {/* GTA-Style Ghost Observer Walk HUD */}
-      {ghostMode && (
+      {renderMode === '3d' && ghostMode && (
         <div className="pointer-events-auto absolute bottom-14 left-2.5 z-30 flex max-w-[calc(100%-1.25rem)] items-center gap-2.5 overflow-x-auto rounded-2xl border border-cyan-400/35 bg-slate-950/80 px-2.5 py-2 shadow-xl backdrop-blur-xl">
           <div className="grid grid-cols-3 gap-1">
             <div />
@@ -744,11 +897,13 @@ export function CctvMonitorPanel({
             </span>
           </div>
           <div className="min-h-0 flex-1 space-y-1 overflow-y-auto p-1.5 font-mono text-[10px]">
-            {liveLogs.length === 0 ? (
+            {liveLogs.filter((e) => readableLogMessage(e.message).trim()).length === 0 ? (
               <div className="px-2 py-3 text-center text-slate-500">—</div>
             ) : (
               liveLogs
                 .slice(-30)
+                .map((entry) => ({ ...entry, message: readableLogMessage(entry.message) }))
+                .filter((entry) => entry.message.trim())
                 .reverse()
                 .map((entry) => {
                   const ag = agents.find((a) => a.id === entry.agentId);

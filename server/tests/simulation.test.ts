@@ -48,7 +48,7 @@ test('CompanySimulation records directives and plans them for Agent Code (no aut
 
     const project = afterDirective.projects[0];
     assert.ok(project);
-    assert.equal(project.reviews?.length, 8);
+    assert.equal(project.reviews?.length, 7);
     assert.equal(
       project.reviews?.find((r) => r.stage === 'board_approval')?.decision,
       'approved'
@@ -71,6 +71,21 @@ test('CompanySimulation records directives and plans them for Agent Code (no aut
     assert.equal((sim as unknown as { planDirective?: unknown }).planDirective, undefined);
     const comms = sim.getMessagesPage({ limit: 10 });
     assert.ok(!comms.messages.some((m) => m.content.includes('Brain Planner')));
+
+    // Agent logs never carry raw JSON: tool events become readable summaries,
+    // contentless JSON events are dropped entirely.
+    const codeTask = { agent: 'build' } as unknown as Parameters<
+      CompanySimulation['appendAgentCodeLog']
+    >[0];
+    sim.appendAgentCodeLog(
+      codeTask,
+      '{"type":"tool_use","part":{"partID":"t9","toolName":"bash","state":{"status":"completed","input":{"command":"npm test"}}}}'
+    );
+    const beforeNoise = sim.getSnapshot().agents.find((a) => a.id === 'cto')?.logs?.length ?? 0;
+    sim.appendAgentCodeLog(codeTask, '{"type":"step_start","part":{}}');
+    const ctoLogs = sim.getSnapshot().agents.find((a) => a.id === 'cto')?.logs ?? [];
+    assert.equal(ctoLogs.length, beforeNoise);
+    assert.equal(ctoLogs[ctoLogs.length - 1]?.message, 'bash: npm test · completed');
 
     // Test direct employee chat in offline autopilot mode, active currency, and real-time work logs
     const chatRes = await sim.chatWithAgent('ceo', 'What is our current status?');

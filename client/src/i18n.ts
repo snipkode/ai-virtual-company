@@ -107,7 +107,6 @@ export interface UiTranslations {
   sdlcPending: string;
   sdlcApproved: string;
   sdlcRejected: string;
-  sdlcGateHint: string;
   sdlcStageLabels: Record<SdlcStageId, string>;
   companyDirectives: string;
   taskPipeline: string;
@@ -263,7 +262,7 @@ export interface UiTranslations {
 
 export const TRANSLATIONS: Record<LanguageCode, UiTranslations> = {
   en: {
-    appTitle: 'AI VIRTUAL COMPANY',
+    appTitle: 'CO PILOT BISNIS',
     appSubtitle: 'Full Autopilot Operations · 25 Autonomous AI Employees',
     cctvLive: 'CCTV LIVE',
     reconnecting: 'RECONNECTING',
@@ -360,8 +359,6 @@ export const TRANSLATIONS: Record<LanguageCode, UiTranslations> = {
     sdlcPending: 'Pending',
     sdlcApproved: 'Approved',
     sdlcRejected: 'Rejected',
-    sdlcGateHint:
-      'Stage gates flow from Board → CTO → CPO → Tech Lead → QA/Security → Release → DevOps. Final deployment stays blocked by the Board gate.',
     sdlcStageLabels: {
       board_approval: 'Board Approval',
       architecture: 'Architecture',
@@ -369,7 +366,6 @@ export const TRANSLATIONS: Record<LanguageCode, UiTranslations> = {
       implementation: 'Implementation',
       code_review: 'Code Review',
       qa_security: 'QA & Security',
-      release: 'Release',
       deployment: 'Deployment',
     },
     companyDirectives: 'Company Directives',
@@ -495,7 +491,7 @@ export const TRANSLATIONS: Record<LanguageCode, UiTranslations> = {
     allProjectFilesLabel: 'Whole Project (Auto)',
     roleBoardAdmin: 'Board Admin',
     roleClientPortal: 'Client Portal',
-    loginTitle: 'AI Virtual Company Portal Access',
+    loginTitle: 'Co Pilot Bisnis Portal Access',
     loginSubtitle: 'Sign in with your Board Admin or Client Portal token.',
     loginTokenLabel: 'Access Token',
     loginBtn: 'Sign In',
@@ -577,7 +573,7 @@ export const TRANSLATIONS: Record<LanguageCode, UiTranslations> = {
     helpCloseBtn: 'Got It',
   },
   id: {
-    appTitle: 'PERUSAHAAN VIRTUAL AI',
+    appTitle: 'CO PILOT BISNIS',
     appSubtitle: 'Operasional Autopilot Penuh · 25 Karyawan AI Otonom',
     cctvLive: 'CCTV AKTIF',
     reconnecting: 'MENYAMBUNG...',
@@ -625,7 +621,7 @@ export const TRANSLATIONS: Record<LanguageCode, UiTranslations> = {
     legacyTasksBtn: 'Tugas simulasi lama',
     liveLlm: 'LLM Aktif',
     offlineRules: 'AI Lokal · Offline',
-    resetTooltip: 'Reset Status Perusahaan Virtual',
+    resetTooltip: 'Reset Status Co Pilot Bisnis',
     loadingTelemetry: 'MENYIAPKAN PENGAWASAN CCTV & TELEMETRI KARYAWAN AI...',
 
     quadMatrixHud: 'MATRIKS QUAD // 4-KAMERA LANGSUNG',
@@ -674,8 +670,6 @@ export const TRANSLATIONS: Record<LanguageCode, UiTranslations> = {
     sdlcPending: 'Menunggu',
     sdlcApproved: 'Disetujui',
     sdlcRejected: 'Ditolak',
-    sdlcGateHint:
-      'Gate tahap mengalir dari Dewan → CTO → CPO → Tech Lead → QA/Keamanan → Rilis → DevOps. Deploy final tetap diblokir oleh gate Dewan.',
     sdlcStageLabels: {
       board_approval: 'Persetujuan Dewan',
       architecture: 'Arsitektur',
@@ -683,7 +677,6 @@ export const TRANSLATIONS: Record<LanguageCode, UiTranslations> = {
       implementation: 'Implementasi',
       code_review: 'Code Review',
       qa_security: 'QA & Keamanan',
-      release: 'Rilis',
       deployment: 'Deploy',
     },
     companyDirectives: 'Arahan Perusahaan',
@@ -809,7 +802,7 @@ export const TRANSLATIONS: Record<LanguageCode, UiTranslations> = {
     allProjectFilesLabel: 'Seluruh Proyek (Otomatis)',
     roleBoardAdmin: 'Board Admin',
     roleClientPortal: 'Portal Klien',
-    loginTitle: 'Akses Portal Perusahaan Virtual AI',
+    loginTitle: 'Akses Portal Co Pilot Bisnis',
     loginSubtitle: 'Masuk dengan token Board Admin atau token Portal Klien.',
     loginTokenLabel: 'Token Akses',
     loginBtn: 'Masuk Portal',

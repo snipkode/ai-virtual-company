@@ -1,4 +1,4 @@
-# AI Virtual Company — Full Autopilot & 3D CCTV Surveillance System
+# Co Pilot Bisnis — Full Autopilot & 3D CCTV Surveillance System
 
 A production-ready full-stack autonomous AI company simulation with a **3D Offline Office CCTV POV** built on **React 19, Three.js, TypeScript, Tailwind CSS, Express, WebSockets, and Node.js built-in SQLite (`node:sqlite`)**.
 

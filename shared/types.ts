@@ -385,7 +385,6 @@ export type SdlcStageId =
   | 'implementation'
   | 'code_review'
   | 'qa_security'
-  | 'release'
   | 'deployment';
 
 export type SdlcDecision = 'pending' | 'approved' | 'rejected';

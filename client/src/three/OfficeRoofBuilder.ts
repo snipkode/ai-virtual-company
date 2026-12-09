@@ -167,7 +167,7 @@ function createHqSignTexture(anisotropy: number): THREE.CanvasTexture {
   ctx.font = 'bold 54px Inter, sans-serif';
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
-  ctx.fillText('AI VIRTUAL COMPANY', 124, 78);
+  ctx.fillText('CO PILOT BISNIS', 124, 78);
 
   ctx.fillStyle = '#7dd3fc';
   ctx.font = 'bold 26px monospace';
