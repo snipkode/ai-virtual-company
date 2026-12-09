@@ -56,6 +56,7 @@ export function buildUpperFloorsHD(
     color: '#7dd3fc',
     transparent: true,
     opacity: 0.19,
+    depthWrite: false,
     roughness: 0.06,
     metalness: 0.15,
     clearcoat: 1.0,

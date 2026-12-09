@@ -128,7 +128,7 @@ export class OfficeScene3D {
 
   private activeCameraId = 'cam-01';
   private quadMode = false;
-  private hdMode = true;
+  private hdMode = false;
   private roofMode: RoofMode = 'full';
   private atmosphereMode: AtmosphereMode = 'night';
   private simHourUtc = 22;

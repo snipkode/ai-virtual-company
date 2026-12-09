@@ -100,7 +100,7 @@ export const ACTIVITY_COLORS: Record<AgentActivityState, number> = {
 export function createBadgeSpriteHD(title: string, accentColor: string): THREE.Sprite {
   const texture = createBadgeTexture(title, accentColor);
   const sprite = new THREE.Sprite(
-    new THREE.SpriteMaterial({ map: texture, transparent: true, depthTest: false })
+    new THREE.SpriteMaterial({ map: texture, transparent: true, depthTest: true })
   );
   sprite.scale.set(2.05, 0.41, 1);
   return sprite;

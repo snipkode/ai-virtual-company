@@ -49,6 +49,8 @@ export interface UiTranslations {
   agentLiveLog: string;
   detailsShowBtn: string;
   detailsHideBtn: string;
+  cameraMenuTitle: string;
+  settingsBtn: string;
   liveLlm: string;
   offlineRules: string;
   resetTooltip: string;
@@ -297,6 +299,8 @@ export const TRANSLATIONS: Record<LanguageCode, UiTranslations> = {
     agentLiveLog: 'Live output',
     detailsShowBtn: 'Details',
     detailsHideBtn: 'Hide details',
+    cameraMenuTitle: 'CCTV Camera',
+    settingsBtn: 'Settings',
     liveLlm: 'Live LLM',
     offlineRules: 'Offline Rules',
     resetTooltip: 'Reset Virtual Company State',
@@ -605,6 +609,8 @@ export const TRANSLATIONS: Record<LanguageCode, UiTranslations> = {
     agentLiveLog: 'Output langsung',
     detailsShowBtn: 'Detail',
     detailsHideBtn: 'Sembunyikan detail',
+    cameraMenuTitle: 'Kamera CCTV',
+    settingsBtn: 'Pengaturan',
     liveLlm: 'LLM Aktif',
     offlineRules: 'Aturan Offline',
     resetTooltip: 'Reset Status Perusahaan Virtual',

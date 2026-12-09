@@ -5,6 +5,7 @@ import {
   ArrowUp,
   Building2,
   Camera,
+  Check,
   ChevronsUp,
   Clock,
   Crosshair,
@@ -14,8 +15,8 @@ import {
   HelpCircle,
   Laptop,
   Moon,
-  RotateCcw,
   ScanLine,
+  SlidersHorizontal,
   Sparkles,
   Sun,
   Sunset,
@@ -77,14 +78,29 @@ export function CctvMonitorPanel({
   const [ghostRiding, setGhostRiding] = useState<boolean>(false);
   const [ghostZone, setGhostZone] = useState<string>('CENTRAL CORRIDOR');
   const [visionFilter, setVisionFilter] = useState<VisionFilter>('rgb');
-  const [scanlines, setScanlines] = useState(true);
-  const [hdMode, setHdMode] = useState(true);
+  const [scanlines, setScanlines] = useState(false);
+  const [hdMode, setHdMode] = useState(false);
   const [roofMode, setRoofMode] = useState<RoofMode>('full');
   const [atmosMode, setAtmosMode] = useState<AtmosphereMode>('night');
   const [audioOn, setAudioOn] = useState(false);
-  const [showLiveLogs, setShowLiveLogs] = useState(true);
+  const [logsMenuOpen, setLogsMenuOpen] = useState(false);
+  const [controlsOpen, setControlsOpen] = useState(false);
   const [followMode, setFollowMode] = useState<EmployeeFollowMode>('off');
   const [showHelpModal, setShowHelpModal] = useState(false);
+  const [cameraMenuOpen, setCameraMenuOpen] = useState(false);
+
+  useEffect(() => {
+    if (!cameraMenuOpen && !logsMenuOpen && !controlsOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setCameraMenuOpen(false);
+        setLogsMenuOpen(false);
+        setControlsOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [cameraMenuOpen, logsMenuOpen, controlsOpen]);
 
   useEffect(() => {
     if (!mountRef.current) return;
@@ -215,11 +231,6 @@ export function CctvMonitorPanel({
     sceneRef.current?.setAudioEnabled(next);
   };
 
-  const handleResetCam = () => {
-    const current = cameras.find((c) => c.id === activeCamId) ?? cameras[0];
-    if (current) handleSelectCamera(current);
-  };
-
   const activePreset = cameras.find((c) => c.id === activeCamId) ?? cameras[0];
   const walkingCount = agents.filter((a) => a.activity === 'walking').length;
   const workingCount = agents.filter(
@@ -272,7 +283,7 @@ export function CctvMonitorPanel({
       )}
 
       {/* Top-Left CCTV Telemetry Overlay */}
-      <div className="pointer-events-none absolute left-2.5 top-2.5 z-30 flex flex-col gap-1">
+      <div className="pointer-events-none absolute left-2.5 top-2.5 z-30 flex max-w-[calc(100%-4rem)] flex-col gap-1">
         <div className="flex items-center gap-1.5 rounded-xl border border-white/10 bg-slate-950/75 px-2 py-1 backdrop-blur-xl shadow-lg">
           <span className="inline-flex items-center gap-1 font-mono text-[10px] font-bold text-red-400">
             <span className="h-2 w-2 rounded-full bg-red-500 animate-pulse" />
@@ -289,12 +300,12 @@ export function CctvMonitorPanel({
                 : activePreset?.code ?? 'CAM-01'}
           </span>
           {!ghostMode && !quadMode && activePreset?.label && (
-            <span className="hidden xl:inline font-mono text-[10px] text-cyan-300/80">
+            <span className="inline font-mono text-[10px] text-cyan-300/80">
               // {activePreset.label}
             </span>
           )}
-          <span className="hidden xl:inline text-white/15">|</span>
-          <span className="hidden xl:inline font-mono text-[11px] text-slate-300">
+          <span className="inline text-white/15">|</span>
+          <span className="inline font-mono text-[11px] text-slate-300">
             {formattedClock} UTC
           </span>
         </div>
@@ -317,11 +328,30 @@ export function CctvMonitorPanel({
         </div>
       </div>
 
-      {/* Top-Right Apple Control Center Capsule */}
-      <div className="absolute right-2.5 top-2.5 z-30 flex max-w-[calc(100%-145px)] items-center gap-0.5 overflow-x-auto rounded-2xl border border-white/10 bg-slate-950/75 p-1 shadow-xl backdrop-blur-xl">
+      {/* Floating scene-controls button + expandable popup panel (default collapsed) */}
+      <button
+        type="button"
+        onClick={() => {
+          setControlsOpen((v) => !v);
+          setCameraMenuOpen(false);
+          setLogsMenuOpen(false);
+        }}
+        title={t.settingsBtn}
+        aria-expanded={controlsOpen}
+        className={`absolute right-2.5 top-2.5 z-30 flex h-11 min-w-11 cursor-pointer flex-col items-center justify-center gap-0.5 rounded-2xl border px-1.5 shadow-2xl backdrop-blur-xl transition active:scale-95 ${
+          controlsOpen
+            ? 'border-cyan-400/50 bg-cyan-400 text-slate-950 shadow-cyan-400/30'
+            : 'border-white/15 bg-slate-950/75 text-cyan-200 hover:bg-white/10'
+        }`}
+      >
+        <SlidersHorizontal className="h-4 w-4" />
+        <span className="whitespace-nowrap font-mono text-[8px] font-bold leading-none">{t.settingsBtn}</span>
+      </button>
+      {controlsOpen && (
+      <div className="absolute right-2.5 top-16 z-30 flex max-h-[calc(100dvh-6rem)] w-60 max-w-[calc(100%-1.25rem)] flex-col gap-1 overflow-y-auto rounded-2xl border border-white/10 bg-slate-950/90 p-1.5 shadow-2xl backdrop-blur-xl">
         <button
           onClick={handleToggleGhostMode}
-          className={`inline-flex shrink-0 items-center gap-1 rounded-xl px-1.5 xl:px-2 py-1 text-[11px] font-semibold transition active:scale-95 cursor-pointer ${
+          className={`flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-[11px] font-semibold transition active:scale-95 cursor-pointer ${
             ghostMode
               ? 'bg-cyan-400 text-slate-950 shadow-sm shadow-cyan-400/40'
               : 'text-cyan-300 hover:bg-white/10'
@@ -329,14 +359,14 @@ export function CctvMonitorPanel({
           title={t.ghostControlsHint}
         >
           <Ghost className="h-3.5 w-3.5" />
-          <span className="hidden xl:inline">
+          <span className="inline">
             {ghostMode ? t.ghostModeActive : t.ghostModeBtn}
           </span>
         </button>
 
         <button
           onClick={handleToggleQuad}
-          className={`inline-flex shrink-0 items-center gap-1 rounded-xl px-1.5 xl:px-2 py-1 text-[11px] font-medium transition active:scale-95 cursor-pointer ${
+          className={`flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-[11px] font-medium transition active:scale-95 cursor-pointer ${
             quadMode
               ? 'bg-cyan-500/25 text-cyan-200'
               : 'text-slate-300 hover:bg-white/10'
@@ -344,7 +374,7 @@ export function CctvMonitorPanel({
           title="Toggle 2x2 Quad CCTV Matrix"
         >
           <Grid2x2 className="h-3.5 w-3.5" />
-          <span className="hidden xl:inline">{t.quadBtn}</span>
+          <span className="inline">{t.quadBtn}</span>
         </button>
 
         {selectedAgentId && (
@@ -359,7 +389,7 @@ export function CctvMonitorPanel({
               title={t.focusLaptop3dBtn}
             >
               <Laptop className="h-3.5 w-3.5" />
-              <span className="hidden xl:inline">{t.focusLaptop3dBtn}</span>
+              <span className="inline">{t.focusLaptop3dBtn}</span>
             </button>
             <button
               onClick={() => sceneRef.current?.triggerAgentJump(selectedAgentId)}
@@ -367,11 +397,11 @@ export function CctvMonitorPanel({
               title={`${t.agentJumpBtn} (Space)`}
             >
               <ChevronsUp className="h-3.5 w-3.5" />
-              <span className="hidden xl:inline">{t.agentJumpBtn}</span>
+              <span className="inline">{t.agentJumpBtn}</span>
             </button>
             <button
               onClick={handleCycleFollowMode}
-              className={`inline-flex shrink-0 items-center gap-1 rounded-xl px-1.5 xl:px-2 py-1 text-[11px] font-medium transition active:scale-95 cursor-pointer ${
+              className={`flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-[11px] font-medium transition active:scale-95 cursor-pointer ${
                 followMode !== 'off'
                   ? 'bg-amber-500/25 text-amber-200'
                   : 'text-slate-300 hover:bg-white/10'
@@ -379,7 +409,7 @@ export function CctvMonitorPanel({
               title="Cycle Employee Follow Camera (Off / 3rd Follow / 1st POV / PTZ Lock)"
             >
               <Crosshair className="h-3.5 w-3.5" />
-              <span className={followMode !== 'off' ? 'inline' : 'hidden xl:inline'}>
+              <span className={followMode !== 'off' ? 'inline' : 'inline'}>
                 {followMode === 'chase'
                   ? t.followChase
                   : followMode === 'first_person'
@@ -398,7 +428,7 @@ export function CctvMonitorPanel({
               prev === 'rgb' ? 'night' : prev === 'night' ? 'thermal' : 'rgb'
             )
           }
-          className={`inline-flex shrink-0 items-center gap-1 rounded-xl px-1.5 xl:px-2 py-1 text-[11px] font-medium transition active:scale-95 cursor-pointer ${
+          className={`flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-[11px] font-medium transition active:scale-95 cursor-pointer ${
             visionFilter !== 'rgb'
               ? 'bg-emerald-500/25 text-emerald-200'
               : 'text-slate-300 hover:bg-white/10'
@@ -410,7 +440,7 @@ export function CctvMonitorPanel({
           ) : (
             <Eye className="h-3.5 w-3.5" />
           )}
-          <span className="hidden xl:inline">
+          <span className="inline">
             {visionFilter === 'rgb'
               ? t.rgbMode
               : visionFilter === 'night'
@@ -421,7 +451,7 @@ export function CctvMonitorPanel({
 
         <button
           onClick={handleCycleRoofMode}
-          className={`inline-flex items-center gap-1 rounded-xl px-2 py-1 text-[11px] font-semibold transition active:scale-95 cursor-pointer ${
+          className={`flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-[11px] font-semibold transition active:scale-95 cursor-pointer ${
             roofMode === 'full'
               ? 'bg-indigo-500/25 text-indigo-200'
               : roofMode === 'glass'
@@ -431,7 +461,7 @@ export function CctvMonitorPanel({
           title="Cycle Roof / Rooftop Mode (Full Rooftop / Glass Roof / Open Top)"
         >
           <Building2 className="h-3.5 w-3.5" />
-          <span className="hidden lg:inline">
+          <span className="inline">
             {roofMode === 'full'
               ? t.roofFullBtn
               : roofMode === 'glass'
@@ -442,7 +472,7 @@ export function CctvMonitorPanel({
 
         <button
           onClick={handleCycleAtmosMode}
-          className={`inline-flex items-center gap-1 rounded-xl px-2 py-1 text-[11px] font-semibold transition active:scale-95 cursor-pointer ${
+          className={`flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-[11px] font-semibold transition active:scale-95 cursor-pointer ${
             atmosMode === 'day'
               ? 'bg-sky-400/25 text-sky-200'
               : atmosMode === 'sunset'
@@ -462,7 +492,7 @@ export function CctvMonitorPanel({
           ) : (
             <Moon className="h-3.5 w-3.5" />
           )}
-          <span className="hidden lg:inline">
+          <span className="inline">
             {atmosMode === 'day'
               ? t.atmosDayBtn
               : atmosMode === 'sunset'
@@ -475,7 +505,7 @@ export function CctvMonitorPanel({
 
         <button
           onClick={handleToggleAudio}
-          className={`inline-flex items-center gap-1 rounded-xl px-2 py-1 text-[11px] font-medium transition active:scale-95 cursor-pointer ${
+          className={`flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-[11px] font-medium transition active:scale-95 cursor-pointer ${
             audioOn
               ? 'bg-emerald-500/25 text-emerald-200'
               : 'text-slate-400 hover:bg-white/10'
@@ -483,12 +513,12 @@ export function CctvMonitorPanel({
           title="Toggle 3D Spatial Office Audio"
         >
           {audioOn ? <Volume2 className="h-3.5 w-3.5" /> : <VolumeX className="h-3.5 w-3.5" />}
-          <span className="hidden xl:inline">{t.audioBtn}</span>
+          <span className="inline">{t.audioBtn}</span>
         </button>
 
         <button
           onClick={handleToggleHd}
-          className={`inline-flex items-center gap-1 rounded-xl px-2 py-1 text-[11px] font-semibold transition active:scale-95 cursor-pointer ${
+          className={`flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-[11px] font-semibold transition active:scale-95 cursor-pointer ${
             hdMode
               ? 'bg-sky-500/25 text-sky-200'
               : 'text-slate-400 hover:bg-white/10'
@@ -496,12 +526,12 @@ export function CctvMonitorPanel({
           title="Toggle HD 3D Rendering (MSAA + Bloom + IBL Reflections)"
         >
           <Sparkles className="h-3.5 w-3.5" />
-          <span className="hidden xl:inline">{t.hdBtn}</span>
+          <span className="inline">{t.hdBtn}</span>
         </button>
 
         <button
           onClick={() => setScanlines((s) => !s)}
-          className={`inline-flex shrink-0 items-center gap-1 rounded-xl px-1.5 xl:px-2 py-1 text-[11px] font-medium transition active:scale-95 cursor-pointer ${
+          className={`flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-[11px] font-medium transition active:scale-95 cursor-pointer ${
             scanlines
               ? 'bg-white/10 text-cyan-300'
               : 'text-slate-400 hover:bg-white/10'
@@ -509,47 +539,25 @@ export function CctvMonitorPanel({
           title="Toggle CCTV CRT Scanlines"
         >
           <ScanLine className="h-3.5 w-3.5" />
-          <span className="hidden xl:inline">{t.crtBtn}</span>
+          <span className="inline">{t.crtBtn}</span>
         </button>
 
-        <button
-          onClick={() => setShowLiveLogs((v) => !v)}
-          className={`inline-flex shrink-0 items-center gap-1 rounded-xl px-1.5 xl:px-2 py-1 text-[11px] font-medium transition active:scale-95 cursor-pointer ${
-            showLiveLogs
-              ? 'bg-emerald-500/20 text-emerald-300'
-              : 'text-slate-400 hover:bg-white/10'
-          }`}
-          title="Toggle Live Agent Work Stream Overlay"
-        >
-          <Terminal className="h-3.5 w-3.5" />
-          <span className="hidden xl:inline">{t.logsToggleBtn}</span>
-        </button>
-
-        {!quadMode && !ghostMode && (
-          <button
-            onClick={handleResetCam}
-            className="inline-flex shrink-0 items-center rounded-xl px-1.5 py-1 text-slate-300 hover:bg-white/10 transition active:scale-95 cursor-pointer"
-            title="Reset PTZ camera angle"
-          >
-            <RotateCcw className="h-3.5 w-3.5" />
-          </button>
-        )}
-
-        <div className="mx-0.5 h-3.5 w-px shrink-0 bg-white/10" />
+        <div className="my-0.5 h-px w-full shrink-0 bg-white/10" />
 
         <button
           onClick={() => setShowHelpModal(true)}
-          className="inline-flex shrink-0 items-center gap-1 rounded-xl px-1.5 xl:px-2 py-1 text-[11px] font-medium text-cyan-300 hover:bg-white/10 transition active:scale-95 cursor-pointer"
+          className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-[11px] font-medium text-cyan-300 hover:bg-white/10 transition active:scale-95 cursor-pointer"
           title={t.helpBtn}
         >
           <HelpCircle className="h-3.5 w-3.5" />
-          <span className="hidden xl:inline">{t.helpBtn}</span>
+          <span className="inline">{t.helpBtn}</span>
         </button>
       </div>
+      )}
 
       {/* GTA-Style Ghost Observer Walk HUD */}
       {ghostMode && (
-        <div className="pointer-events-auto absolute bottom-14 left-2.5 z-30 flex items-center gap-2.5 rounded-2xl border border-cyan-400/35 bg-slate-950/80 px-2.5 py-2 shadow-xl backdrop-blur-xl">
+        <div className="pointer-events-auto absolute bottom-14 left-2.5 z-30 flex max-w-[calc(100%-1.25rem)] items-center gap-2.5 overflow-x-auto rounded-2xl border border-cyan-400/35 bg-slate-950/80 px-2.5 py-2 shadow-xl backdrop-blur-xl">
           <div className="grid grid-cols-3 gap-1">
             <div />
             <button
@@ -723,11 +731,11 @@ export function CctvMonitorPanel({
         </div>
       )}
 
-      {/* Real-Time On-Screen Agent Work Logs Overlay */}
-      {showLiveLogs && liveLogs.length > 0 && (
-        <div className="pointer-events-auto absolute bottom-14 right-2.5 z-30 hidden md:flex w-[300px] lg:w-[350px] flex-col rounded-2xl border border-white/10 bg-slate-950/75 p-2.5 shadow-2xl backdrop-blur-xl">
-          <div className="mb-1.5 flex items-center justify-between border-b border-slate-800 pb-1">
-            <span className="inline-flex items-center gap-1.5 font-mono text-[10px] font-bold tracking-wider text-emerald-300">
+      {/* Floating work-logs popup (opens left of the FAB stack) */}
+      {logsMenuOpen && (
+        <div className="absolute bottom-16 right-16 z-30 flex max-h-[62dvh] w-[320px] max-w-[calc(100%-4.5rem)] flex-col overflow-hidden rounded-2xl border border-white/10 bg-slate-950/90 shadow-2xl backdrop-blur-xl">
+          <div className="flex items-center justify-between border-b border-white/10 px-3 py-2">
+            <span className="inline-flex items-center gap-1.5 font-mono text-[10px] font-bold uppercase tracking-wider text-emerald-300">
               <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
               {t.liveStreamTitle}
             </span>
@@ -735,69 +743,147 @@ export function CctvMonitorPanel({
               {liveLogs.length}
             </span>
           </div>
-          <div className="max-h-28 space-y-1 overflow-y-auto pr-1 font-mono text-[10px]">
-            {liveLogs
-              .slice(-6)
-              .reverse()
-              .map((entry) => {
-                const ag = agents.find((a) => a.id === entry.agentId);
-                return (
-                  <button
-                    key={entry.id}
-                    type="button"
-                    onClick={() => onSelectAgent(entry.agentId)}
-                    className={`flex w-full items-start gap-1.5 rounded px-1.5 py-0.5 text-left transition cursor-pointer hover:bg-slate-800/80 ${
-                      selectedAgentId === entry.agentId
-                        ? 'bg-cyan-950/70 text-cyan-200'
-                        : 'text-slate-300'
-                    }`}
-                  >
-                    <span className="shrink-0 text-slate-500">
-                      {new Date(entry.timestamp).toLocaleTimeString([], {
-                        hour12: false,
-                        hour: '2-digit',
-                        minute: '2-digit',
-                        second: '2-digit',
-                      })}
-                    </span>
-                    <span
-                      className="shrink-0 font-bold"
-                      style={{ color: ag?.accentColor ?? '#38bdf8' }}
+          <div className="min-h-0 flex-1 space-y-1 overflow-y-auto p-1.5 font-mono text-[10px]">
+            {liveLogs.length === 0 ? (
+              <div className="px-2 py-3 text-center text-slate-500">—</div>
+            ) : (
+              liveLogs
+                .slice(-30)
+                .reverse()
+                .map((entry) => {
+                  const ag = agents.find((a) => a.id === entry.agentId);
+                  return (
+                    <button
+                      key={entry.id}
+                      type="button"
+                      title={entry.message}
+                      onClick={() => onSelectAgent(entry.agentId)}
+                      className={`flex w-full items-start gap-1.5 rounded px-1.5 py-0.5 text-left transition cursor-pointer hover:bg-slate-800/80 ${
+                        selectedAgentId === entry.agentId
+                          ? 'bg-cyan-950/70 text-cyan-200'
+                          : 'text-slate-300'
+                      }`}
                     >
-                      {ag ? formatAgentLabel(ag) : entry.agentId}
-                    </span>
-                    <span className="truncate text-slate-200">
-                      {entry.message}
-                    </span>
-                  </button>
-                );
-              })}
+                      <span className="shrink-0 text-slate-500">
+                        {new Date(entry.timestamp).toLocaleTimeString([], {
+                          hour12: false,
+                          hour: '2-digit',
+                          minute: '2-digit',
+                          second: '2-digit',
+                        })}
+                      </span>
+                      <span
+                        className="shrink-0 font-bold"
+                        style={{ color: ag?.accentColor ?? '#38bdf8' }}
+                      >
+                        {ag ? formatAgentLabel(ag) : entry.agentId}
+                      </span>
+                      <span className="truncate text-slate-200">
+                        {entry.message}
+                      </span>
+                    </button>
+                  );
+                })
+            )}
           </div>
         </div>
       )}
 
-      {/* Bottom Apple-Style Frosted Camera Dock */}
-      <div className="absolute bottom-2.5 left-2.5 right-2.5 z-30 flex items-center justify-start gap-2">
-        <div className="flex max-w-full flex-nowrap items-center gap-1 overflow-x-auto rounded-2xl border border-white/10 bg-slate-950/75 p-1 shadow-2xl backdrop-blur-xl">
-          {cameras.map((cam) => {
-            const active = !quadMode && !ghostMode && activeCamId === cam.id;
-            return (
-              <button
-                key={cam.id}
-                onClick={() => handleSelectCamera(cam)}
-                className={`inline-flex shrink-0 items-center gap-1 rounded-xl px-2.5 py-1 font-mono text-[10px] sm:text-[11px] font-medium transition active:scale-95 cursor-pointer ${
-                  active
-                    ? 'bg-cyan-400 text-slate-950 font-bold shadow-sm shadow-cyan-400/40'
-                    : 'text-slate-300 hover:bg-white/10'
-                }`}
-              >
-                <Camera className="h-3 w-3" />
-                {cam.code}
-                <span className="hidden lg:inline opacity-80">· {cam.label}</span>
-              </button>
-            );
-          })}
+      {/* Floating camera button + popup camera picker */}
+      {(cameraMenuOpen || logsMenuOpen || controlsOpen) && (
+        <button
+          type="button"
+          aria-label="Close popup menu"
+          onClick={() => {
+            setCameraMenuOpen(false);
+            setLogsMenuOpen(false);
+            setControlsOpen(false);
+          }}
+          className="absolute inset-0 z-20 cursor-default"
+        />
+      )}
+      {cameraMenuOpen && (
+        <div className="absolute bottom-2.5 right-16 z-30 w-60 max-w-[calc(100%-4.5rem)] overflow-hidden rounded-2xl border border-white/10 bg-slate-950/90 shadow-2xl backdrop-blur-xl">
+          <div className="border-b border-white/10 px-3 py-2 font-mono text-[10px] font-bold uppercase tracking-wider text-cyan-300">
+            {t.cameraMenuTitle}
+          </div>
+          <div className="max-h-[50dvh] overflow-y-auto p-1">
+            {cameras.map((cam) => {
+              const active = !quadMode && !ghostMode && activeCamId === cam.id;
+              return (
+                <button
+                  key={cam.id}
+                  type="button"
+                  onClick={() => {
+                    handleSelectCamera(cam);
+                    setCameraMenuOpen(false);
+                  }}
+                  className={`flex w-full cursor-pointer items-center gap-2 rounded-xl px-2.5 py-2 text-left transition ${
+                    active
+                      ? 'bg-cyan-400 text-slate-950'
+                      : 'text-slate-200 hover:bg-white/10'
+                  }`}
+                >
+                  <Camera className="h-3.5 w-3.5 shrink-0" />
+                  <span className="font-mono text-[11px] font-bold">{cam.code}</span>
+                  <span
+                    className={`min-w-0 flex-1 truncate text-[11px] ${
+                      active ? 'text-slate-800' : 'text-slate-400'
+                    }`}
+                  >
+                    {cam.label}
+                  </span>
+                  {active && <Check className="h-3.5 w-3.5 shrink-0" />}
+                </button>
+              );
+            })}
+          </div>
         </div>
+      )}
+      <div className="absolute bottom-2.5 right-2.5 z-30 flex flex-col gap-2">
+        <button
+          type="button"
+          onClick={() => {
+            setLogsMenuOpen((v) => !v);
+            setCameraMenuOpen(false);
+            setControlsOpen(false);
+          }}
+          title={t.liveStreamTitle}
+          aria-expanded={logsMenuOpen}
+          className={`relative flex h-11 w-11 cursor-pointer flex-col items-center justify-center gap-0.5 rounded-2xl border shadow-2xl backdrop-blur-xl transition active:scale-95 ${
+            logsMenuOpen
+              ? 'border-emerald-400/50 bg-emerald-400 text-slate-950 shadow-emerald-400/30'
+              : 'border-white/15 bg-slate-950/75 text-emerald-200 hover:bg-white/10'
+          }`}
+        >
+          <Terminal className="h-4 w-4" />
+          <span className="font-mono text-[8px] font-bold leading-none">LOGS</span>
+          {liveLogs.length > 0 && (
+            <span className="absolute -right-1 -top-1 flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-emerald-400 px-1 font-mono text-[9px] font-bold text-slate-950">
+              {liveLogs.length > 99 ? '99+' : liveLogs.length}
+            </span>
+          )}
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setCameraMenuOpen((v) => !v);
+            setLogsMenuOpen(false);
+            setControlsOpen(false);
+          }}
+          title={t.cameraMenuTitle}
+          aria-expanded={cameraMenuOpen}
+          className={`flex h-11 w-11 cursor-pointer flex-col items-center justify-center gap-0.5 rounded-2xl border shadow-2xl backdrop-blur-xl transition active:scale-95 ${
+            cameraMenuOpen || quadMode
+              ? 'border-cyan-400/50 bg-cyan-400 text-slate-950 shadow-cyan-400/30'
+              : 'border-white/15 bg-slate-950/75 text-cyan-200 hover:bg-white/10'
+          }`}
+        >
+          {quadMode ? <Grid2x2 className="h-4 w-4" /> : <Camera className="h-4 w-4" />}
+          <span className="font-mono text-[8px] font-bold leading-none">
+            {quadMode ? 'QUAD' : (activePreset?.code ?? 'CAM')}
+          </span>
+        </button>
       </div>
 
       {/* Navigation & Controls Help Popup Modal */}

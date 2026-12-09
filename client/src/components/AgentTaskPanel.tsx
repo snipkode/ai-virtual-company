@@ -264,8 +264,8 @@ export function AgentTaskPanel({
   const canRunPipeline = activeTask?.status === 'done' && Boolean(activeTask?.slug);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
-      <div className="flex max-h-[92vh] w-full max-w-2xl flex-col rounded-xl border border-slate-700 bg-slate-950 p-5 shadow-2xl">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-2 sm:p-4 backdrop-blur-sm">
+      <div className="flex max-h-[94dvh] w-full max-w-2xl flex-col rounded-xl border border-slate-700 bg-slate-950 p-3 sm:p-5 shadow-2xl">
         <div className="flex items-center justify-between border-b border-slate-800 pb-3">
           <h2 className="flex items-center gap-2 text-sm font-bold text-white">
             <Bot className="h-4 w-4 text-violet-300" />
@@ -320,7 +320,7 @@ export function AgentTaskPanel({
               className="w-full resize-y rounded-md border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white focus:border-violet-400 focus:outline-none"
             />
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <input
               value={model}
               onChange={(e) => setModel(e.target.value)}
@@ -374,7 +374,7 @@ export function AgentTaskPanel({
         {showLog && (
         <div
           ref={logRef}
-          className="mt-1.5 h-52 shrink-0 overflow-y-auto whitespace-pre-wrap break-words rounded-md border border-slate-800 bg-black/60 p-3 font-mono text-[11px] leading-relaxed text-slate-300"
+          className="mt-1.5 h-40 sm:h-52 shrink-0 overflow-y-auto whitespace-pre-wrap break-words rounded-md border border-slate-800 bg-black/60 p-3 font-mono text-[11px] leading-relaxed text-slate-300"
         >
           {lines.length === 0 ? (
             <span className="text-slate-600">—</span>

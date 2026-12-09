@@ -246,7 +246,7 @@ export function RightSidebar({
   );
 
   return (
-    <aside className="flex h-[44dvh] md:h-full w-full md:w-[330px] lg:w-[390px] xl:w-[430px] min-h-0 shrink-0 flex-col border-t md:border-t-0 md:border-l border-white/10 bg-slate-950/90 backdrop-blur-xl">
+    <aside className="flex @container h-[44dvh] md:h-full w-full md:w-[330px] lg:w-[390px] xl:w-[430px] min-h-0 shrink-0 flex-col border-t md:border-t-0 md:border-l border-white/10 bg-slate-950/90 backdrop-blur-xl">
       {/* Apple-Style Segmented Tab Navigation */}
       {isClientPortal ? (
         <div className="mx-2.5 mt-2.5 space-y-2">
@@ -298,42 +298,48 @@ export function RightSidebar({
         <nav className="mx-2.5 mt-2.5 grid grid-cols-6 gap-1 rounded-xl border border-white/10 bg-white/[0.04] p-1">
           <button
             onClick={() => setTab('comms')}
-            className={`flex items-center justify-center gap-1 rounded-lg py-1.5 text-[11px] font-medium transition cursor-pointer ${
+            title={t.tabComms}
+            className={`relative flex flex-col @min-[520px]:flex-row items-center justify-center gap-0.5 @min-[520px]:gap-1 rounded-lg px-0.5 py-1.5 text-[9px] @min-[520px]:text-[11px] font-medium transition cursor-pointer ${
               tab === 'comms'
                 ? 'bg-white/15 text-cyan-300 shadow-sm'
                 : 'text-slate-400 hover:text-slate-200'
             }`}
           >
             <MessageSquare className="h-3.5 w-3.5 shrink-0" />
-            <span className="truncate">{t.tabComms}</span>
+            <span className="block max-w-full truncate leading-tight">{t.tabComms}</span>
           </button>
 
           <button
             onClick={() => setTab('workflows')}
-            className={`flex items-center justify-center gap-1 rounded-lg py-1.5 text-[11px] font-medium transition cursor-pointer ${
+            title={t.tabTasks}
+            className={`relative flex flex-col @min-[520px]:flex-row items-center justify-center gap-0.5 @min-[520px]:gap-1 rounded-lg px-0.5 py-1.5 text-[9px] @min-[520px]:text-[11px] font-medium transition cursor-pointer ${
               tab === 'workflows'
                 ? 'bg-white/15 text-cyan-300 shadow-sm'
                 : 'text-slate-400 hover:text-slate-200'
             }`}
           >
             <Layers className="h-3.5 w-3.5 shrink-0" />
-            <span className="truncate">
-              {t.tabTasks} ({tasks.filter((t) => t.status !== 'done').length})
-            </span>
+            <span className="block max-w-full truncate leading-tight">{t.tabTasks}</span>
+            {tasks.filter((tk) => tk.status !== 'done').length > 0 && (
+              <span className="absolute right-0.5 top-0.5 rounded-full bg-cyan-400 px-1.5 py-0.2 font-mono text-[9px] font-bold text-slate-950">
+                {tasks.filter((tk) => tk.status !== 'done').length}
+              </span>
+            )}
           </button>
 
           <button
             onClick={() => setTab('sdlc')}
-            className={`relative flex items-center justify-center gap-1 rounded-lg py-1.5 text-[11px] font-medium transition cursor-pointer ${
+            title={t.tabSdlc}
+            className={`relative flex flex-col @min-[520px]:flex-row items-center justify-center gap-0.5 @min-[520px]:gap-1 rounded-lg px-0.5 py-1.5 text-[9px] @min-[520px]:text-[11px] font-medium transition cursor-pointer ${
               tab === 'sdlc'
                 ? 'bg-white/15 text-cyan-300 shadow-sm'
                 : 'text-slate-400 hover:text-slate-200'
             }`}
           >
             <Workflow className="h-3.5 w-3.5 shrink-0" />
-            <span className="truncate">{t.tabSdlc}</span>
+            <span className="block max-w-full truncate leading-tight">{t.tabSdlc}</span>
             {pendingStageReviews > 0 && (
-              <span className="rounded-full bg-cyan-400 px-1.5 py-0.2 font-mono text-[9px] font-bold text-slate-950">
+              <span className="absolute right-0.5 top-0.5 rounded-full bg-cyan-400 px-1.5 py-0.2 font-mono text-[9px] font-bold text-slate-950">
                 {pendingStageReviews}
               </span>
             )}
@@ -341,16 +347,17 @@ export function RightSidebar({
 
           <button
             onClick={() => setTab('approvals')}
-            className={`relative flex items-center justify-center gap-1 rounded-lg py-1.5 text-[11px] font-medium transition cursor-pointer ${
+            title={t.tabGates}
+            className={`relative flex flex-col @min-[520px]:flex-row items-center justify-center gap-0.5 @min-[520px]:gap-1 rounded-lg px-0.5 py-1.5 text-[9px] @min-[520px]:text-[11px] font-medium transition cursor-pointer ${
               tab === 'approvals'
                 ? 'bg-white/15 text-cyan-300 shadow-sm'
                 : 'text-slate-400 hover:text-slate-200'
             }`}
           >
             <ShieldAlert className="h-3.5 w-3.5 shrink-0" />
-            <span className="truncate">{t.tabGates}</span>
+            <span className="block max-w-full truncate leading-tight">{t.tabGates}</span>
             {pendingApprovals.length > 0 && (
-              <span className="rounded-full bg-amber-400 px-1.5 py-0.2 font-mono text-[9px] font-bold text-slate-950">
+              <span className="absolute right-0.5 top-0.5 rounded-full bg-amber-400 px-1.5 py-0.2 font-mono text-[9px] font-bold text-slate-950">
                 {pendingApprovals.length}
               </span>
             )}
@@ -358,19 +365,20 @@ export function RightSidebar({
 
           <button
             onClick={() => setTab('org')}
-            className={`flex items-center justify-center gap-1 rounded-lg py-1.5 text-[11px] font-medium transition cursor-pointer ${
+            title={t.tabOrgBi}
+            className={`relative flex flex-col @min-[520px]:flex-row items-center justify-center gap-0.5 @min-[520px]:gap-1 rounded-lg px-0.5 py-1.5 text-[9px] @min-[520px]:text-[11px] font-medium transition cursor-pointer ${
               tab === 'org'
                 ? 'bg-white/15 text-cyan-300 shadow-sm'
                 : 'text-slate-400 hover:text-slate-200'
             }`}
           >
             <Users className="h-3.5 w-3.5 shrink-0" />
-            <span className="truncate">{t.tabOrgBi}</span>
+            <span className="block max-w-full truncate leading-tight">{t.tabOrgBi}</span>
           </button>
 
           <button
             onClick={() => setTab('rpg')}
-            className={`flex items-center justify-center gap-1 rounded-lg py-1.5 text-[11px] font-medium transition cursor-pointer ${
+            className={`relative flex flex-col @min-[520px]:flex-row items-center justify-center gap-0.5 @min-[520px]:gap-1 rounded-lg px-0.5 py-1.5 text-[9px] @min-[520px]:text-[11px] font-medium transition cursor-pointer ${
               tab === 'rpg'
                 ? 'bg-white/15 text-cyan-300 shadow-sm'
                 : 'text-slate-400 hover:text-slate-200'
@@ -378,9 +386,9 @@ export function RightSidebar({
             title={language === 'id' ? 'Panel RPG — level, quest & achievement' : 'RPG panel — levels, quests & achievements'}
           >
             <Gamepad2 className="h-3.5 w-3.5 shrink-0" />
-            <span className="truncate">RPG</span>
+            <span className="block max-w-full truncate leading-tight">RPG</span>
             {playerStats && (
-              <span className="shrink-0 rounded bg-fuchsia-500/25 px-1 font-mono text-[8px] font-bold text-fuchsia-200">
+              <span className="absolute right-0.5 top-0.5 shrink-0 rounded bg-fuchsia-500/25 px-1 font-mono text-[8px] font-bold text-fuchsia-200">
                 Lv{playerStats.level}
               </span>
             )}
@@ -719,7 +727,7 @@ export function RightSidebar({
                             title={t.openFullPopupBtn}
                           >
                             <Maximize2 className="h-2.5 w-2.5 shrink-0" />
-                            <span>{t.openFullPopupBtn}</span>
+                            <span className="hidden @sm:inline">{t.openFullPopupBtn}</span>
                           </button>
                         )}
                         <button

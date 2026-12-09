@@ -111,3 +111,12 @@
 ::-webkit-scrollbar-thumb:hover {
   background: rgba(100, 116, 139, 0.9);
 }
+
+/* Keep modal dialogs reachable when the browser window is short (minimized):
+   modal panels are the direct children of fixed inset-0 z-50 overlays. */
+@media (max-height: 640px) {
+  .fixed.inset-0.z-50 > div {
+    max-height: 96dvh;
+    overflow-y: auto;
+  }
+}

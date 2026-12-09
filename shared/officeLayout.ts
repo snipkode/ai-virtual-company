@@ -223,4 +223,25 @@ export const CCTV_CAMERAS: CctvCameraPreset[] = [
     lookAt: { x: 0, y: 14.8, z: 0 },
     fov: 48,
   },
+  {
+    // Elevated exterior viewpoint at Floor-2 height, looking across the
+    // south grounds toward the facade so outdoor agents stay in frame.
+    id: 'cam-07',
+    code: 'CAM-07',
+    label: 'FLOOR 2 PERIMETER',
+    zone: 'overview',
+    position: { x: 17, y: 6.5, z: 25 },
+    lookAt: { x: -4, y: 2.5, z: 6 },
+    fov: 52,
+  },
+  {
+    // Elevated exterior viewpoint at Floor-3 height, opposite corner.
+    id: 'cam-08',
+    code: 'CAM-08',
+    label: 'FLOOR 3 PERIMETER',
+    zone: 'overview',
+    position: { x: -17, y: 10, z: 25 },
+    lookAt: { x: 4, y: 2.5, z: 6 },
+    fov: 52,
+  },
 ];

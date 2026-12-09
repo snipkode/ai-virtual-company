@@ -2,7 +2,6 @@ import {
   Bot,
   ChevronUp,
   Cpu,
-  DollarSign,
   Languages,
   Maximize2,
   Minimize2,
@@ -102,15 +101,23 @@ export function TopControlBar({
     <header className="relative border-b border-white/10 bg-slate-950/85 backdrop-blur-xl">
       <div className="neon-top-line absolute inset-x-0 top-0 h-[2px]" aria-hidden="true" />
       {/* Compact Apple-style Single-Row Toolbar */}
-      <div className="flex items-center justify-between gap-2 overflow-x-auto px-3 py-1.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+      <div className="flex flex-wrap items-center justify-between gap-x-1 gap-y-1.5 sm:gap-x-2 px-2 sm:px-3 py-1.5">
         {/* Left Brand + Connection + Tablet/Desktop Metrics Pill */}
-        <div className="flex min-w-0 items-center gap-2.5">
-          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-cyan-400 via-fuchsia-500 to-indigo-600 shadow-md shadow-fuchsia-500/30">
-            <Bot className="h-4 w-4 text-white" />
+        <div className="flex min-w-0 items-center gap-2 sm:gap-2.5">
+          <div className="relative shrink-0">
+            <div className="flex h-9 w-9 items-center justify-center rounded-[10px] bg-gradient-to-br from-cyan-400 via-fuchsia-500 to-indigo-600 shadow-md shadow-fuchsia-500/30 ring-1 ring-white/20">
+              <Bot className="h-5 w-5 text-white" />
+            </div>
+            <span
+              title={wsConnected ? t.cctvLive : t.reconnecting}
+              className={`absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border-2 border-slate-950 ${
+                wsConnected ? 'bg-emerald-400 animate-pulse' : 'bg-red-400'
+              }`}
+            />
           </div>
-          <div className="min-w-0">
+          <div className="min-w-0 leading-none">
             <div className="flex items-center gap-1.5">
-              <h1 className="truncate text-xs font-semibold tracking-tight text-white">
+              <h1 className="truncate bg-gradient-to-r from-white to-slate-300 bg-clip-text text-[13px] font-bold tracking-tight text-transparent">
                 {t.appTitle}
               </h1>
               <span
@@ -130,41 +137,22 @@ export function TopControlBar({
                 </span>
               </span>
             </div>
-            <div className="hidden items-center gap-1.5 xl:flex">
-              <p className="min-w-0 truncate text-[10px] text-slate-400">{t.appSubtitle}</p>
-              {player && (
-                <button
-                  type="button"
-                  onClick={onOpenRpg}
-                  title={`${player.title} — Lv.${player.level}`}
-                  className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full border border-fuchsia-500/40 bg-fuchsia-500/15 px-1.5 py-px font-mono text-[9px] font-bold text-fuchsia-200 transition hover:bg-fuchsia-500/25 active:scale-95"
-                >
-                  Lv.{player.level} · {player.rank} · {player.xpProgressPct}% XP
-                </button>
-              )}
+            <div className="mt-1 flex items-center gap-1.5">
+              <p className="hidden min-w-0 truncate text-[10px] text-slate-400 sm:block sm:max-w-[200px] xl:max-w-none">
+                {t.appSubtitle}
+              </p>
             </div>
           </div>
 
-          <div className="hidden md:flex items-center gap-1.5 rounded-xl border border-white/10 bg-white/[0.04] px-2 py-1 text-[10px]">
-            <div
-              className="flex items-center gap-1 cursor-help"
-              title={`${t.cashHint} (${formatMoney(financials.cashBalanceUsd, currency)})`}
-            >
-              <DollarSign className="h-3 w-3 text-emerald-400" />
-              <span className="font-mono font-semibold text-emerald-300">
-                {formatMoney(financials.cashBalanceUsd, currency, true)}
-              </span>
-            </div>
-          </div>
         </div>
 
         {/* Right Compact Frosted Pill Controls */}
-        <div className="flex shrink-0 items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
           {/* Active Role / Client Portal Switcher */}
           <button
             type="button"
             onClick={authRequired ? onLogout : onToggleRolePreview}
-            className={`inline-flex items-center gap-1 rounded-xl border px-2 py-1.5 font-mono text-[10px] font-semibold transition active:scale-95 cursor-pointer ${
+            className={`hidden md:inline-flex items-center gap-1 rounded-xl border px-2 py-1.5 font-mono text-[10px] font-semibold transition active:scale-95 cursor-pointer ${
               activeRole === 'client_viewer'
                 ? 'border-amber-400/50 bg-amber-500/20 text-amber-200'
                 : 'border-white/10 bg-white/[0.05] text-slate-300 hover:bg-white/10'
@@ -204,7 +192,7 @@ export function TopControlBar({
               <button
                 key={spd}
                 onClick={() => onControl({ speed: spd })}
-                className={`rounded-lg px-1.5 py-1 font-mono text-[10px] font-semibold transition active:scale-95 cursor-pointer ${
+                className={`hidden sm:block rounded-lg px-1.5 py-1 font-mono text-[10px] font-semibold transition active:scale-95 cursor-pointer ${
                   config.speed === spd
                     ? 'bg-cyan-400 text-slate-950 shadow-sm'
                     : 'text-slate-400 hover:text-white'
@@ -347,12 +335,43 @@ export function TopControlBar({
           <div className="flex flex-wrap items-center gap-1.5">
             {/* Secondary metrics (kept out of the main row to stay uncluttered) */}
             <div className="flex items-center gap-1.5 rounded-lg border border-white/10 bg-slate-950/70 px-2 py-0.5 font-mono text-[10px]">
+              <span className="text-emerald-300">
+                {formatMoney(financials.cashBalanceUsd, currency, true)}
+              </span>
+              <span className="text-white/20">·</span>
               <span className="text-cyan-300">
                 MRR {formatMoney(financials.monthlyRevenueUsd, currency, true)}
               </span>
               <span className="text-white/20">·</span>
               <span className="text-amber-300">{kpis.overallEfficiencyPct}%</span>
             </div>
+
+            {/* Player level (in expandable detail strip, not the main row) */}
+            {player && (
+              <button
+                type="button"
+                onClick={onOpenRpg}
+                title={`${player.title} — Lv.${player.level}`}
+                className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full border border-fuchsia-500/40 bg-fuchsia-500/15 px-1.5 py-px font-mono text-[9px] font-bold text-fuchsia-200 transition hover:bg-fuchsia-500/25 active:scale-95"
+              >
+                Lv.{player.level} · {player.rank} · {player.xpProgressPct}% XP
+              </button>
+            )}
+
+            {/* Role switch (compact duplicate — main-row button is hidden below md) */}
+            <button
+              type="button"
+              onClick={authRequired ? onLogout : onToggleRolePreview}
+              className={`inline-flex md:hidden items-center gap-1 rounded-lg border px-2 py-1 font-mono text-[10px] font-semibold transition cursor-pointer ${
+                activeRole === 'client_viewer'
+                  ? 'border-amber-400/50 bg-amber-500/20 text-amber-200'
+                  : 'border-white/10 bg-slate-950/70 text-slate-300'
+              }`}
+              title={authRequired ? t.logoutBtn : 'Switch Board Admin / Client Portal preview'}
+            >
+              <UserCheck className="h-3.5 w-3.5" />
+              {activeRole === 'client_viewer' ? t.roleClientPortal : t.roleBoardAdmin}
+            </button>
 
             {/* Currency */}
             <div className="flex items-center rounded-lg border border-white/10 bg-slate-950/70 p-0.5">
