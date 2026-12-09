@@ -358,9 +358,49 @@ export function buildOfficeEnvironmentHD(
   carafe.position.set(2.35, 0.95, -7.75);
   scene.add(carafe);
 
+  // Suspended acoustic walnut ceiling baffle cloud over Boardroom
+  for (let i = 0; i < 9; i++) {
+    const baffle = new THREE.Mesh(
+      new THREE.BoxGeometry(0.08, 0.14, 2.8),
+      slatMat
+    );
+    baffle.position.set(-0.2 + i * 0.4, 3.48, -7.8);
+    scene.add(baffle);
+  }
+
+  // Place settings (water glass + tablet/notebook) at each Boardroom seat
+  const glassTumblerMat = new THREE.MeshPhysicalMaterial({
+    color: '#bae6fd',
+    transparent: true,
+    opacity: 0.42,
+    roughness: 0.05,
+    clearcoat: 1,
+  });
+  const notebookMat = new THREE.MeshStandardMaterial({ color: '#0f172a', roughness: 0.55 });
   for (const seat of BOARDROOM_SEATS) {
     const angle = Math.atan2(1.4 - seat.x, -7.8 - seat.z);
     createChairHD(scene, seat.x, seat.z, angle, '#1d4ed8', true);
+
+    const inwardX = Math.sin(angle);
+    const inwardZ = Math.cos(angle);
+    const note = new THREE.Mesh(
+      new RoundedBoxGeometry(0.24, 0.014, 0.18, 2, 0.004),
+      notebookMat
+    );
+    note.position.set(seat.x + inwardX * 0.56, 0.845, seat.z + inwardZ * 0.56);
+    note.rotation.y = angle;
+    scene.add(note);
+
+    const glass = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.032, 0.026, 0.09, 12),
+      glassTumblerMat
+    );
+    glass.position.set(
+      seat.x + inwardX * 0.56 + Math.cos(angle) * 0.18,
+      0.885,
+      seat.z + inwardZ * 0.56 - Math.sin(angle) * 0.18
+    );
+    scene.add(glass);
   }
 
   // Boardroom 4K Presentation Display + Soundbar
@@ -541,6 +581,35 @@ export function buildOfficeEnvironmentHD(
   brewGlow.position.set(17.52, 1.42, 3.6);
   scene.add(brewGlow);
 
+  // Dual Portafilter Handles on Espresso Machine
+  for (const pz of [3.46, 3.74]) {
+    const groupHead = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.06, 14), chromeMat);
+    groupHead.position.set(17.5, 1.32, pz);
+    const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.018, 0.16, 10), trimMat);
+    handle.rotation.z = Math.PI / 2;
+    handle.position.set(17.4, 1.3, pz);
+    scene.add(groupHead, handle);
+  }
+
+  // Glass Pastry Display Case on Espresso Bar Counter
+  const pastryCase = new THREE.Mesh(
+    new RoundedBoxGeometry(0.48, 0.34, 0.62, 2, 0.015),
+    glassWallMat
+  );
+  pastryCase.position.set(17.78, 1.26, 5.25);
+  scene.add(pastryCase);
+
+  const pastryMat = new THREE.MeshStandardMaterial({ color: '#d97706', roughness: 0.72 });
+  for (let p = 0; p < 3; p++) {
+    const croissant = new THREE.Mesh(
+      new THREE.CapsuleGeometry(0.04, 0.08, 6, 10),
+      pastryMat
+    );
+    croissant.rotation.z = Math.PI / 2;
+    croissant.position.set(17.78, 1.14, 5.05 + p * 0.2);
+    scene.add(croissant);
+  }
+
   // Stacked Ceramic Espresso Cups on Counter
   const cupMat = new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.25 });
   for (let c = 0; c < 3; c++) {
@@ -549,20 +618,30 @@ export function buildOfficeEnvironmentHD(
     scene.add(cup);
   }
 
-  // Warm Pendant Globe Lights over Espresso Bar
+  // Warm Pendant Globe Lights + Spun Metal Cone Shades over Espresso Bar
   const pendantGlowMat = new THREE.MeshStandardMaterial({
     color: '#fef3c7',
     emissive: '#fbbf24',
     emissiveIntensity: 1.4,
     roughness: 0.15,
   });
+  const shadeMat = new THREE.MeshStandardMaterial({
+    color: '#1e293b',
+    metalness: 0.78,
+    roughness: 0.26,
+    side: THREE.DoubleSide,
+  });
   for (const pz of [3.1, 4.9]) {
     const cord = new THREE.Mesh(new THREE.CylinderGeometry(0.01, 0.01, 1.0, 8), trimMat);
     cord.position.set(17.4, 3.4, pz);
     scene.add(cord);
 
-    const globe = new THREE.Mesh(new THREE.SphereGeometry(0.14, 16, 14), pendantGlowMat);
-    globe.position.set(17.4, 2.88, pz);
+    const shade = new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.16, 20, 1, true), shadeMat);
+    shade.position.set(17.4, 2.95, pz);
+    scene.add(shade);
+
+    const globe = new THREE.Mesh(new THREE.SphereGeometry(0.11, 16, 14), pendantGlowMat);
+    globe.position.set(17.4, 2.86, pz);
     scene.add(globe);
   }
 
@@ -631,6 +710,18 @@ export function buildOfficeEnvironmentHD(
   );
   loungeTableBase.position.set(16.5, 0.21, 9.1);
   scene.add(loungeTableBase);
+
+  // Magazines & coffee cups on Lounge Table
+  const mag = new THREE.Mesh(
+    new RoundedBoxGeometry(0.28, 0.018, 0.22, 2, 0.004),
+    new THREE.MeshStandardMaterial({ color: '#38bdf8', roughness: 0.5 })
+  );
+  mag.position.set(16.38, 0.472, 9.06);
+  mag.rotation.y = 0.28;
+  scene.add(mag);
+  const loungeCup = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.032, 0.07, 14), cupMat);
+  loungeCup.position.set(16.68, 0.495, 9.16);
+  scene.add(loungeCup);
 
   // Decorative Multi-Stem Indoor Office Plants in Fluted Planters
   const plantSpots: Array<[number, number]> = [
@@ -929,6 +1020,38 @@ export function buildOfficeEnvironmentHD(
     modesty.position.set(0, 0.56, 0.28);
     deskGroup.add(modesty);
 
+    // Under-Desk Drawer Pedestal + Aluminum Handles
+    const drawerCab = new THREE.Mesh(
+      new RoundedBoxGeometry(0.38, 0.58, 0.54, 2, 0.02),
+      new THREE.MeshStandardMaterial({ color: '#1e293b', roughness: 0.42, metalness: 0.22 })
+    );
+    drawerCab.position.set(0.51, 0.31, 0.04);
+    drawerCab.castShadow = true;
+    deskGroup.add(drawerCab);
+    for (let d = 0; d < 3; d++) {
+      const handle = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.014, 0.02), frameMat);
+      handle.position.set(0.51, 0.16 + d * 0.17, -0.235);
+      deskGroup.add(handle);
+    }
+
+    // Notebook & Pen on Desk Left Corner
+    const deskNote = new THREE.Mesh(
+      new RoundedBoxGeometry(0.2, 0.015, 0.26, 2, 0.004),
+      new THREE.MeshStandardMaterial({ color: '#1e293b', roughness: 0.6 })
+    );
+    deskNote.position.set(-0.56, 0.805, -0.18);
+    deskNote.rotation.y = 0.12;
+    deskGroup.add(deskNote);
+
+    const pen = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.005, 0.005, 0.14, 8),
+      new THREE.MeshStandardMaterial({ color: accentColor, metalness: 0.7, roughness: 0.25 })
+    );
+    pen.rotation.x = Math.PI / 2;
+    pen.rotation.z = -0.25;
+    pen.position.set(-0.44, 0.806, -0.18);
+    deskGroup.add(pen);
+
     // Articulated Dual VESA Monitor Arm + Ultra-Thin Bezel Displays
     const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.032, 0.42, 14), legMat);
     pole.position.set(0, 0.99, 0.28);
@@ -1113,30 +1236,43 @@ function createOfficePlantHD(scene: THREE.Scene, x: number, z: number): void {
   group.add(soil);
 
   const stemMat = new THREE.MeshStandardMaterial({ color: '#365314', roughness: 0.8 });
-  const leafMat = new THREE.MeshStandardMaterial({ color: '#16a34a', roughness: 0.62 });
-  const leafMatAlt = new THREE.MeshStandardMaterial({ color: '#22c55e', roughness: 0.58 });
+  const leafMat = new THREE.MeshStandardMaterial({ color: '#15803d', roughness: 0.58 });
+  const leafMatAlt = new THREE.MeshStandardMaterial({ color: '#22c55e', roughness: 0.52 });
 
-  for (let i = 0; i < 9; i++) {
-    const angle = (Math.PI * 2 * i) / 9;
-    const height = 0.35 + (i % 3) * 0.16;
-    const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.016, height, 8), stemMat);
-    stem.position.set(Math.cos(angle) * 0.09, 0.46 + height * 0.42, Math.sin(angle) * 0.09);
-    stem.rotation.z = -Math.cos(angle) * 0.3;
-    stem.rotation.x = Math.sin(angle) * 0.3;
+  // Natural river-pebble mulch over soil
+  const pebbleMat = new THREE.MeshStandardMaterial({ color: '#78716c', roughness: 0.75 });
+  for (let p = 0; p < 7; p++) {
+    const a = (Math.PI * 2 * p) / 7;
+    const peb = new THREE.Mesh(new THREE.DodecahedronGeometry(0.036, 0), pebbleMat);
+    peb.scale.set(1.2, 0.55, 1.0);
+    peb.position.set(Math.cos(a) * 0.16, 0.48, Math.sin(a) * 0.16);
+    group.add(peb);
+  }
+
+  for (let i = 0; i < 12; i++) {
+    const angle = (Math.PI * 2 * i) / 12 + (i % 2) * 0.15;
+    const isOuter = i % 2 === 0;
+    const height = isOuter ? 0.42 + (i % 3) * 0.1 : 0.62 + (i % 3) * 0.12;
+    const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.01, 0.015, height, 8), stemMat);
+    const radial = isOuter ? 0.1 : 0.05;
+    stem.position.set(Math.cos(angle) * radial, 0.46 + height * 0.42, Math.sin(angle) * radial);
+    stem.rotation.z = -Math.cos(angle) * (isOuter ? 0.36 : 0.16);
+    stem.rotation.x = Math.sin(angle) * (isOuter ? 0.36 : 0.16);
     group.add(stem);
 
     const leaf = new THREE.Mesh(
-      new THREE.SphereGeometry(0.18, 12, 10),
+      new THREE.SphereGeometry(isOuter ? 0.18 : 0.145, 12, 10),
       i % 2 === 0 ? leafMat : leafMatAlt
     );
-    leaf.scale.set(0.6, 1.45, 0.22);
+    leaf.scale.set(0.58, 1.48, 0.18);
+    const leafDist = isOuter ? 0.24 : 0.13;
     leaf.position.set(
-      Math.cos(angle) * (0.18 + (i % 2) * 0.06),
-      0.56 + height * 0.72,
-      Math.sin(angle) * (0.18 + (i % 2) * 0.06)
+      Math.cos(angle) * leafDist,
+      0.54 + height * 0.76,
+      Math.sin(angle) * leafDist
     );
-    leaf.rotation.z = -Math.cos(angle) * 0.62;
-    leaf.rotation.x = Math.sin(angle) * 0.62;
+    leaf.rotation.z = -Math.cos(angle) * (isOuter ? 0.75 : 0.35);
+    leaf.rotation.x = Math.sin(angle) * (isOuter ? 0.75 : 0.35);
     leaf.castShadow = true;
     group.add(leaf);
   }

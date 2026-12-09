@@ -1289,6 +1289,17 @@ export class OfficeScene3D {
 
       rig.coffeeCup.visible = rig.activity === 'break';
 
+      // Natural desynchronized blinking & breathing per character
+      const tSec = now * 0.001 + rig.animSeed;
+      const blinkCycle = tSec % 4.3;
+      const blinkAmt =
+        blinkCycle > 4.12 ? Math.sin(((blinkCycle - 4.12) / 0.18) * Math.PI) : 0;
+      const lidScaleY = 0.22 + blinkAmt * 0.85;
+      rig.leftEyelid.scale.y = lidScaleY;
+      rig.rightEyelid.scale.y = lidScaleY;
+      const breath = Math.sin(tSec * 2.1);
+      const isTalking = rig.speechSprite.visible;
+
       if (rig.activity === 'walking' || visualWalkOverride) {
         const wp = visualWalkOverride ? rb.walkPhase : rig.walkPhase;
         const swing = Math.sin(wp) * 0.56;
@@ -1305,6 +1316,7 @@ export class OfficeScene3D {
         rig.torsoGroup.rotation.y = Math.sin(wp) * 0.08;
         rig.torsoGroup.rotation.x = 0.05;
         rig.headGroup.rotation.y = -rig.torsoGroup.rotation.y * 0.6;
+        rig.headGroup.rotation.x = 0;
         rig.bodyGroup.position.y = Math.abs(Math.cos(wp)) * 0.045;
       } else if (isSeatedPose) {
         rig.leftLeg.rotation.x = -1.32;
@@ -1314,21 +1326,27 @@ export class OfficeScene3D {
 
         if (rig.activity === 'meeting') {
           rig.leftArm.rotation.x = -0.28;
-          rig.rightArm.rotation.x = -0.42;
+          rig.rightArm.rotation.x = isTalking ? -0.52 : -0.42;
           rig.leftElbow.rotation.x = -0.55;
-          rig.rightElbow.rotation.x = -0.65 + Math.sin(now * 0.004) * 0.16;
-          rig.torsoGroup.rotation.x = 0.02;
-          rig.headGroup.rotation.y = Math.sin(now * 0.0018) * 0.22;
+          rig.rightElbow.rotation.x =
+            -0.65 + Math.sin(tSec * (isTalking ? 5.8 : 3.2)) * (isTalking ? 0.24 : 0.12);
+          rig.torsoGroup.rotation.x = 0.02 + breath * 0.015;
+          rig.headGroup.rotation.y = Math.sin(tSec * 1.4) * 0.22;
+          rig.headGroup.rotation.x = isTalking ? Math.sin(tSec * 4.2) * 0.06 : 0;
         } else {
+          // Natural asynchronous typing cadence + dual-monitor glance
+          const typeBurst = Math.max(0.25, 0.7 + 0.3 * Math.sin(tSec * 1.1));
           rig.leftArm.rotation.x = -0.38;
           rig.rightArm.rotation.x = -0.38;
-          rig.leftElbow.rotation.x = -0.94 + Math.sin(now * 0.015) * 0.07;
-          rig.rightElbow.rotation.x = -0.94 + Math.cos(now * 0.015) * 0.07;
-          rig.torsoGroup.rotation.x = 0.06;
-          rig.headGroup.rotation.y = Math.sin(now * 0.0014) * 0.14;
+          rig.leftElbow.rotation.x = -0.94 + Math.sin(tSec * 14.5) * 0.065 * typeBurst;
+          rig.rightElbow.rotation.x = -0.94 + Math.cos(tSec * 15.3) * 0.065 * typeBurst;
+          rig.torsoGroup.rotation.x = 0.055 + breath * 0.012;
+          rig.headGroup.rotation.y =
+            Math.sin(tSec * 0.9) * 0.16 + Math.sin(tSec * 2.3) * 0.04;
+          rig.headGroup.rotation.x = 0.08 + Math.sin(tSec * 1.3) * 0.03;
         }
         rig.torsoGroup.rotation.y = 0;
-        rig.bodyGroup.position.y = -0.26;
+        rig.bodyGroup.position.y = -0.255;
       } else if (rig.activity === 'break') {
         rig.leftLeg.rotation.x = 0;
         rig.rightLeg.rotation.x = 0;
@@ -1337,27 +1355,33 @@ export class OfficeScene3D {
         rig.leftArm.rotation.x = 0.05;
         rig.leftElbow.rotation.x = -0.15;
         rig.rightArm.rotation.x = -0.45;
-        rig.rightElbow.rotation.x = -0.85 + Math.sin(now * 0.0025) * 0.08;
-        rig.torsoGroup.rotation.y = Math.sin(now * 0.0015) * 0.06;
-        rig.torsoGroup.rotation.x = 0;
-        rig.headGroup.rotation.y = Math.sin(now * 0.002) * 0.12;
-        rig.bodyGroup.position.y = Math.sin(now * 0.003) * 0.012;
+        rig.rightElbow.rotation.x = -0.85 + Math.sin(tSec * 2.4) * 0.09;
+        rig.torsoGroup.rotation.y = Math.sin(tSec * 1.2) * 0.07;
+        rig.torsoGroup.rotation.x = breath * 0.012;
+        rig.headGroup.rotation.y = Math.sin(tSec * 1.6) * 0.15;
+        rig.headGroup.rotation.x = Math.sin(tSec * 2.4) * 0.04;
+        rig.bodyGroup.position.y = breath * 0.01;
       } else {
         rig.leftLeg.rotation.x = 0;
         rig.rightLeg.rotation.x = 0;
         rig.leftKnee.rotation.x = 0;
         rig.rightKnee.rotation.x = 0;
-        rig.leftArm.rotation.x = Math.sin(now * 0.002) * 0.05;
-        rig.rightArm.rotation.x = -Math.sin(now * 0.002) * 0.05;
+        rig.leftArm.rotation.x = Math.sin(tSec * 1.6) * 0.04;
+        rig.rightArm.rotation.x = isTalking
+          ? -0.35 + Math.sin(tSec * 4.5) * 0.12
+          : -Math.sin(tSec * 1.6) * 0.04;
         rig.leftElbow.rotation.x = -0.14;
         rig.rightElbow.rotation.x =
           rig.activity === 'deploying'
-            ? -0.45 + Math.sin(now * 0.006) * 0.1
-            : -0.14;
-        rig.torsoGroup.rotation.y = Math.sin(now * 0.0012) * 0.05;
-        rig.torsoGroup.rotation.x = 0;
-        rig.headGroup.rotation.y = Math.sin(now * 0.0015) * 0.14;
-        rig.bodyGroup.position.y = Math.sin(now * 0.003) * 0.015;
+            ? -0.45 + Math.sin(tSec * 5.2) * 0.1
+            : isTalking
+              ? -0.62 + Math.sin(tSec * 5.8) * 0.18
+              : -0.14;
+        rig.torsoGroup.rotation.y = Math.sin(tSec * 1.1) * 0.05;
+        rig.torsoGroup.rotation.x = breath * 0.012;
+        rig.headGroup.rotation.y = Math.sin(tSec * 1.3) * 0.16;
+        rig.headGroup.rotation.x = isTalking ? Math.sin(tSec * 4.0) * 0.05 : 0;
+        rig.bodyGroup.position.y = breath * 0.01;
       }
     }
 

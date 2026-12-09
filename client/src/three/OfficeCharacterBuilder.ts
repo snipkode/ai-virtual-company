@@ -22,6 +22,9 @@ export interface CharacterRig {
   rightArm: THREE.Group;
   leftElbow: THREE.Group;
   rightElbow: THREE.Group;
+  leftEyelid: THREE.Mesh;
+  rightEyelid: THREE.Mesh;
+  animSeed: number;
   coffeeCup: THREE.Group;
   statusRing: THREE.Mesh;
   monitorScreens: THREE.Mesh[];
@@ -148,29 +151,40 @@ export function buildCharactersHD(
         : isHoodie
           ? '#1e293b'
           : '#0f172a';
-    const pantsMat = new THREE.MeshStandardMaterial({
+    const pantsMat = new THREE.MeshPhysicalMaterial({
       color: pantsColor,
-      roughness: 0.74,
-      metalness: 0.06,
+      roughness: 0.78,
+      metalness: 0.04,
+      sheen: 0.35,
+      sheenRoughness: 0.8,
+      sheenColor: new THREE.Color('#64748b'),
     });
     const shoeMat = new THREE.MeshStandardMaterial({
       color: isHoodie ? '#e2e8f0' : '#09090b',
-      roughness: isHoodie ? 0.5 : 0.28,
-      metalness: isHoodie ? 0.06 : 0.32,
+      roughness: isHoodie ? 0.45 : 0.24,
+      metalness: isHoodie ? 0.06 : 0.36,
     });
-    const jacketMat = new THREE.MeshStandardMaterial({
+    const jacketMat = new THREE.MeshPhysicalMaterial({
       color: bp.shirtColor,
-      roughness: isHoodie ? 0.82 : 0.58,
-      metalness: 0.08,
+      roughness: isHoodie ? 0.84 : 0.6,
+      metalness: 0.06,
+      sheen: isHoodie ? 0.48 : 0.42,
+      sheenRoughness: 0.72,
+      sheenColor: new THREE.Color(bp.accentColor).lerp(new THREE.Color('#ffffff'), 0.6),
     });
     const innerShirtMat = new THREE.MeshStandardMaterial({
       color: app.outfitStyle === 'creative_turtleneck' ? '#1e293b' : '#f8fafc',
-      roughness: 0.54,
+      roughness: 0.52,
     });
-    const skinMat = new THREE.MeshStandardMaterial({
+    const skinMat = new THREE.MeshPhysicalMaterial({
       color: bp.skinColor,
-      roughness: 0.48,
-      metalness: 0.02,
+      roughness: 0.46,
+      metalness: 0.01,
+      clearcoat: 0.08,
+      clearcoatRoughness: 0.72,
+      sheen: 0.28,
+      sheenRoughness: 0.65,
+      sheenColor: new THREE.Color('#fda4af'),
     });
     const hairMat = new THREE.MeshStandardMaterial({
       color: bp.hairColor,
@@ -336,6 +350,15 @@ export function buildCharactersHD(
       registerPick(forearm);
       elbowPivot.add(forearm);
 
+      if (app.outfitStyle === 'executive_suit' || app.outfitStyle === 'smart_blazer') {
+        const cuff = new THREE.Mesh(
+          new THREE.CylinderGeometry(armRadius * 0.9, armRadius * 0.9, 0.024, 16),
+          innerShirtMat
+        );
+        cuff.position.y = -0.195;
+        elbowPivot.add(cuff);
+      }
+
       if (addWatch) {
         const watch = new THREE.Mesh(
           new THREE.CylinderGeometry(armRadius * 0.96, armRadius * 0.96, 0.025, 18),
@@ -352,12 +375,26 @@ export function buildCharactersHD(
         elbowPivot.add(watchFace);
       }
 
-      const hand = new THREE.Mesh(
-        new RoundedBoxGeometry(armRadius * 1.4, armRadius * 1.9, armRadius * 1.1, 2, 0.012),
+      const handGroup = new THREE.Group();
+      handGroup.position.y = -0.228;
+      const palm = new THREE.Mesh(
+        new RoundedBoxGeometry(armRadius * 1.25, armRadius * 1.55, armRadius * 0.95, 2, 0.012),
         skinMat
       );
-      hand.position.y = -0.23;
-      elbowPivot.add(hand);
+      const fingers = new THREE.Mesh(
+        new RoundedBoxGeometry(armRadius * 1.15, armRadius * 0.95, armRadius * 0.75, 2, 0.01),
+        skinMat
+      );
+      fingers.position.set(0, -armRadius * 0.95, 0.008);
+      fingers.rotation.x = 0.22;
+      const thumb = new THREE.Mesh(
+        new THREE.CapsuleGeometry(armRadius * 0.28, armRadius * 0.55, 6, 8),
+        skinMat
+      );
+      thumb.position.set(offsetX < 0 ? armRadius * 0.65 : -armRadius * 0.65, -0.01, 0.024);
+      thumb.rotation.z = offsetX < 0 ? -0.45 : 0.45;
+      handGroup.add(palm, fingers, thumb);
+      elbowPivot.add(handGroup);
 
       return { shoulderPivot, elbowPivot };
     };
@@ -400,7 +437,7 @@ export function buildCharactersHD(
     headGroup.position.set(0, 0.66, 0);
     torsoGroup.add(headGroup);
 
-    buildFacialDetailsHD(
+    const { leftEyelid, rightEyelid } = buildFacialDetailsHD(
       headGroup,
       bp.gender,
       app,
@@ -411,6 +448,11 @@ export function buildCharactersHD(
       registerPick
     );
     buildHairStyleHD(headGroup, app.hairStyle, hairMat, accentMat);
+
+    let animSeed = 0;
+    for (let i = 0; i < bp.id.length; i++) {
+      animSeed = (animSeed * 31 + bp.id.charCodeAt(i)) % 997;
+    }
 
     // Role Label Sprite
     const labelSprite = createBadgeSpriteHD(formatAgentLabel(bp), bp.accentColor);
@@ -446,6 +488,9 @@ export function buildCharactersHD(
       rightArm: rightArmParts.shoulderPivot,
       leftElbow: leftArmParts.elbowPivot,
       rightElbow: rightArmParts.elbowPivot,
+      leftEyelid,
+      rightEyelid,
+      animSeed: (animSeed % 100) * 0.13,
       coffeeCup,
       statusRing,
       monitorScreens,
@@ -795,13 +840,22 @@ function buildFacialDetailsHD(
   metalMat: THREE.Material,
   accentMat: THREE.Material,
   registerPick: (mesh: THREE.Object3D) => void
-): void {
+): { leftEyelid: THREE.Mesh; rightEyelid: THREE.Mesh } {
   const isFemale = gender === 'female';
-  const skull = new THREE.Mesh(new THREE.SphereGeometry(0.138, 28, 24), skinMat);
+  const skull = new THREE.Mesh(new THREE.SphereGeometry(0.138, 30, 26), skinMat);
   skull.scale.set(isFemale ? 0.88 : 0.94, 1.07, 0.96);
   skull.castShadow = true;
   registerPick(skull);
   headGroup.add(skull);
+
+  // Subtle jaw & chin contour for natural facial silhouette
+  const jaw = new THREE.Mesh(
+    new THREE.SphereGeometry(isFemale ? 0.088 : 0.098, 20, 14),
+    skinMat
+  );
+  jaw.scale.set(isFemale ? 0.94 : 1.05, 0.82, 0.92);
+  jaw.position.set(0, -0.068, 0.036);
+  headGroup.add(jaw);
 
   for (const side of [-1, 1]) {
     const ear = new THREE.Mesh(new THREE.SphereGeometry(0.024, 12, 10), skinMat);
@@ -816,36 +870,72 @@ function buildFacialDetailsHD(
     }
   }
 
-  const nose = new THREE.Mesh(new THREE.ConeGeometry(isFemale ? 0.014 : 0.018, 0.044, 12), skinMat);
-  nose.rotation.x = Math.PI * 0.42;
-  nose.position.set(0, -0.015, 0.135);
-  headGroup.add(nose);
+  const noseBridge = new THREE.Mesh(
+    new THREE.CapsuleGeometry(isFemale ? 0.009 : 0.011, 0.026, 6, 10),
+    skinMat
+  );
+  noseBridge.rotation.x = -0.24;
+  noseBridge.position.set(0, 0.004, 0.128);
+  headGroup.add(noseBridge);
 
-  const eyeWhiteMat = new THREE.MeshBasicMaterial({ color: '#f8fafc' });
-  const irisMat = new THREE.MeshBasicMaterial({ color: app.eyeColor });
-  const pupilMat = new THREE.MeshBasicMaterial({ color: '#020617' });
+  const noseTip = new THREE.Mesh(
+    new THREE.SphereGeometry(isFemale ? 0.013 : 0.016, 12, 10),
+    skinMat
+  );
+  noseTip.position.set(0, -0.018, 0.138);
+  headGroup.add(noseTip);
 
+  const eyeWhiteMat = new THREE.MeshStandardMaterial({
+    color: '#f8fafc',
+    roughness: 0.18,
+    metalness: 0.02,
+  });
+  const irisMat = new THREE.MeshStandardMaterial({
+    color: app.eyeColor,
+    roughness: 0.22,
+    metalness: 0.08,
+  });
+  const pupilMat = new THREE.MeshStandardMaterial({ color: '#020617', roughness: 0.15 });
+  const corneaMat = new THREE.MeshPhysicalMaterial({
+    color: '#ffffff',
+    transparent: true,
+    opacity: 0.18,
+    roughness: 0.04,
+    clearcoat: 1.0,
+  });
+
+  const eyelids: THREE.Mesh[] = [];
   for (const side of [-1, 1]) {
-    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.02, 14, 12), eyeWhiteMat);
-    eye.position.set(side * 0.043, 0.018, 0.117);
-    eye.scale.set(1.05, isFemale ? 0.95 : 0.82, 0.55);
+    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.019, 16, 14), eyeWhiteMat);
+    eye.position.set(side * 0.042, 0.018, 0.118);
+    eye.scale.set(1.04, isFemale ? 0.9 : 0.78, 0.55);
     headGroup.add(eye);
 
-    const iris = new THREE.Mesh(new THREE.SphereGeometry(0.012, 12, 10), irisMat);
-    iris.position.set(side * 0.043, 0.018, 0.125);
+    const iris = new THREE.Mesh(new THREE.SphereGeometry(0.0115, 14, 12), irisMat);
+    iris.position.set(side * 0.042, 0.018, 0.126);
     headGroup.add(iris);
 
-    const pupil = new THREE.Mesh(new THREE.SphereGeometry(0.007, 10, 10), pupilMat);
-    pupil.position.set(side * 0.043, 0.018, 0.128);
+    const pupil = new THREE.Mesh(new THREE.SphereGeometry(0.0064, 10, 10), pupilMat);
+    pupil.position.set(side * 0.042, 0.018, 0.129);
     headGroup.add(pupil);
 
-    const glint = new THREE.Mesh(new THREE.SphereGeometry(0.0032, 8, 8), eyeWhiteMat);
-    glint.position.set(side * 0.043 + 0.004, 0.022, 0.131);
-    headGroup.add(glint);
+    const cornea = new THREE.Mesh(new THREE.SphereGeometry(0.0125, 12, 10), corneaMat);
+    cornea.position.set(side * 0.042, 0.018, 0.1265);
+    headGroup.add(cornea);
+
+    // Upper Eyelid mesh scaled on Y during blink cycles
+    const eyelid = new THREE.Mesh(
+      new THREE.SphereGeometry(0.0205, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.52),
+      skinMat
+    );
+    eyelid.position.set(side * 0.042, 0.02, 0.1185);
+    eyelid.scale.set(1.06, 0.25, 0.62);
+    headGroup.add(eyelid);
+    eyelids.push(eyelid);
 
     if (isFemale) {
-      const lash = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.006, 0.008), pupilMat);
-      lash.position.set(side * 0.043, 0.032, 0.124);
+      const lash = new THREE.Mesh(new THREE.BoxGeometry(0.034, 0.005, 0.008), pupilMat);
+      lash.position.set(side * 0.042, 0.031, 0.125);
       headGroup.add(lash);
     }
 
@@ -853,7 +943,7 @@ function buildFacialDetailsHD(
       new RoundedBoxGeometry(0.036, isFemale ? 0.006 : 0.009, 0.01, 2, 0.002),
       hairMat
     );
-    brow.position.set(side * 0.043, 0.047, 0.121);
+    brow.position.set(side * 0.042, 0.047, 0.122);
     brow.rotation.z = side * (isFemale ? -0.14 : -0.06);
     headGroup.add(brow);
   }
@@ -987,6 +1077,11 @@ function buildFacialDetailsHD(
     micBoom.position.set(-0.085, -0.045, 0.095);
     headGroup.add(micBoom);
   }
+
+  return {
+    leftEyelid: eyelids[0],
+    rightEyelid: eyelids[1],
+  };
 }
 
 function buildHairStyleHD(
