@@ -50,6 +50,11 @@ export interface UiTranslations {
   roofFullBtn: string;
   roofGlassBtn: string;
   roofOpenBtn: string;
+  atmosNightBtn: string;
+  atmosSunsetBtn: string;
+  atmosDayBtn: string;
+  atmosAutoBtn: string;
+  audioBtn: string;
   walkingLabel: string;
   activeWorkLabel: string;
   meetingLabel: string;
@@ -230,6 +235,11 @@ export const TRANSLATIONS: Record<LanguageCode, UiTranslations> = {
     roofFullBtn: 'Roof',
     roofGlassBtn: 'Glass Roof',
     roofOpenBtn: 'Open Top',
+    atmosNightBtn: 'Night',
+    atmosSunsetBtn: 'Sunset',
+    atmosDayBtn: 'Day',
+    atmosAutoBtn: '4D Auto',
+    audioBtn: '3D Audio',
     walkingLabel: 'WALKING:',
     activeWorkLabel: 'ACTIVE WORK:',
     meetingLabel: 'MEETING:',
@@ -452,6 +462,11 @@ export const TRANSLATIONS: Record<LanguageCode, UiTranslations> = {
     roofFullBtn: 'Atap Full',
     roofGlassBtn: 'Atap Kaca',
     roofOpenBtn: 'Tanpa Atap',
+    atmosNightBtn: 'Malam',
+    atmosSunsetBtn: 'Senja',
+    atmosDayBtn: 'Siang',
+    atmosAutoBtn: '4D Auto',
+    audioBtn: 'Audio 3D',
     walkingLabel: 'BERJALAN:',
     activeWorkLabel: 'BEKERJA:',
     meetingLabel: 'RAPAT:',

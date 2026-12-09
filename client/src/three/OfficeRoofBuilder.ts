@@ -7,6 +7,7 @@ export type RoofMode = 'full' | 'glass' | 'open';
 export interface RoofBuildResult {
   roofGroup: THREE.Group;
   fanRotors: THREE.Group[];
+  heliGroup: THREE.Group;
   heliMainRotor: THREE.Group;
   heliTailRotor: THREE.Group;
   beaconLeds: THREE.Mesh[];
@@ -1002,6 +1003,7 @@ export function buildOfficeRoofAndFacadeHD(
   return {
     roofGroup,
     fanRotors,
+    heliGroup,
     heliMainRotor,
     heliTailRotor,
     beaconLeds,

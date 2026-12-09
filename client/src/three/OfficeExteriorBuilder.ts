@@ -1,46 +1,90 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 
+export interface SkyUniforms {
+  uTopColor: { value: THREE.Color };
+  uMidColor: { value: THREE.Color };
+  uBottomColor: { value: THREE.Color };
+  uSunDir: { value: THREE.Vector3 };
+  uSunColor: { value: THREE.Color };
+  uStarIntensity: { value: number };
+}
+
 export interface ExteriorBuildResult {
   evHeadlights: THREE.Mesh[];
+  skyUniforms: SkyUniforms;
+  skylineMaterials: THREE.MeshStandardMaterial[];
+  groundMaterial: THREE.MeshStandardMaterial;
   textures: THREE.Texture[];
 }
 
-function createSkyDomeTexture(): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = 512;
-  const ctx = canvas.getContext('2d')!;
-
-  const grad = ctx.createLinearGradient(0, 0, 0, 512);
-  grad.addColorStop(0.0, '#02050e');
-  grad.addColorStop(0.38, '#071124');
-  grad.addColorStop(0.52, '#112242');
-  grad.addColorStop(0.62, '#1a2f52');
-  grad.addColorStop(1.0, '#050a14');
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, 512, 512);
-
-  // Subtle stars in upper hemisphere
-  let seed = 9001;
-  const rand = () => {
-    seed = (seed * 16807) % 2147483647;
-    return (seed - 1) / 2147483646;
+function createSkyDomeShader(): {
+  material: THREE.ShaderMaterial;
+  uniforms: SkyUniforms;
+} {
+  const uniforms: SkyUniforms = {
+    uTopColor: { value: new THREE.Color('#02050e') },
+    uMidColor: { value: new THREE.Color('#09162e') },
+    uBottomColor: { value: new THREE.Color('#162b4d') },
+    uSunDir: { value: new THREE.Vector3(-0.4, 0.55, 0.5).normalize() },
+    uSunColor: { value: new THREE.Color('#fbbf24') },
+    uStarIntensity: { value: 1.0 },
   };
-  for (let i = 0; i < 240; i++) {
-    const x = rand() * 512;
-    const y = rand() * 215;
-    const alpha = 0.25 + rand() * 0.7;
-    const r = 0.6 + rand() * 1.1;
-    ctx.fillStyle = `rgba(224, 242, 254, ${alpha.toFixed(2)})`;
-    ctx.beginPath();
-    ctx.arc(x, y, r, 0, Math.PI * 2);
-    ctx.fill();
-  }
 
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
+  const material = new THREE.ShaderMaterial({
+    uniforms: uniforms as unknown as Record<string, THREE.IUniform>,
+    side: THREE.BackSide,
+    depthWrite: false,
+    fog: false,
+    vertexShader: /* glsl */ `
+      varying vec3 vWorldDir;
+      void main() {
+        vec4 worldPos = modelMatrix * vec4(position, 1.0);
+        vWorldDir = normalize(position);
+        gl_Position = projectionMatrix * viewMatrix * worldPos;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform vec3 uTopColor;
+      uniform vec3 uMidColor;
+      uniform vec3 uBottomColor;
+      uniform vec3 uSunDir;
+      uniform vec3 uSunColor;
+      uniform float uStarIntensity;
+      varying vec3 vWorldDir;
+
+      float hash(vec3 p) {
+        p = fract(p * 0.3183099 + 0.1);
+        p *= 17.0;
+        return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+      }
+
+      void main() {
+        vec3 dir = normalize(vWorldDir);
+        float h = clamp(dir.y, -0.2, 1.0);
+        vec3 col = mix(uBottomColor, uMidColor, smoothstep(-0.05, 0.25, h));
+        col = mix(col, uTopColor, smoothstep(0.22, 0.88, h));
+
+        // Soft sun / moon halo
+        float sunDot = max(dot(dir, normalize(uSunDir)), 0.0);
+        col += uSunColor * pow(sunDot, 18.0) * 0.42;
+        col += uSunColor * pow(sunDot, 220.0) * 1.1;
+
+        // Crisp procedural stars in upper night sky
+        if (uStarIntensity > 0.01 && dir.y > 0.06) {
+          float s = hash(floor(dir * 260.0));
+          if (s > 0.9965) {
+            float twinkle = smoothstep(0.9965, 1.0, s) * smoothstep(0.06, 0.35, dir.y);
+            col += vec3(0.88, 0.95, 1.0) * twinkle * uStarIntensity * 1.4;
+          }
+        }
+
+        gl_FragColor = vec4(col, 1.0);
+      }
+    `,
+  });
+
+  return { material, uniforms };
 }
 
 function createBuildingFacadeTexture(
@@ -276,23 +320,18 @@ export function buildOfficeExteriorHD(
     return t;
   };
 
-  // 1. Atmospheric Night/Twilight Sky Dome
-  const skyTex = trackTex(createSkyDomeTexture());
-  const skyDome = new THREE.Mesh(
-    new THREE.SphereGeometry(125, 32, 24),
-    new THREE.MeshBasicMaterial({ map: skyTex, side: THREE.BackSide, fog: false })
-  );
+  // 1. Dynamic 4D GLSL Sky Dome (Night / Sunset / Daylight)
+  const { material: skyMat, uniforms: skyUniforms } = createSkyDomeShader();
+  const skyDome = new THREE.Mesh(new THREE.SphereGeometry(125, 32, 24), skyMat);
   scene.add(skyDome);
 
-  // 2. Surrounding Campus Ground Plane (160m x 140m)
-  const ground = new THREE.Mesh(
-    new THREE.PlaneGeometry(170, 150),
-    new THREE.MeshStandardMaterial({
-      color: '#09101d',
-      roughness: 0.9,
-      metalness: 0.08,
-    })
-  );
+  // 2. Surrounding Campus Ground Plane (170m x 150m)
+  const groundMaterial = new THREE.MeshStandardMaterial({
+    color: '#09101d',
+    roughness: 0.9,
+    metalness: 0.08,
+  });
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(170, 150), groundMaterial);
   ground.rotation.x = -Math.PI / 2;
   ground.position.y = -0.025;
   ground.receiveShadow = true;
@@ -420,10 +459,20 @@ export function buildOfficeExteriorHD(
     { x: 28, z: 48, w: 12, d: 11, h: 38, accent: '#22d3ee', seed: 1414 },
   ];
 
+  const skylineMaterials: THREE.MeshStandardMaterial[] = [];
   const roofCapMat = new THREE.MeshStandardMaterial({ color: '#0b1322', roughness: 0.7 });
   for (const b of skylineSpecs) {
     const tex = trackTex(createBuildingFacadeTexture(b.accent, b.seed, anisotropy));
-    const sideMat = new THREE.MeshBasicMaterial({ map: tex });
+    const sideMat = new THREE.MeshStandardMaterial({
+      color: '#1e293b',
+      map: tex,
+      emissive: '#ffffff',
+      emissiveMap: tex,
+      emissiveIntensity: 0.95,
+      roughness: 0.35,
+      metalness: 0.45,
+    });
+    skylineMaterials.push(sideMat);
     const tower = new THREE.Mesh(
       new THREE.BoxGeometry(b.w, b.h, b.d),
       [sideMat, sideMat, roofCapMat, roofCapMat, sideMat, sideMat]
@@ -440,5 +489,5 @@ export function buildOfficeExteriorHD(
     scene.add(crown);
   }
 
-  return { evHeadlights, textures };
+  return { evHeadlights, skyUniforms, skylineMaterials, groundMaterial, textures };
 }

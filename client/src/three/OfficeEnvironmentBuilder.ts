@@ -21,6 +21,7 @@ export interface EnvironmentBuildResult {
   cctvLeds: THREE.Mesh[];
   textures: THREE.Texture[];
   hologramRings: THREE.Mesh[];
+  holoGlobe: THREE.Mesh;
   deskBuilder: (
     x: number,
     z: number,
@@ -644,6 +645,117 @@ export function buildOfficeEnvironmentHD(
     createOfficePlantHD(scene, px, pz);
   }
 
+  // Main Lobby Reception Kiosk + Holographic Company Globe (z = 12.6)
+  const receptionDesk = new THREE.Mesh(
+    new RoundedBoxGeometry(1.5, 1.05, 0.65, 2, 0.04),
+    new THREE.MeshStandardMaterial({ map: walnutTex, roughness: 0.35 })
+  );
+  receptionDesk.position.set(-2.85, 0.525, 12.65);
+  receptionDesk.castShadow = true;
+  scene.add(receptionDesk);
+
+  const recTop = new THREE.Mesh(
+    new RoundedBoxGeometry(1.56, 0.06, 0.72, 2, 0.02),
+    new THREE.MeshStandardMaterial({ color: '#e2e8f0', roughness: 0.2 })
+  );
+  recTop.position.set(-2.85, 1.07, 12.65);
+  scene.add(recTop);
+
+  const recLed = new THREE.Mesh(
+    new THREE.BoxGeometry(1.4, 0.03, 0.03),
+    new THREE.MeshBasicMaterial({ color: '#38bdf8' })
+  );
+  recLed.position.set(-2.85, 0.12, 12.98);
+  scene.add(recLed);
+
+  const recScreen = new THREE.Mesh(
+    new RoundedBoxGeometry(0.45, 0.3, 0.03, 2, 0.01),
+    new THREE.MeshStandardMaterial({ color: '#0ea5e9', emissive: '#0284c7', emissiveIntensity: 0.75 })
+  );
+  recScreen.position.set(-2.85, 1.24, 12.65);
+  recScreen.rotation.x = -0.35;
+  scene.add(recScreen);
+
+  // Holographic Globe Pedestal on East side of Main Lobby
+  const pedBase = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.42, 0.92, 20), trimMat);
+  pedBase.position.set(2.55, 0.46, 12.8);
+  pedBase.castShadow = true;
+  scene.add(pedBase);
+
+  const holoGlobe = new THREE.Mesh(
+    new THREE.IcosahedronGeometry(0.36, 1),
+    new THREE.MeshBasicMaterial({ color: '#38bdf8', wireframe: true, transparent: true, opacity: 0.8 })
+  );
+  holoGlobe.position.set(2.55, 1.4, 12.8);
+  scene.add(holoGlobe);
+
+  // Executive Credenza Bookcases against North Wall (z = -13.52)
+  const bookColors = ['#b91c1c', '#1d4ed8', '#047857', '#d97706', '#4338ca'];
+  for (const bx of [-16.5, -12.0, -7.5]) {
+    const shelf = new THREE.Mesh(
+      new RoundedBoxGeometry(2.1, 1.45, 0.44, 2, 0.03),
+      new THREE.MeshStandardMaterial({ map: walnutTex, roughness: 0.38 })
+    );
+    shelf.position.set(bx, 0.725, -13.54);
+    shelf.castShadow = true;
+    scene.add(shelf);
+
+    for (let row = 0; row < 2; row++) {
+      for (let b = 0; b < 7; b++) {
+        const book = new THREE.Mesh(
+          new THREE.BoxGeometry(0.11, 0.24 + (b % 3) * 0.03, 0.26),
+          new THREE.MeshStandardMaterial({ color: bookColors[(b + row) % bookColors.length], roughness: 0.65 })
+        );
+        book.position.set(bx - 0.68 + b * 0.22, 0.52 + row * 0.52, -13.42);
+        scene.add(book);
+      }
+    }
+  }
+
+  // Corridor Water Cooler & Network Printer/Copier (against Server South Wall)
+  const coolerBody = new THREE.Mesh(
+    new RoundedBoxGeometry(0.42, 1.02, 0.42, 2, 0.03),
+    new THREE.MeshStandardMaterial({ color: '#e2e8f0', roughness: 0.3 })
+  );
+  coolerBody.position.set(7.4, 0.51, -1.7);
+  coolerBody.castShadow = true;
+  scene.add(coolerBody);
+
+  const waterJug = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.15, 0.15, 0.44, 16),
+    new THREE.MeshPhysicalMaterial({ color: '#38bdf8', transparent: true, opacity: 0.52, roughness: 0.08 })
+  );
+  waterJug.position.set(7.4, 1.24, -1.7);
+  scene.add(waterJug);
+
+  const printer = new THREE.Mesh(
+    new RoundedBoxGeometry(0.86, 0.96, 0.64, 2, 0.03),
+    new THREE.MeshStandardMaterial({ color: '#334155', roughness: 0.42, metalness: 0.3 })
+  );
+  printer.position.set(9.6, 0.48, -1.68);
+  printer.castShadow = true;
+  scene.add(printer);
+
+  const printerTray = new THREE.Mesh(
+    new THREE.BoxGeometry(0.45, 0.02, 0.35),
+    new THREE.MeshBasicMaterial({ color: '#f8fafc' })
+  );
+  printerTray.position.set(9.6, 0.98, -1.55);
+  scene.add(printerTray);
+
+  // Hexagonal Acoustic Wall Art Panels (Executive North & Lounge East)
+  const hexMat1 = new THREE.MeshStandardMaterial({ color: '#1e3a5f', roughness: 0.78 });
+  const hexMat2 = new THREE.MeshStandardMaterial({ color: '#0f766e', roughness: 0.78 });
+  for (let i = 0; i < 6; i++) {
+    const hex = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.24, 0.24, 0.05, 6),
+      i % 2 === 0 ? hexMat1 : hexMat2
+    );
+    hex.rotation.x = Math.PI / 2;
+    hex.position.set(-14.2 + i * 0.45, 2.25 + (i % 2) * 0.26, -13.76);
+    scene.add(hex);
+  }
+
   // Physical Dome / Bullet CCTV Security Cameras mounted inside ceiling corners
   for (const preset of CCTV_CAMERAS.slice(1, 5)) {
     const camGroup = new THREE.Group();
@@ -859,6 +971,26 @@ export function buildOfficeEnvironmentHD(
     mug.castShadow = true;
     deskGroup.add(mug);
 
+    // Warm Architectural Desk Lamp for Executive Suite desks
+    if (isExecutive) {
+      const lampBase = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.08, 0.02, 14), legMat);
+      lampBase.position.set(-0.68, 0.81, 0.14);
+      const lampStem = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.34, 8), legMat);
+      lampStem.position.set(-0.68, 0.98, 0.14);
+      const lampShade = new THREE.Mesh(
+        new THREE.ConeGeometry(0.1, 0.09, 14),
+        new THREE.MeshStandardMaterial({
+          color: '#1e293b',
+          emissive: '#fbbf24',
+          emissiveIntensity: 0.55,
+          roughness: 0.3,
+        })
+      );
+      lampShade.position.set(-0.64, 1.15, 0.1);
+      lampShade.rotation.z = -0.35;
+      deskGroup.add(lampBase, lampStem, lampShade);
+    }
+
     scene.add(deskGroup);
     return screens;
   };
@@ -868,6 +1000,7 @@ export function buildOfficeEnvironmentHD(
     cctvLeds,
     textures,
     hologramRings,
+    holoGlobe,
     deskBuilder,
   };
 }

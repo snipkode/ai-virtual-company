@@ -24,8 +24,9 @@ import {
   buildDoorsAndSecurityGatesHD,
 } from './OfficeDoorGateBuilder';
 import { buildOfficeEnvironmentHD } from './OfficeEnvironmentBuilder';
-import { buildOfficeExteriorHD } from './OfficeExteriorBuilder';
+import { type SkyUniforms, buildOfficeExteriorHD } from './OfficeExteriorBuilder';
 import { type RoofMode, buildOfficeRoofAndFacadeHD } from './OfficeRoofBuilder';
+import { OfficeSpatialAudio } from './OfficeSpatialAudio';
 import {
   ELEVATOR_BOUNDS,
   ROOFTOP_FLOOR_Y,
@@ -35,8 +36,37 @@ import {
 import { createSpeechTexture, drawAgentScreenCanvas } from './OfficeTextures';
 
 export type { RoofMode };
+export type AtmosphereMode = 'auto' | 'day' | 'sunset' | 'night';
 export type GhostCameraMode = 'chase' | 'first_person' | 'orbit';
 export type EmployeeFollowMode = 'off' | 'ptz' | 'chase' | 'first_person';
+
+interface RooftopBreakState {
+  phase: 'ground' | 'to_lift' | 'riding_up' | 'to_terrace' | 'at_terrace' | 'to_lift_down' | 'riding_down';
+  spotIndex: number;
+  walkPhase: number;
+}
+
+const ROOFTOP_BREAK_SPOTS: ReadonlyArray<{ x: number; z: number; rotY: number }> = [
+  { x: 11.2, z: 5.8, rotY: 0.4 },
+  { x: 11.2, z: 8.8, rotY: -0.4 },
+  { x: 15.2, z: 5.8, rotY: -0.4 },
+  { x: 15.2, z: 8.8, rotY: 0.4 },
+  { x: 16.0, z: 4.5, rotY: Math.PI / 2 },
+];
+
+const ROOFTOP_BREAK_ELIGIBLE = new Set([
+  'ceo',
+  'cto',
+  'cpo',
+  'cmo',
+  'uiux',
+  'frontend',
+  'fullstack',
+  'architect',
+  'qa',
+  'project_mgr',
+  'biz_analyst',
+]);
 
 function shortestAngleDiff(from: number, to: number): number {
   let diff = to - from;
@@ -68,15 +98,24 @@ export class OfficeScene3D {
   private readonly cctvLeds: THREE.Mesh[];
   private readonly hologramRings: THREE.Mesh[];
   private readonly fanRotors: THREE.Group[];
+  private readonly heliGroup: THREE.Group;
   private readonly heliMainRotor: THREE.Group;
   private readonly heliTailRotor: THREE.Group;
+  private readonly holoGlobe: THREE.Mesh;
   private readonly beaconLeds: THREE.Mesh[];
   private readonly windsock: THREE.Group;
+  private readonly skyUniforms: SkyUniforms;
+  private readonly skylineMaterials: THREE.MeshStandardMaterial[];
+  private readonly groundMaterial: THREE.MeshStandardMaterial;
+  private hemiLight!: THREE.HemisphereLight;
+  private keyLight!: THREE.DirectionalLight;
+  private readonly spatialAudio = new OfficeSpatialAudio();
+  private readonly rooftopBreakStates = new Map<string, RooftopBreakState>();
   private readonly cabGroup: THREE.Group;
   private readonly cabFloorLed: THREE.Mesh;
   private readonly cabDoorLeft: THREE.Mesh;
   private readonly cabDoorRight: THREE.Mesh;
-  private readonly doorGateItems: Array<{ item: AnimatedGateOrDoor; openAmount: number }> = [];
+  private readonly doorGateItems: Array<{ item: AnimatedGateOrDoor; openAmount: number; wasOpen: boolean }> = [];
   private readonly setRoofModeFn: (mode: RoofMode) => void;
   private readonly envTextures: THREE.Texture[];
   private readonly selectionRing: THREE.Mesh;
@@ -85,6 +124,9 @@ export class OfficeScene3D {
   private quadMode = false;
   private hdMode = true;
   private roofMode: RoofMode = 'full';
+  private atmosphereMode: AtmosphereMode = 'night';
+  private simHourUtc = 22;
+  private heliHoverLift = 0;
   private elevatorY = 0;
   private elevatorTargetY = 0;
   private elevatorDoorOpen = 1;
@@ -256,10 +298,12 @@ export class OfficeScene3D {
     this.serverLeds = envResult.serverLeds;
     this.cctvLeds = envResult.cctvLeds;
     this.hologramRings = envResult.hologramRings;
+    this.holoGlobe = envResult.holoGlobe;
     this.envTextures = envResult.textures;
 
     const roofResult = buildOfficeRoofAndFacadeHD(this.scene, maxAnisotropy);
     this.fanRotors = roofResult.fanRotors;
+    this.heliGroup = roofResult.heliGroup;
     this.heliMainRotor = roofResult.heliMainRotor;
     this.heliTailRotor = roofResult.heliTailRotor;
     this.beaconLeds = roofResult.beaconLeds;
@@ -268,6 +312,9 @@ export class OfficeScene3D {
     this.envTextures.push(...roofResult.textures);
 
     const exteriorResult = buildOfficeExteriorHD(this.scene, maxAnisotropy);
+    this.skyUniforms = exteriorResult.skyUniforms;
+    this.skylineMaterials = exteriorResult.skylineMaterials;
+    this.groundMaterial = exteriorResult.groundMaterial;
     this.envTextures.push(...exteriorResult.textures);
 
     const stairElev = buildStairAndElevatorHD(this.scene, maxAnisotropy);
@@ -279,7 +326,7 @@ export class OfficeScene3D {
 
     const doorsResult = buildDoorsAndSecurityGatesHD(this.scene);
     for (const item of doorsResult.items) {
-      this.doorGateItems.push({ item, openAmount: 0 });
+      this.doorGateItems.push({ item, openAmount: 0, wasOpen: false });
     }
     this.envTextures.push(...doorsResult.textures);
 
@@ -310,24 +357,24 @@ export class OfficeScene3D {
   }
 
   private setupLighting(): void {
-    const hemi = new THREE.HemisphereLight(0xdbeafe, 0x0f172a, 0.72);
-    this.scene.add(hemi);
+    this.hemiLight = new THREE.HemisphereLight(0xdbeafe, 0x0f172a, 0.72);
+    this.scene.add(this.hemiLight);
 
-    const keyLight = new THREE.DirectionalLight(0xf8fafc, 1.45);
-    keyLight.position.set(-16, 28, 18);
-    keyLight.castShadow = true;
-    keyLight.shadow.mapSize.width = 2048;
-    keyLight.shadow.mapSize.height = 2048;
-    keyLight.shadow.camera.near = 2;
-    keyLight.shadow.camera.far = 70;
-    keyLight.shadow.camera.left = -24;
-    keyLight.shadow.camera.right = 24;
-    keyLight.shadow.camera.top = 20;
-    keyLight.shadow.camera.bottom = -20;
-    keyLight.shadow.bias = -0.0004;
-    keyLight.shadow.normalBias = 0.02;
-    keyLight.shadow.radius = 2.5;
-    this.scene.add(keyLight);
+    this.keyLight = new THREE.DirectionalLight(0xf8fafc, 1.45);
+    this.keyLight.position.set(-16, 28, 18);
+    this.keyLight.castShadow = true;
+    this.keyLight.shadow.mapSize.width = 2048;
+    this.keyLight.shadow.mapSize.height = 2048;
+    this.keyLight.shadow.camera.near = 2;
+    this.keyLight.shadow.camera.far = 70;
+    this.keyLight.shadow.camera.left = -24;
+    this.keyLight.shadow.camera.right = 24;
+    this.keyLight.shadow.camera.top = 20;
+    this.keyLight.shadow.camera.bottom = -20;
+    this.keyLight.shadow.bias = -0.0004;
+    this.keyLight.shadow.normalBias = 0.02;
+    this.keyLight.shadow.radius = 2.5;
+    this.scene.add(this.keyLight);
 
     // Architectural rim light for crisp 3D depth & metallic edge highlights
     const rimLight = new THREE.DirectionalLight(0x38bdf8, 0.55);
@@ -577,6 +624,21 @@ export class OfficeScene3D {
       cam.lookAt(view.lx, view.ly, view.lz);
       cam.updateProjectionMatrix();
     }
+  }
+
+  public setAtmosphereMode(mode: AtmosphereMode): void {
+    this.atmosphereMode = mode;
+  }
+
+  public syncSimTime(simTimeIso: string): void {
+    const d = new Date(simTimeIso);
+    if (!Number.isNaN(d.getTime())) {
+      this.simHourUtc = d.getUTCHours() + d.getUTCMinutes() / 60;
+    }
+  }
+
+  public setAudioEnabled(enabled: boolean): void {
+    this.spatialAudio.setEnabled(enabled);
   }
 
   public setRoofMode(mode: RoofMode): void {
@@ -948,14 +1010,153 @@ export class OfficeScene3D {
     for (let i = 0; i < this.fanRotors.length; i++) {
       this.fanRotors[i].rotation.y += dt * (4.5 + (i % 2) * 1.4);
     }
-    this.heliMainRotor.rotation.y += dt * 1.6;
-    this.heliTailRotor.rotation.x += dt * 5.2;
+
+    // 4D Atmosphere Lighting & Sky Dome Blending (Night / Sunset / Day / Auto UTC)
+    let resolvedAtmos: 'day' | 'sunset' | 'night' = 'night';
+    if (this.atmosphereMode === 'auto') {
+      const h = this.simHourUtc;
+      if (h >= 7.5 && h < 16.5) resolvedAtmos = 'day';
+      else if ((h >= 5.5 && h < 7.5) || (h >= 16.5 && h < 19.0)) resolvedAtmos = 'sunset';
+      else resolvedAtmos = 'night';
+    } else {
+      resolvedAtmos = this.atmosphereMode;
+    }
+
+    const atmosDamp = dampFactor(2.4, dt);
+    const targetSkyTop =
+      resolvedAtmos === 'day'
+        ? new THREE.Color('#1d4ed8')
+        : resolvedAtmos === 'sunset'
+          ? new THREE.Color('#1e1b4b')
+          : new THREE.Color('#02050e');
+    const targetSkyMid =
+      resolvedAtmos === 'day'
+        ? new THREE.Color('#60a5fa')
+        : resolvedAtmos === 'sunset'
+          ? new THREE.Color('#9a3412')
+          : new THREE.Color('#09162e');
+    const targetSkyBot =
+      resolvedAtmos === 'day'
+        ? new THREE.Color('#bae6fd')
+        : resolvedAtmos === 'sunset'
+          ? new THREE.Color('#f59e0b')
+          : new THREE.Color('#162b4d');
+    const targetSunCol =
+      resolvedAtmos === 'day'
+        ? new THREE.Color('#fffbeb')
+        : resolvedAtmos === 'sunset'
+          ? new THREE.Color('#fb923c')
+          : new THREE.Color('#93c5fd');
+    const targetSunDir =
+      resolvedAtmos === 'day'
+        ? new THREE.Vector3(-0.35, 0.85, 0.4).normalize()
+        : resolvedAtmos === 'sunset'
+          ? new THREE.Vector3(-0.75, 0.22, 0.55).normalize()
+          : new THREE.Vector3(-0.4, 0.55, 0.5).normalize();
+
+    this.skyUniforms.uTopColor.value.lerp(targetSkyTop, atmosDamp);
+    this.skyUniforms.uMidColor.value.lerp(targetSkyMid, atmosDamp);
+    this.skyUniforms.uBottomColor.value.lerp(targetSkyBot, atmosDamp);
+    this.skyUniforms.uSunColor.value.lerp(targetSunCol, atmosDamp);
+    this.skyUniforms.uSunDir.value.lerp(targetSunDir, atmosDamp).normalize();
+    const targetStars = resolvedAtmos === 'night' ? 1.0 : resolvedAtmos === 'sunset' ? 0.25 : 0.0;
+    this.skyUniforms.uStarIntensity.value +=
+      (targetStars - this.skyUniforms.uStarIntensity.value) * atmosDamp;
+
+    if (this.scene.fog instanceof THREE.FogExp2) {
+      const targetFogCol =
+        resolvedAtmos === 'day'
+          ? new THREE.Color('#7db4e0')
+          : resolvedAtmos === 'sunset'
+            ? new THREE.Color('#3b2232')
+            : new THREE.Color('#071022');
+      const targetFogDens =
+        resolvedAtmos === 'day' ? 0.0028 : resolvedAtmos === 'sunset' ? 0.0042 : 0.0052;
+      this.scene.fog.color.lerp(targetFogCol, atmosDamp);
+      this.scene.fog.density += (targetFogDens - this.scene.fog.density) * atmosDamp;
+    }
+
+    const targetHemiSky =
+      resolvedAtmos === 'day'
+        ? new THREE.Color('#f0f9ff')
+        : resolvedAtmos === 'sunset'
+          ? new THREE.Color('#fed7aa')
+          : new THREE.Color('#dbeafe');
+    const targetHemiInt = resolvedAtmos === 'day' ? 1.25 : resolvedAtmos === 'sunset' ? 0.92 : 0.72;
+    this.hemiLight.color.lerp(targetHemiSky, atmosDamp);
+    this.hemiLight.intensity += (targetHemiInt - this.hemiLight.intensity) * atmosDamp;
+
+    const targetKeyCol =
+      resolvedAtmos === 'day'
+        ? new THREE.Color('#fffbeb')
+        : resolvedAtmos === 'sunset'
+          ? new THREE.Color('#fdba74')
+          : new THREE.Color('#f8fafc');
+    const targetKeyInt = resolvedAtmos === 'day' ? 2.25 : resolvedAtmos === 'sunset' ? 1.95 : 1.45;
+    const targetKeyPos =
+      resolvedAtmos === 'day'
+        ? new THREE.Vector3(-14, 34, 18)
+        : resolvedAtmos === 'sunset'
+          ? new THREE.Vector3(-28, 13, 20)
+          : new THREE.Vector3(-16, 28, 18);
+    this.keyLight.color.lerp(targetKeyCol, atmosDamp);
+    this.keyLight.intensity += (targetKeyInt - this.keyLight.intensity) * atmosDamp;
+    this.keyLight.position.lerp(targetKeyPos, atmosDamp);
+
+    const targetEnvInt =
+      !this.hdMode
+        ? 0.25
+        : resolvedAtmos === 'day'
+          ? 0.85
+          : resolvedAtmos === 'sunset'
+            ? 0.68
+            : 0.52;
+    this.scene.environmentIntensity +=
+      (targetEnvInt - this.scene.environmentIntensity) * atmosDamp;
+
+    const targetBloom = resolvedAtmos === 'day' ? 0.12 : resolvedAtmos === 'sunset' ? 0.21 : 0.24;
+    this.bloomPass.strength += (targetBloom - this.bloomPass.strength) * atmosDamp;
+
+    const targetSkylineEmissive =
+      resolvedAtmos === 'day' ? 0.16 : resolvedAtmos === 'sunset' ? 0.68 : 0.95;
+    for (const mat of this.skylineMaterials) {
+      mat.emissiveIntensity += (targetSkylineEmissive - mat.emissiveIntensity) * atmosDamp;
+    }
+    const targetGround =
+      resolvedAtmos === 'day'
+        ? new THREE.Color('#1e293b')
+        : resolvedAtmos === 'sunset'
+          ? new THREE.Color('#181929')
+          : new THREE.Color('#09101d');
+    this.groundMaterial.color.lerp(targetGround, atmosDamp);
+
+    // Helicopter Event Hover Patrol when any AI agent is deploying
+    let anyDeploying = false;
+    for (const rig of this.rigs.values()) {
+      if (rig.activity === 'deploying') {
+        anyDeploying = true;
+        break;
+      }
+    }
+    const targetLift = anyDeploying ? 1.45 : 0;
+    this.heliHoverLift += (targetLift - this.heliHoverLift) * dampFactor(1.8, dt);
+    const heliSpeedScale = 1 + this.heliHoverLift * 5.5;
+    this.heliMainRotor.rotation.y += dt * (1.6 * heliSpeedScale);
+    this.heliTailRotor.rotation.x += dt * (5.2 * heliSpeedScale);
+    this.heliGroup.position.y =
+      4.1 +
+      this.heliHoverLift +
+      (this.heliHoverLift > 0.1 ? Math.sin(now * 0.0022) * 0.16 : 0);
+    this.heliGroup.rotation.y =
+      0.48 + (this.heliHoverLift > 0.1 ? Math.sin(now * 0.0009) * 0.18 : 0);
+
+    this.holoGlobe.rotation.y += dt * 0.75;
     this.windsock.rotation.y = Math.sin(now * 0.0018) * 0.28 + 0.35;
     for (const ring of this.hologramRings) {
       ring.scale.setScalar(1 + Math.sin(now * 0.003) * 0.06);
     }
 
-    // Smooth character interpolation & procedural limb animation
+    // Smooth character interpolation, Rooftop Sky Garden breaks & limb animation
     for (const rig of this.rigs.values()) {
       if (
         rig.id === this.selectedAgentId ||
@@ -965,28 +1166,112 @@ export class OfficeScene3D {
         this.renderAgentScreenTexture(rig, now);
       }
 
-      const distDesk = Math.hypot(
-        rig.targetPos.x - rig.deskPos.x,
-        rig.targetPos.z - rig.deskPos.z
-      );
-      const isAtBoardSeat = BOARDROOM_SEATS.some(
-        (s) => Math.hypot(rig.targetPos.x - s.x, rig.targetPos.z - s.z) < 0.45
-      );
-      const isSeatedPose =
-        rig.activity === 'working' ||
-        rig.activity === 'reviewing' ||
-        (rig.activity === 'meeting' && isAtBoardSeat);
-
-      let desiredX = rig.targetPos.x;
-      let desiredZ = rig.targetPos.z;
-      if (rig.activity === 'idle' && distDesk < 0.35) {
-        const rightX = Math.cos(rig.deskFacing);
-        const rightZ = -Math.sin(rig.deskFacing);
-        desiredX -= rightX * 0.48;
-        desiredZ -= rightZ * 0.48;
+      let rb = this.rooftopBreakStates.get(rig.id);
+      if (!rb) {
+        const spotIdx = Math.abs(rig.id.charCodeAt(0) + rig.id.length) % ROOFTOP_BREAK_SPOTS.length;
+        rb = { phase: 'ground', spotIndex: spotIdx, walkPhase: 0 };
+        this.rooftopBreakStates.set(rig.id, rb);
       }
 
-      rig.root.position.lerp(new THREE.Vector3(desiredX, 0, desiredZ), Math.min(1, dt * 12));
+      const eligibleForRoof = ROOFTOP_BREAK_ELIGIBLE.has(rig.id);
+      if (rig.activity === 'break' && eligibleForRoof && rb.phase === 'ground') {
+        rb.phase = 'to_lift';
+      } else if (
+        rig.activity !== 'break' &&
+        (rb.phase === 'to_terrace' || rb.phase === 'at_terrace' || rb.phase === 'riding_up')
+      ) {
+        rb.phase = 'to_lift_down';
+      } else if (rig.activity !== 'break' && rb.phase === 'to_lift') {
+        rb.phase = 'ground';
+      }
+
+      let visualWalkOverride = false;
+      if (rb.phase !== 'ground') {
+        const curPos = rig.root.position;
+        const moveToward = (tx: number, ty: number, tz: number, speed: number): boolean => {
+          const dx = tx - curPos.x;
+          const dz = tz - curPos.z;
+          const distXZ = Math.hypot(dx, dz);
+          const dy = ty - curPos.y;
+          if (distXZ > 0.05) {
+            rig.targetRotY = Math.atan2(dx, dz);
+            const step = Math.min(distXZ, speed * dt);
+            curPos.x += (dx / distXZ) * step;
+            curPos.z += (dz / distXZ) * step;
+            rb!.walkPhase += dt * 9;
+            visualWalkOverride = true;
+          }
+          if (Math.abs(dy) > 0.02) {
+            const stepY = Math.min(Math.abs(dy), 1.9 * dt) * Math.sign(dy);
+            curPos.y += stepY;
+          }
+          return distXZ <= 0.1 && Math.abs(dy) <= 0.05;
+        };
+
+        if (rb.phase === 'to_lift') {
+          if (moveToward(ELEVATOR_BOUNDS.cx, 0, ELEVATOR_BOUNDS.cz, 2.7)) {
+            rb.phase = 'riding_up';
+          }
+        } else if (rb.phase === 'riding_up') {
+          rig.targetRotY = 0;
+          if (moveToward(ELEVATOR_BOUNDS.cx, ROOFTOP_FLOOR_Y, ELEVATOR_BOUNDS.cz, 1.5)) {
+            rb.phase = 'to_terrace';
+          }
+        } else if (rb.phase === 'to_terrace') {
+          const spot = ROOFTOP_BREAK_SPOTS[rb.spotIndex];
+          const waypointX = curPos.x < 7.6 ? 7.8 : spot.x;
+          const waypointZ = curPos.z < 2.2 ? 2.4 : spot.z;
+          if (
+            curPos.x < 7.6 || curPos.z < 2.2
+              ? moveToward(waypointX, ROOFTOP_FLOOR_Y, waypointZ, 2.4)
+              : moveToward(spot.x, ROOFTOP_FLOOR_Y, spot.z, 2.4)
+          ) {
+            rb.phase = 'at_terrace';
+          }
+        } else if (rb.phase === 'at_terrace') {
+          const spot = ROOFTOP_BREAK_SPOTS[rb.spotIndex];
+          rig.targetRotY = spot.rotY;
+          curPos.y = ROOFTOP_FLOOR_Y;
+        } else if (rb.phase === 'to_lift_down') {
+          if (
+            curPos.x > 6.8 || curPos.z > 2.2
+              ? moveToward(5.65, ROOFTOP_FLOOR_Y, 1.8, 2.6)
+              : moveToward(ELEVATOR_BOUNDS.cx, ROOFTOP_FLOOR_Y, ELEVATOR_BOUNDS.cz, 2.6)
+          ) {
+            rb.phase = 'riding_down';
+          }
+        } else if (rb.phase === 'riding_down') {
+          rig.targetRotY = 0;
+          if (moveToward(ELEVATOR_BOUNDS.cx, 0, ELEVATOR_BOUNDS.cz, 1.5)) {
+            rb.phase = 'ground';
+          }
+        }
+      } else {
+        const distDesk = Math.hypot(
+          rig.targetPos.x - rig.deskPos.x,
+          rig.targetPos.z - rig.deskPos.z
+        );
+        let desiredX = rig.targetPos.x;
+        let desiredZ = rig.targetPos.z;
+        if (rig.activity === 'idle' && distDesk < 0.35) {
+          const rightX = Math.cos(rig.deskFacing);
+          const rightZ = -Math.sin(rig.deskFacing);
+          desiredX -= rightX * 0.48;
+          desiredZ -= rightZ * 0.48;
+        }
+        rig.root.position.lerp(new THREE.Vector3(desiredX, 0, desiredZ), Math.min(1, dt * 12));
+      }
+
+      const isAtBoardSeat =
+        rb.phase === 'ground' &&
+        BOARDROOM_SEATS.some(
+          (s) => Math.hypot(rig.targetPos.x - s.x, rig.targetPos.z - s.z) < 0.45
+        );
+      const isSeatedPose =
+        rb.phase === 'ground' &&
+        (rig.activity === 'working' ||
+          rig.activity === 'reviewing' ||
+          (rig.activity === 'meeting' && isAtBoardSeat));
 
       let diff = rig.targetRotY - rig.root.rotation.y;
       while (diff > Math.PI) diff -= Math.PI * 2;
@@ -995,22 +1280,23 @@ export class OfficeScene3D {
 
       rig.coffeeCup.visible = rig.activity === 'break';
 
-      if (rig.activity === 'walking') {
-        const swing = Math.sin(rig.walkPhase) * 0.56;
+      if (rig.activity === 'walking' || visualWalkOverride) {
+        const wp = visualWalkOverride ? rb.walkPhase : rig.walkPhase;
+        const swing = Math.sin(wp) * 0.56;
         rig.leftLeg.rotation.x = swing;
         rig.rightLeg.rotation.x = -swing;
-        rig.leftKnee.rotation.x = Math.max(0, -Math.cos(rig.walkPhase) * 0.55);
-        rig.rightKnee.rotation.x = Math.max(0, Math.cos(rig.walkPhase) * 0.55);
+        rig.leftKnee.rotation.x = Math.max(0, -Math.cos(wp) * 0.55);
+        rig.rightKnee.rotation.x = Math.max(0, Math.cos(wp) * 0.55);
 
         rig.leftArm.rotation.x = -swing * 0.65;
         rig.rightArm.rotation.x = swing * 0.65;
         rig.leftElbow.rotation.x = -0.28;
         rig.rightElbow.rotation.x = -0.28;
 
-        rig.torsoGroup.rotation.y = Math.sin(rig.walkPhase) * 0.08;
+        rig.torsoGroup.rotation.y = Math.sin(wp) * 0.08;
         rig.torsoGroup.rotation.x = 0.05;
         rig.headGroup.rotation.y = -rig.torsoGroup.rotation.y * 0.6;
-        rig.bodyGroup.position.y = Math.abs(Math.cos(rig.walkPhase)) * 0.045;
+        rig.bodyGroup.position.y = Math.abs(Math.cos(wp)) * 0.045;
       } else if (isSeatedPose) {
         rig.leftLeg.rotation.x = -1.32;
         rig.rightLeg.rotation.x = -1.32;
@@ -1161,6 +1447,7 @@ export class OfficeScene3D {
             this.ghostRidingElevator = false;
             this.justExitedElevator = true;
             this.elevatorDwellMs = 0;
+            this.spatialAudio.playElevatorChime();
 
             const zone = this.detectGhostZone(gx, gz, this.elevatorY);
             if (zone !== this.lastGhostZone) {
@@ -1399,7 +1686,7 @@ export class OfficeScene3D {
               sel.activity === 'working' ||
               sel.activity === 'reviewing' ||
               sel.activity === 'meeting';
-            const targetEyeY = isSeated ? 1.24 : 1.54;
+            const targetEyeY = sel.root.position.y + (isSeated ? 1.24 : 1.54);
             this.empSmoothedEyeY +=
               (targetEyeY - this.empSmoothedEyeY) * dampFactor(4.5, dt);
 
@@ -1434,7 +1721,7 @@ export class OfficeScene3D {
           } else if (this.followMode === 'chase' && !this.camGlide) {
             const desiredTarget = new THREE.Vector3(
               sel.root.position.x,
-              1.2,
+              sel.root.position.y + 1.2,
               sel.root.position.z
             );
             this.controls.target.lerp(desiredTarget, dampFactor(6.5, dt));
@@ -1459,12 +1746,13 @@ export class OfficeScene3D {
               this.primaryCamera.position.z =
                 this.controls.target.z + Math.cos(nextAngle) * horizDist;
               this.primaryCamera.position.y +=
-                (2.25 - this.primaryCamera.position.y) * dampFactor(3.5, dt);
+                (sel.root.position.y + 2.25 - this.primaryCamera.position.y) *
+                dampFactor(3.5, dt);
             }
           } else if (this.followMode === 'ptz') {
             const desiredTarget = new THREE.Vector3(
               sel.root.position.x,
-              1.1,
+              sel.root.position.y + 1.1,
               sel.root.position.z
             );
             this.controls.target.lerp(desiredTarget, dampFactor(4.5, dt));
@@ -1495,7 +1783,7 @@ export class OfficeScene3D {
       }
     }
 
-    // Proximity auto-open/close for all Doors & Security Turnstile Gates
+    // Proximity auto-open/close for all Doors & Security Turnstile Gates (1F & Rooftop)
     const doorDamp = dampFactor(9, dt);
     const gxDoor = this.ghostRig.root.position.x;
     const gyDoor = this.ghostRig.root.position.y;
@@ -1509,20 +1797,32 @@ export class OfficeScene3D {
         Math.hypot(gxDoor - item.x, gzDoor - item.z) < item.triggerRadius
       ) {
         shouldOpen = true;
-      } else if (item.y < 1.0) {
+      } else {
         for (const rig of this.rigs.values()) {
           if (
+            Math.abs(rig.root.position.y - item.y) < 1.2 &&
             Math.hypot(rig.root.position.x - item.x, rig.root.position.z - item.z) <
-            item.triggerRadius
+              item.triggerRadius
           ) {
             shouldOpen = true;
             break;
           }
         }
       }
+      if (shouldOpen && !entry.wasOpen) {
+        const camDist = Math.hypot(
+          this.primaryCamera.position.x - item.x,
+          this.primaryCamera.position.y - item.y,
+          this.primaryCamera.position.z - item.z
+        );
+        this.spatialAudio.playDoorWhoosh(camDist);
+      }
+      entry.wasOpen = shouldOpen;
       entry.openAmount += ((shouldOpen ? 1 : 0) - entry.openAmount) * doorDamp;
       item.update(entry.openAmount, shouldOpen);
     }
+
+    this.spatialAudio.updateListener(this.primaryCamera.position);
 
     const w = this.container.clientWidth;
     const h = this.container.clientHeight;
@@ -1584,6 +1884,7 @@ export class OfficeScene3D {
       rig.labelSprite.material.map?.dispose();
       rig.speechSprite.material.map?.dispose();
     }
+    this.spatialAudio.dispose();
     this.envRenderTarget.dispose();
     this.composer.dispose();
     this.controls.dispose();

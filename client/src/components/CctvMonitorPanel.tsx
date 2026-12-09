@@ -5,6 +5,7 @@ import {
   ArrowUp,
   Building2,
   Camera,
+  Clock,
   Crosshair,
   Eye,
   Ghost,
@@ -15,7 +16,11 @@ import {
   RotateCcw,
   ScanLine,
   Sparkles,
+  Sun,
+  Sunset,
   Terminal,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type {
@@ -25,6 +30,7 @@ import type {
 } from '../../../shared/types';
 import type { UiTranslations } from '../i18n';
 import type {
+  AtmosphereMode,
   EmployeeFollowMode,
   GhostCameraMode,
   OfficeScene3D,
@@ -70,6 +76,8 @@ export function CctvMonitorPanel({
   const [scanlines, setScanlines] = useState(true);
   const [hdMode, setHdMode] = useState(true);
   const [roofMode, setRoofMode] = useState<RoofMode>('full');
+  const [atmosMode, setAtmosMode] = useState<AtmosphereMode>('night');
+  const [audioOn, setAudioOn] = useState(false);
   const [showLiveLogs, setShowLiveLogs] = useState(true);
   const [followMode, setFollowMode] = useState<EmployeeFollowMode>('off');
 
@@ -106,6 +114,10 @@ export function CctvMonitorPanel({
   useEffect(() => {
     sceneRef.current?.syncAgents(agents);
   }, [agents]);
+
+  useEffect(() => {
+    sceneRef.current?.syncSimTime(simTimeIso);
+  }, [simTimeIso]);
 
   useEffect(() => {
     sceneRef.current?.setSelectedAgent(selectedAgentId);
@@ -180,6 +192,19 @@ export function CctvMonitorPanel({
     const next = order[(order.indexOf(roofMode) + 1) % order.length];
     setRoofMode(next);
     sceneRef.current?.setRoofMode(next);
+  };
+
+  const handleCycleAtmosMode = () => {
+    const order: AtmosphereMode[] = ['night', 'sunset', 'day', 'auto'];
+    const next = order[(order.indexOf(atmosMode) + 1) % order.length];
+    setAtmosMode(next);
+    sceneRef.current?.setAtmosphereMode(next);
+  };
+
+  const handleToggleAudio = () => {
+    const next = !audioOn;
+    setAudioOn(next);
+    sceneRef.current?.setAudioEnabled(next);
   };
 
   const handleResetCam = () => {
@@ -392,6 +417,52 @@ export function CctvMonitorPanel({
                 ? t.roofGlassBtn
                 : t.roofOpenBtn}
           </span>
+        </button>
+
+        <button
+          onClick={handleCycleAtmosMode}
+          className={`inline-flex items-center gap-1 rounded-xl px-2 py-1 text-[11px] font-semibold transition active:scale-95 cursor-pointer ${
+            atmosMode === 'day'
+              ? 'bg-sky-400/25 text-sky-200'
+              : atmosMode === 'sunset'
+                ? 'bg-amber-500/25 text-amber-200'
+                : atmosMode === 'auto'
+                  ? 'bg-violet-500/25 text-violet-200'
+                  : 'text-slate-300 hover:bg-white/10'
+          }`}
+          title="Cycle 4D Atmosphere (Night / Sunset / Day / 4D Auto UTC)"
+        >
+          {atmosMode === 'day' ? (
+            <Sun className="h-3.5 w-3.5" />
+          ) : atmosMode === 'sunset' ? (
+            <Sunset className="h-3.5 w-3.5" />
+          ) : atmosMode === 'auto' ? (
+            <Clock className="h-3.5 w-3.5" />
+          ) : (
+            <Moon className="h-3.5 w-3.5" />
+          )}
+          <span className="hidden lg:inline">
+            {atmosMode === 'day'
+              ? t.atmosDayBtn
+              : atmosMode === 'sunset'
+                ? t.atmosSunsetBtn
+                : atmosMode === 'auto'
+                  ? t.atmosAutoBtn
+                  : t.atmosNightBtn}
+          </span>
+        </button>
+
+        <button
+          onClick={handleToggleAudio}
+          className={`inline-flex items-center gap-1 rounded-xl px-2 py-1 text-[11px] font-medium transition active:scale-95 cursor-pointer ${
+            audioOn
+              ? 'bg-emerald-500/25 text-emerald-200'
+              : 'text-slate-400 hover:bg-white/10'
+          }`}
+          title="Toggle 3D Spatial Office Audio"
+        >
+          {audioOn ? <Volume2 className="h-3.5 w-3.5" /> : <VolumeX className="h-3.5 w-3.5" />}
+          <span className="hidden xl:inline">{t.audioBtn}</span>
         </button>
 
         <button
