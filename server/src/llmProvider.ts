@@ -785,6 +785,7 @@ export class HybridAiBrain {
   } | null> {
     if (this.settings.mode === 'offline_autopilot') return null;
 
+    const isLocal = this.isLocalUrl(this.settings.baseUrl);
     const uiLang = language === 'id' ? 'Bahasa Indonesia' : 'English';
     const preferPython = /\b(python|fastapi|flask|chatbot|llm|ml|ai|nlp|bot|data)\b/i.test(
       `${title} ${description}`
@@ -795,7 +796,14 @@ export class HybridAiBrain {
 - Dockerfile (FROM python:3.12-alpine, WORKDIR /app, COPY . ., EXPOSE 3000, CMD ["python", "src/server.py"])
 - src/server.py (HTTP server on PORT env default 3000, serving GET / -> index.html, /styles.css, /app.js, GET /api/health, plus domain APIs)
 - tests/test_app.py (unittest.TestCase testing domain logic & health)`
-      : `Use Node.js 22 ESM stdlib (node:http, node:fs, node:path) or Python 3.12 stdlib. Emit the UI files FIRST, then backend. Required files:
+      : isLocal
+        ? `The verified Node.js 22 backend API, tests, and Docker Compose stack are attached automatically by the platform.
+Focus 100% on crafting a unique, rich, responsive frontend UI in EXACTLY these 3 files (emit them in order):
+- index.html (complete semantic HTML5 document with <meta name="viewport" ...> and unique brand <title>)
+- styles.css (polished domain-tailored visual palette, typography, cards, and responsive layout)
+- app.js (interactive vanilla JS behavior; never omit index.html, styles.css, or app.js)
+Do NOT output backend, test, or Docker files.`
+        : `Use Node.js 22 ESM stdlib (node:http, node:fs, node:path) or Python 3.12 stdlib. Emit the UI files FIRST, then backend. Required files:
 - index.html, styles.css, app.js (complete interactive UI; never omit these)
 - Dockerfile
 - src/server.mjs (exporting createProductServer() serving GET /api/health + domain APIs + static files)
@@ -816,7 +824,12 @@ Directive Details: ${description}
 Project Slug: ${slug}
 Generate all required project files using ===FILE: <path>=== ... ===END_FILE=== blocks.`;
 
-    const live = await this.callChatCompletion(systemPrompt, userPrompt, 7000, true);
+    const live = await this.callChatCompletion(
+      systemPrompt,
+      userPrompt,
+      isLocal && !preferPython ? 3600 : 7000,
+      true
+    );
     if (!live) return null;
 
     const files = this.parseDelimitedFiles(live.text);
@@ -964,6 +977,7 @@ Return corrected complete files using ===FILE: <path>=== ... ===END_FILE=== bloc
 
     const systemPrompt = `You are an autonomous Senior Fullstack Engineering team continuing development (revision) on an existing ${techStack} project.
 Apply the Board's revision request cleanly while keeping ALL syntax checks, automated tests, and security rules passing.
+Important: output ONLY the modified or added file(s)${targetFilename ? ` (focus on ${targetFilename})` : ''} — NEVER repeat unchanged files.
 Safety rules: in app.js NEVER use innerHTML =, eval(), or new Function; use textContent/createElement.
 Write UI copy in ${uiLang}.
 Return ONLY the modified/added complete files using strict delimiters:

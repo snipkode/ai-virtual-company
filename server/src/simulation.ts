@@ -927,31 +927,33 @@ export class CompanySimulation {
       return project;
     }
 
-    // Kick off AI copy + full multi-file code generation asynchronously using active LLM (Claude / Ollama / OpenCode / OpenAI)
-    const codegenEpoch = this.workEpoch;
-    const copyJob = this.brain
-      .generateProjectCopy(
-        directive.title,
-        directive.description,
-        this.config.language
-      )
-      .then((copy) => {
-        if (this.disposed || this.config.halted || codegenEpoch !== this.workEpoch) return;
-        this.workspace.writeProjectFile(
-          project,
-          '02-marketing-copy.json',
-          JSON.stringify(copy, null, 2),
-          'cmo',
-          'Dynamic AI Copy'
-        );
-        this.broadcast({ type: 'project_upsert', payload: project });
-      })
-      .finally(() => {
-        this.pendingPromises.delete(copyJob);
-      });
-    this.pendingPromises.add(copyJob);
-
+    // Prioritize full project codegen on local Ollama before auxiliary copy so interactive codegen isn't delayed.
     this.startProjectCodegen(project, directive);
+
+    if (brainMode !== 'ollama_q4') {
+      const codegenEpoch = this.workEpoch;
+      const copyJob = this.brain
+        .generateProjectCopy(
+          directive.title,
+          directive.description,
+          this.config.language
+        )
+        .then((copy) => {
+          if (this.disposed || this.config.halted || codegenEpoch !== this.workEpoch) return;
+          this.workspace.writeProjectFile(
+            project,
+            '02-marketing-copy.json',
+            JSON.stringify(copy, null, 2),
+            'cmo',
+            'Dynamic AI Copy'
+          );
+          this.broadcast({ type: 'project_upsert', payload: project });
+        })
+        .finally(() => {
+          this.pendingPromises.delete(copyJob);
+        });
+      this.pendingPromises.add(copyJob);
+    }
 
     return project;
   }
@@ -1024,26 +1026,8 @@ export class CompanySimulation {
           );
         }
 
-        if (bundle.techStack === 'nodejs' && !bundle.files['package.json']) {
-          this.workspace.writeProjectFile(
-            project,
-            'package.json',
-            this.workspace.generatePackageJson(slug, directive.title),
-            'architect',
-            'AI Package'
-          );
-        }
-        if (!bundle.files['Dockerfile']) {
-          this.workspace.writeProjectFile(
-            project,
-            'Dockerfile',
-            bundle.techStack === 'python'
-              ? `FROM python:3.12-alpine\nWORKDIR /app\nCOPY . .\nEXPOSE 3000\nCMD ["python", "src/server.py"]\n`
-              : this.workspace.generateProjectDockerfile(),
-            'devops',
-            'Docker Spec'
-          );
-        }
+        // Fill any missing backend/test/Docker/CI files cleanly without overwriting bespoke AI UI files.
+        this.ensureFullstackProjectFiles(project, true);
 
         this.postMessage(
           'fullstack',
