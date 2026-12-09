@@ -36,6 +36,8 @@ export class HybridAiBrain {
   private settings: LlmRuntimeSettings;
   private activeCalls = 0;
   private readonly maxConcurrentCalls = 2;
+  private localQueue: Promise<void> = Promise.resolve();
+  private localQueueDepth = 0;
 
   constructor(initial?: Partial<LlmRuntimeSettings>) {
     const apiKey = initial?.apiKey?.trim() ?? '';
@@ -214,7 +216,13 @@ export class HybridAiBrain {
       signal,
     });
 
-    if (!response.ok) return null;
+    if (!response.ok) {
+      const detail = await response.text().catch(() => '');
+      console.warn(
+        `[llm] ${this.settings.mode} HTTP ${response.status}: ${detail.slice(0, 240)}`
+      );
+      return null;
+    }
     const data = (await response.json()) as {
       content?: Array<{ type?: string; text?: string }>;
       usage?: { input_tokens?: number; output_tokens?: number };
@@ -262,17 +270,42 @@ export class HybridAiBrain {
       signal,
     });
 
-    if (!response.ok) return null;
+    if (!response.ok) {
+      const detail = await response.text().catch(() => '');
+      console.warn(
+        `[llm] ${this.settings.mode} HTTP ${response.status}: ${detail.slice(0, 240)}`
+      );
+      return null;
+    }
     const data = (await response.json()) as {
       choices?: Array<{ message?: { content?: string } }>;
       usage?: { total_tokens?: number };
     };
     const text = data.choices?.[0]?.message?.content?.trim();
-    if (!text) return null;
+    if (!text) {
+      console.warn(`[llm] ${this.settings.mode} returned an empty completion`);
+      return null;
+    }
     return {
       text,
       tokens: data.usage?.total_tokens ?? Math.ceil(text.length / 3.5),
     };
+  }
+
+  private async runWithLocalQueue<T>(fn: () => Promise<T>): Promise<T> {
+    this.localQueueDepth += 1;
+    const prev = this.localQueue;
+    let release!: () => void;
+    this.localQueue = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    try {
+      await prev;
+      return await fn();
+    } finally {
+      this.localQueueDepth = Math.max(0, this.localQueueDepth - 1);
+      release();
+    }
   }
 
   private async callChatCompletion(
@@ -290,41 +323,64 @@ export class HybridAiBrain {
       return null;
     }
 
-    if (!isInteractive && this.activeCalls >= this.maxConcurrentCalls) {
-      return null;
+    if (!isInteractive) {
+      if (isLocal && (this.activeCalls >= 1 || this.localQueueDepth >= 1)) {
+        return null;
+      }
+      if (this.activeCalls >= this.maxConcurrentCalls) {
+        return null;
+      }
     }
 
-    const controller = new AbortController();
-    const timeoutMs = isLocal
-      ? maxTokens > 1000
-        ? 120000
-        : 45000
-      : Math.max(18000, maxTokens > 1000 ? 65000 : 18000);
-    const timeout = setTimeout(() => controller.abort(), timeoutMs);
-    this.activeCalls += 1;
+    const executeRequest = async (): Promise<{ text: string; tokens: number } | null> => {
+      const controller = new AbortController();
+      const timeoutMs = isLocal
+        ? maxTokens > 1000
+          ? 180000
+          : 90000
+        : Math.max(18000, maxTokens > 1000 ? 65000 : 18000);
+      const timeout = setTimeout(
+        () => controller.abort(new Error(`timed out after ${Math.round(timeoutMs / 1000)}s`)),
+        timeoutMs
+      );
+      this.activeCalls += 1;
 
-    try {
-      if (this.settings.mode === 'claude_api') {
-        return await this.callAnthropicMessages(
+      try {
+        if (this.settings.mode === 'claude_api') {
+          return await this.callAnthropicMessages(
+            systemPrompt,
+            userPrompt,
+            maxTokens,
+            controller.signal
+          );
+        }
+        return await this.callOpenAiCompatible(
           systemPrompt,
           userPrompt,
           maxTokens,
+          isLocal,
           controller.signal
         );
+      } catch (error) {
+        const abortReason = controller.signal.aborted ? controller.signal.reason : null;
+        const message =
+          abortReason instanceof Error
+            ? abortReason.message
+            : error instanceof Error
+              ? error.message
+              : String(error);
+        console.warn(`[llm] ${this.settings.mode} request failed: ${message}`);
+        return null;
+      } finally {
+        clearTimeout(timeout);
+        this.activeCalls = Math.max(0, this.activeCalls - 1);
       }
-      return await this.callOpenAiCompatible(
-        systemPrompt,
-        userPrompt,
-        maxTokens,
-        isLocal,
-        controller.signal
-      );
-    } catch {
-      return null;
-    } finally {
-      clearTimeout(timeout);
-      this.activeCalls = Math.max(0, this.activeCalls - 1);
+    };
+
+    if (isLocal) {
+      return this.runWithLocalQueue(executeRequest);
     }
+    return executeRequest();
   }
 
   public async generateDeliverable(
@@ -421,7 +477,7 @@ export class HybridAiBrain {
       `You are ${speaker.name}, ${speaker.title} (${speaker.department}) inside an autonomous AI Virtual Company. ${langInstruction} ${currencyInstruction} Keep it concise (1-2 sentences, natural teammate dialogue, no markdown bullet lists). Responsibilities: ${speaker.responsibilities.join('; ')}. Company snapshot: ${companyContext}`,
       prompt,
       140,
-      true
+      false
     );
 
     if (live) {
@@ -556,23 +612,23 @@ export class HybridAiBrain {
       `${title} ${description}`
     );
     const stackGuidance = preferPython
-      ? `Use Python 3.12 stdlib (http.server, json, sqlite3, urllib) so it runs in python:3.12-alpine container with ZERO pip install needed. Required files:
+      ? `Use Python 3.12 stdlib (http.server, json, sqlite3, urllib) so it runs in python:3.12-alpine container with ZERO pip install needed. Emit the UI files FIRST, then backend. Required files:
+- index.html, styles.css, app.js (complete interactive UI; never omit these)
 - Dockerfile (FROM python:3.12-alpine, WORKDIR /app, COPY . ., EXPOSE 3000, CMD ["python", "src/server.py"])
 - src/server.py (HTTP server on PORT env default 3000, serving GET / -> index.html, /styles.css, /app.js, GET /api/health, plus domain APIs)
-- tests/test_app.py (unittest.TestCase testing domain logic & health)
-- index.html, styles.css, app.js`
-      : `Use Node.js 22 ESM stdlib (node:http, node:fs, node:path) or Python 3.12 stdlib. Required files:
+- tests/test_app.py (unittest.TestCase testing domain logic & health)`
+      : `Use Node.js 22 ESM stdlib (node:http, node:fs, node:path) or Python 3.12 stdlib. Emit the UI files FIRST, then backend. Required files:
+- index.html, styles.css, app.js (complete interactive UI; never omit these)
 - Dockerfile
 - src/server.mjs (exporting createProductServer() serving GET /api/health + domain APIs + static files)
-- tests/app.test.mjs (node:test + node:assert/strict)
-- index.html, styles.css, app.js`;
+- tests/app.test.mjs (node:test + node:assert/strict)`;
 
     const systemPrompt = `You are an autonomous Senior Fullstack Engineering team building a REAL, bespoke, containerized application for the Directive.
 NEVER build a generic SaaS marketing landing page unless explicitly requested. Build the actual interactive application requested (e.g. for a Chatbot MVP: real chat conversation UI, model/persona selector, message history, and live backend /api/chat endpoint).
 ${stackGuidance}
 Safety rules: in app.js use textContent/createElement (NEVER innerHTML =, NEVER eval()).
 Write UI text in ${uiLang}.
-Output each file strictly using this delimiter format (no extra commentary outside file blocks):
+Output every file completely using this delimiter format (no extra commentary outside file blocks). Always finish each block with ===END_FILE===:
 ===FILE: index.html===
 ...content...
 ===END_FILE===`;
@@ -582,7 +638,7 @@ Directive Details: ${description}
 Project Slug: ${slug}
 Generate all required project files using ===FILE: <path>=== ... ===END_FILE=== blocks.`;
 
-    const live = await this.callChatCompletion(systemPrompt, userPrompt, 3600, true);
+    const live = await this.callChatCompletion(systemPrompt, userPrompt, 7000, true);
     if (!live) return null;
 
     const files = this.parseDelimitedFiles(live.text);
@@ -594,6 +650,12 @@ Generate all required project files using ===FILE: <path>=== ... ===END_FILE=== 
       typeof files['app.js'] === 'string' && files['app.js'].length > 50;
 
     if (!hasHtml || !hasCss || !hasJs) {
+      const summary = Object.entries(files)
+        .map(([name, body]) => `${name}:${body.length}`)
+        .join(', ');
+      console.warn(
+        `[codegen] LLM bundle failed validation (html=${hasHtml}, css=${hasCss}, js=${hasJs}); files=[${summary || 'none'}]; rawChars=${live.text.length}`
+      );
       return null;
     }
 
@@ -640,7 +702,7 @@ ${fileBundleText}
 
 Return corrected complete files using ===FILE: <path>=== ... ===END_FILE=== blocks.`;
 
-    const live = await this.callChatCompletion(systemPrompt, userPrompt, 3200, true);
+    const live = await this.callChatCompletion(systemPrompt, userPrompt, 6000, true);
     if (!live) return null;
 
     const repaired = this.parseDelimitedFiles(live.text);

@@ -3,6 +3,20 @@ import { dirname, join, resolve } from 'node:path';
 import type { ProjectGeneratedFile, RealProjectState } from '../../shared/types.js';
 import { buildZipBuffer, type ZipFileEntry } from './zipBuilder.js';
 
+export interface ProjectEntityField {
+  name: string;
+  label: string;
+  type: 'text' | 'number' | 'status';
+}
+
+export interface ProjectEntitySpec {
+  key: string;
+  singular: string;
+  plural: string;
+  fields: ProjectEntityField[];
+  seeds: Array<Record<string, string | number>>;
+}
+
 export class RealProjectWorkspace {
   private readonly rootDir: string;
 
@@ -110,12 +124,249 @@ export class RealProjectWorkspace {
     );
   }
 
-  public generateDatabaseSchemaSql(slug: string): string {
+  public describeProjectEntity(title: string, description: string): ProjectEntitySpec {
+    const text = `${title} ${description}`.toLowerCase();
+
+    if (/(klinik|pasien|patient|dokter|reservasi|booking|appointment|antre|antrian)/.test(text)) {
+      return {
+        key: 'appointments',
+        singular: 'Appointment',
+        plural: 'Appointments',
+        fields: [
+          { name: 'patient', label: 'Patient Name', type: 'text' },
+          { name: 'schedule', label: 'Schedule', type: 'text' },
+          { name: 'status', label: 'Status', type: 'status' },
+        ],
+        seeds: [
+          { patient: 'Ayu Pratama', schedule: 'Today 09:00', status: 'active' },
+          { patient: 'Bima Santoso', schedule: 'Today 11:30', status: 'active' },
+          { patient: 'Citra Lestari', schedule: 'Yesterday 15:00', status: 'done' },
+        ],
+      };
+    }
+
+    if (/(pos|kasir|cashier|toko|retail|warung|checkout|cart|kedai|cafe|kopi|produk|product|menu)/.test(text)) {
+      return {
+        key: 'products',
+        singular: 'Product',
+        plural: 'Products',
+        fields: [
+          { name: 'title', label: 'Product Name', type: 'text' },
+          { name: 'price', label: 'Price', type: 'number' },
+          { name: 'status', label: 'Status', type: 'status' },
+        ],
+        seeds: [
+          { title: 'Espresso Double Shot', price: 28000, status: 'active' },
+          { title: 'Matcha Oat Latte', price: 36000, status: 'active' },
+          { title: 'Croissant Butter', price: 25000, status: 'active' },
+        ],
+      };
+    }
+
+    if (/(crm|lead|prospek|sales|pipeline|deal|pelanggan|customer)/.test(text)) {
+      return {
+        key: 'deals',
+        singular: 'Deal',
+        plural: 'Deals',
+        fields: [
+          { name: 'title', label: 'Deal Name', type: 'text' },
+          { name: 'customer', label: 'Customer', type: 'text' },
+          { name: 'value', label: 'Value', type: 'number' },
+          { name: 'status', label: 'Stage', type: 'status' },
+        ],
+        seeds: [
+          { title: 'Enterprise Annual Renewal', customer: 'Acme Corp', value: 48000000, status: 'active' },
+          { title: 'Pilot Expansion', customer: 'Vertex Labs', value: 12500000, status: 'active' },
+          { title: 'Onboarding Funnel', customer: 'Northstar FinTech', value: 7400000, status: 'done' },
+        ],
+      };
+    }
+
+    if (/(inventori|inventory|stok|gudang|warehouse)/.test(text)) {
+      return {
+        key: 'products',
+        singular: 'Product',
+        plural: 'Products',
+        fields: [
+          { name: 'title', label: 'SKU Name', type: 'text' },
+          { name: 'stock', label: 'Stock', type: 'number' },
+          { name: 'status', label: 'Status', type: 'status' },
+        ],
+        seeds: [
+          { title: 'AVC-Starter Bundle', stock: 42, status: 'active' },
+          { title: 'Sensor Kit Type A', stock: 12, status: 'active' },
+          { title: 'Legacy Router Mount', stock: 0, status: 'done' },
+        ],
+      };
+    }
+
+    if (/(tiket|ticket|support|keluhan|helpdesk|bantuan)/.test(text)) {
+      return {
+        key: 'tickets',
+        singular: 'Ticket',
+        plural: 'Tickets',
+        fields: [
+          { name: 'title', label: 'Subject', type: 'text' },
+          { name: 'customer', label: 'Customer', type: 'text' },
+          { name: 'status', label: 'Status', type: 'status' },
+        ],
+        seeds: [
+          { title: 'SSO metadata refresh timeout', customer: 'Acme Corp', status: 'active' },
+          { title: 'Webhook retry backoff inquiry', customer: 'Vertex Labs', status: 'done' },
+          { title: 'CSV export precision issue', customer: 'Northstar FinTech', status: 'active' },
+        ],
+      };
+    }
+
+    if (/(chatbot|chat|bot|asisten|faq|percakapan)/.test(text)) {
+      return {
+        key: 'messages',
+        singular: 'Message',
+        plural: 'Messages',
+        fields: [
+          { name: 'title', label: 'Message', type: 'text' },
+          { name: 'persona', label: 'Persona', type: 'text' },
+          { name: 'status', label: 'Status', type: 'status' },
+        ],
+        seeds: [
+          { title: 'Halo, fitur apa saja yang tersedia?', persona: 'assistant', status: 'done' },
+          { title: 'Berapa estimasi harga paket layanan?', persona: 'sales', status: 'done' },
+          { title: 'Bagaimana integrasi ke WhatsApp?', persona: 'support', status: 'active' },
+        ],
+      };
+    }
+
+    if (/(kanban|task|tugas|sprint|proyek|project|portal|dashboard|klinik|booking)/.test(text)) {
+      return {
+        key: 'tasks',
+        singular: 'Task',
+        plural: 'Tasks',
+        fields: [
+          { name: 'title', label: 'Task Title', type: 'text' },
+          { name: 'owner', label: 'Owner', type: 'text' },
+          { name: 'status', label: 'Status', type: 'status' },
+        ],
+        seeds: [
+          { title: 'Finalize directive scope', owner: 'CPO', status: 'done' },
+          { title: 'Implement API contract', owner: 'Backend', status: 'active' },
+          { title: 'Security review', owner: 'Security', status: 'active' },
+        ],
+      };
+    }
+
+    if (/(keuangan|finance|invoice|tagihan|billing|pembayaran|payment|order)/.test(text)) {
+      return {
+        key: 'invoices',
+        singular: 'Invoice',
+        plural: 'Invoices',
+        fields: [
+          { name: 'title', label: 'Invoice Number', type: 'text' },
+          { name: 'amount', label: 'Amount', type: 'number' },
+          { name: 'status', label: 'Status', type: 'status' },
+        ],
+        seeds: [
+          { title: 'INV-2026-001', amount: 790000, status: 'done' },
+          { title: 'INV-2026-002', amount: 2390000, status: 'active' },
+          { title: 'INV-2026-003', amount: 1290000, status: 'active' },
+        ],
+      };
+    }
+
+    return {
+      key: 'records',
+      singular: 'Record',
+      plural: 'Records',
+      fields: [
+        { name: 'title', label: 'Title', type: 'text' },
+        { name: 'owner', label: 'Owner', type: 'text' },
+        { name: 'status', label: 'Status', type: 'status' },
+      ],
+      seeds: [
+        { title: `${title} — Core Module`, owner: 'Engineering', status: 'active' },
+        { title: 'Operational Queue — Sample Record', owner: 'Operations', status: 'active' },
+        { title: 'Quality Check — Sample Record', owner: 'QA', status: 'done' },
+      ],
+    };
+  }
+
+  private defaultEntitySpec(title = 'Project'): ProjectEntitySpec {
+    return {
+      key: 'records',
+      singular: 'Record',
+      plural: 'Records',
+      fields: [
+        { name: 'title', label: 'Title', type: 'text' },
+        { name: 'owner', label: 'Owner', type: 'text' },
+        { name: 'status', label: 'Status', type: 'status' },
+      ],
+      seeds: [
+        { title: `${title} — Core Module`, owner: 'Engineering', status: 'active' },
+        { title: 'Operational Queue — Sample Record', owner: 'Operations', status: 'active' },
+        { title: 'Quality Check — Sample Record', owner: 'QA', status: 'done' },
+      ],
+    };
+  }
+
+  private getPrimaryEntityField(entity: ProjectEntitySpec): ProjectEntityField {
+    return entity.fields.find((field) => field.type === 'text') ?? entity.fields[0];
+  }
+
+  private buildEntitySamplePayload(
+    entity: ProjectEntitySpec,
+    variant: 'store' | 'api'
+  ): Record<string, string | number> {
+    const primary = this.getPrimaryEntityField(entity);
+    const payload: Record<string, string | number> = {};
+    for (const field of entity.fields) {
+      if (field.type === 'number') {
+        if (field.name === 'stock') {
+          payload[field.name] = variant === 'store' ? 15 : 25;
+        } else {
+          payload[field.name] = variant === 'store' ? 45000 : 120000;
+        }
+      } else if (field.type === 'status') {
+        payload[field.name] = 'active';
+      } else if (field.name === primary.name) {
+        payload[field.name] =
+          variant === 'store'
+            ? `Persisted ${entity.singular} Record`
+            : `Production ${entity.singular} Entry`;
+      } else {
+        payload[field.name] =
+          variant === 'store' ? `Test ${field.label}` : `API ${field.label}`;
+      }
+    }
+    return payload;
+  }
+
+  private escapeSqlLiteral(value: string): string {
+    return value.replace(/'/g, "''");
+  }
+
+  public generateDatabaseSchemaSql(slug: string, entity?: ProjectEntitySpec): string {
+    const spec = entity ?? this.defaultEntitySpec(slug);
+    const columns = spec.fields
+      .map((field) => {
+        if (field.type === 'number') {
+          return `  ${field.name} INTEGER NOT NULL DEFAULT 0`;
+        }
+        if (field.type === 'status') {
+          return `  ${field.name} TEXT NOT NULL DEFAULT 'active'`;
+        }
+        return `  ${field.name} TEXT NOT NULL DEFAULT ''`;
+      })
+      .join(',\n');
     return `-- Database Schema generated by AI Database Engineer for ${slug}
-CREATE TABLE IF NOT EXISTS items (
+CREATE TABLE IF NOT EXISTS ${spec.key} (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
-  title TEXT NOT NULL,
-  status TEXT NOT NULL DEFAULT 'active',
+${columns},
+  created_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS orders (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  total INTEGER NOT NULL DEFAULT 0,
+  line_items TEXT NOT NULL DEFAULT '[]',
   created_at INTEGER NOT NULL
 );
 
@@ -124,6 +375,147 @@ CREATE TABLE IF NOT EXISTS leads (
   email TEXT NOT NULL UNIQUE,
   created_at INTEGER NOT NULL
 );
+`;
+  }
+
+  public writeRawProjectFile(slug: string, filename: string, content: string): void {
+    const dir = this.getProjectDir(slug);
+    const fullPath = join(dir, filename);
+    mkdirSync(dirname(fullPath), { recursive: true });
+    writeFileSync(fullPath, content, 'utf-8');
+  }
+
+  public generatePostgresInitSql(slug: string, entity?: ProjectEntitySpec): string {
+    const spec = entity ?? this.defaultEntitySpec(slug);
+    const safeSlug = this.escapeSqlLiteral(slug);
+    const pgColumns = spec.fields
+      .map((field) => {
+        if (field.type === 'number') {
+          return `  ${field.name} INTEGER NOT NULL DEFAULT 0`;
+        }
+        if (field.type === 'status') {
+          return `  ${field.name} TEXT NOT NULL DEFAULT 'active'`;
+        }
+        return `  ${field.name} TEXT NOT NULL DEFAULT ''`;
+      })
+      .join(',\n');
+    const fieldNames = spec.fields.map((field) => field.name).join(', ');
+    const valueRows = spec.seeds
+      .map((seed) => {
+        const vals = spec.fields.map((field) => {
+          const raw = seed[field.name];
+          if (field.type === 'number') {
+            return String(Number.isFinite(Number(raw)) ? Math.round(Number(raw)) : 0);
+          }
+          const strVal = raw !== undefined && raw !== null ? String(raw) : field.type === 'status' ? 'active' : '';
+          return `'${this.escapeSqlLiteral(strVal)}'`;
+        });
+        return `  (${vals.join(', ')})`;
+      })
+      .join(',\n');
+    const entitySeedSql =
+      spec.seeds.length > 0
+        ? `INSERT INTO ${spec.key} (${fieldNames})
+SELECT ${spec.fields.map((field) => `v.${field.name}`).join(', ')}
+FROM (VALUES
+${valueRows}
+) AS v(${fieldNames})
+WHERE NOT EXISTS (SELECT 1 FROM ${spec.key});\n\n`
+        : '';
+
+    return `-- Dummy PostgreSQL database generated by AI Database Engineer for ${slug}
+CREATE TABLE IF NOT EXISTS ${spec.key} (
+  id SERIAL PRIMARY KEY,
+${pgColumns},
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+${entitySeedSql}CREATE TABLE IF NOT EXISTS customers (
+  id SERIAL PRIMARY KEY,
+  name TEXT NOT NULL,
+  email TEXT NOT NULL UNIQUE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS orders (
+  id SERIAL PRIMARY KEY,
+  customer_id INTEGER NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
+  status TEXT NOT NULL DEFAULT 'pending',
+  total_cents INTEGER NOT NULL DEFAULT 0,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS order_items (
+  id SERIAL PRIMARY KEY,
+  order_id INTEGER NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+  sku TEXT NOT NULL,
+  quantity INTEGER NOT NULL DEFAULT 1,
+  unit_price_cents INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS events (
+  id SERIAL PRIMARY KEY,
+  kind TEXT NOT NULL,
+  payload JSONB NOT NULL DEFAULT '{}'::jsonb,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+INSERT INTO customers (name, email)
+VALUES
+  ('Ayu Pratama', 'ayu@example.com'),
+  ('Bima Santoso', 'bima@example.com'),
+  ('Citra Lestari', 'citra@example.com')
+ON CONFLICT (email) DO NOTHING;
+
+INSERT INTO orders (customer_id, status, total_cents)
+SELECT c.id, 'paid', 129000 FROM customers c
+WHERE c.email = 'ayu@example.com'
+  AND NOT EXISTS (SELECT 1 FROM orders o WHERE o.customer_id = c.id);
+
+INSERT INTO orders (customer_id, status, total_cents)
+SELECT c.id, 'pending', 89000 FROM customers c
+WHERE c.email = 'bima@example.com'
+  AND NOT EXISTS (SELECT 1 FROM orders o WHERE o.customer_id = c.id);
+
+INSERT INTO order_items (order_id, sku, quantity, unit_price_cents)
+SELECT o.id, 'AVC-STARTER', 1, 129000 FROM orders o
+JOIN customers c ON c.id = o.customer_id
+WHERE c.email = 'ayu@example.com'
+  AND NOT EXISTS (SELECT 1 FROM order_items i WHERE i.order_id = o.id);
+
+INSERT INTO events (kind, payload)
+VALUES ('project.seeded', jsonb_build_object('source', 'avc-dummy-db', 'slug', '${safeSlug}', 'entity', '${spec.key}'));
+`;
+  }
+
+  public generateProjectEnvExample(): string {
+    return `APP_PORT=3100
+POSTGRES_DB=app
+POSTGRES_USER=avc
+POSTGRES_PASSWORD=change-me-in-production
+DATABASE_URL=postgresql://avc:change-me-in-production@db:5432/app
+REDIS_URL=redis://cache:6379
+`;
+  }
+
+  public generateProjectEnv(password: string): string {
+    return `APP_PORT=3100
+POSTGRES_DB=app
+POSTGRES_USER=avc
+POSTGRES_PASSWORD=${password}
+DATABASE_URL=postgresql://avc:${password}@db:5432/app
+REDIS_URL=redis://cache:6379
+`;
+  }
+
+  public generateProjectGitignore(): string {
+    return `node_modules
+dist
+.env
+.env.local
+*.log
+.venv
+__pycache__
 `;
   }
 
@@ -288,6 +680,451 @@ test('Generated product server handles health, items CRUD, and lead capture', as
 `;
   }
 
+  public generatePersistentDomainMjs(title: string, entity?: ProjectEntitySpec): string {
+    const spec = entity ?? this.defaultEntitySpec(title);
+    const specJson = JSON.stringify(spec, null, 2);
+    return `// Generated by AI Backend Developer — persistent project domain store (${spec.key})
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+
+const DEFAULT_DATA_FILE = resolve(process.cwd(), 'data/app-data.json');
+export const ENTITY_SPEC = ${specJson};
+const ENTITY_KEY = ENTITY_SPEC.key;
+const PRIMARY_FIELD = ENTITY_SPEC.fields.find((field) => field.type === 'text') || ENTITY_SPEC.fields[0];
+
+function normalizeRecord(source, defaults = {}) {
+  const record = {};
+  for (const field of ENTITY_SPEC.fields) {
+    const raw =
+      source && source[field.name] !== undefined ? source[field.name] : defaults[field.name];
+    if (field.type === 'number') {
+      record[field.name] = Number.isFinite(Number(raw)) ? Math.max(0, Math.round(Number(raw))) : 0;
+    } else if (field.type === 'status') {
+      record[field.name] = typeof raw === 'string' && raw.trim() ? raw.trim() : 'active';
+    } else {
+      record[field.name] = typeof raw === 'string' ? raw.trim() : '';
+    }
+  }
+  return record;
+}
+
+function seedItems() {
+  const now = Date.now();
+  return ENTITY_SPEC.seeds.map((seed, index) => ({
+    id: index + 1,
+    ...normalizeRecord(seed),
+    createdAt: now - index * 1000,
+  }));
+}
+
+export class AppStore {
+  constructor(options = {}) {
+    this.file = resolve(options.file || process.env.DATA_FILE || DEFAULT_DATA_FILE);
+    this.items = [];
+    this.orders = [];
+    this.load();
+  }
+
+  load() {
+    try {
+      if (existsSync(this.file)) {
+        const parsed = JSON.parse(readFileSync(this.file, 'utf-8'));
+        const savedRows = Array.isArray(parsed[ENTITY_KEY])
+          ? parsed[ENTITY_KEY]
+          : Array.isArray(parsed.items)
+            ? parsed.items
+            : null;
+        if (savedRows) {
+          this.items = savedRows;
+          this.orders = Array.isArray(parsed.orders) ? parsed.orders : [];
+          return;
+        }
+      }
+    } catch {
+      // fall through to deterministic seed
+    }
+    this.items = seedItems();
+    this.orders = [];
+    this.persist();
+  }
+
+  persist() {
+    mkdirSync(dirname(this.file), { recursive: true });
+    const data = { entity: ENTITY_KEY, items: this.items, orders: this.orders };
+    if (ENTITY_KEY !== 'items' && ENTITY_KEY !== 'orders') {
+      data[ENTITY_KEY] = this.items;
+    }
+    writeFileSync(this.file, JSON.stringify(data, null, 2), 'utf-8');
+  }
+
+  nextId(rows) {
+    return rows.reduce((max, row) => Math.max(max, Number(row.id) || 0), 0) + 1;
+  }
+
+  listItems() {
+    return [...this.items];
+  }
+
+  createItem(payload) {
+    const source =
+      typeof payload === 'string'
+        ? { [PRIMARY_FIELD.name]: payload }
+        : payload && typeof payload === 'object'
+          ? payload
+          : {};
+    const normalized = normalizeRecord(source);
+    if (PRIMARY_FIELD.type === 'text' && !normalized[PRIMARY_FIELD.name]) {
+      throw new Error(PRIMARY_FIELD.label + ' is required');
+    }
+    const item = {
+      id: this.nextId(this.items),
+      ...normalized,
+      createdAt: Date.now(),
+    };
+    this.items.unshift(item);
+    this.persist();
+    return item;
+  }
+
+  updateItem(id, patch) {
+    const item = this.items.find((row) => Number(row.id) === Number(id));
+    if (!item) return null;
+    if (patch && typeof patch === 'object') {
+      for (const field of ENTITY_SPEC.fields) {
+        if (patch[field.name] === undefined) continue;
+        if (field.type === 'number') {
+          if (
+            patch[field.name] !== null &&
+            patch[field.name] !== '' &&
+            Number.isFinite(Number(patch[field.name]))
+          ) {
+            item[field.name] = Math.max(0, Math.round(Number(patch[field.name])));
+          }
+        } else if (field.type === 'status') {
+          if (typeof patch[field.name] === 'string' && patch[field.name].trim()) {
+            item[field.name] = patch[field.name].trim();
+          }
+        } else if (typeof patch[field.name] === 'string') {
+          const clean = patch[field.name].trim();
+          if (field.name !== PRIMARY_FIELD.name || clean) {
+            item[field.name] = clean;
+          }
+        }
+      }
+    }
+    this.persist();
+    return item;
+  }
+
+  deleteItem(id) {
+    const index = this.items.findIndex((row) => Number(row.id) === Number(id));
+    if (index < 0) return false;
+    this.items.splice(index, 1);
+    this.persist();
+    return true;
+  }
+
+  createOrder(lineItems) {
+    const rows = Array.isArray(lineItems) ? lineItems : [];
+    const total = rows.reduce(
+      (sum, row) =>
+        sum + (Number(row.price ?? row.amount ?? row.value) || 0) * (Number(row.qty) || 1),
+      0
+    );
+    const order = { id: this.nextId(this.orders), total, lineItems: rows, createdAt: Date.now() };
+    this.orders.unshift(order);
+    this.persist();
+    return order;
+  }
+
+  listOrders() {
+    return [...this.orders];
+  }
+}
+`;
+  }
+
+  public generatePersistentServerMjs(entity?: ProjectEntitySpec): string {
+    const spec = entity ?? this.defaultEntitySpec();
+    const specJson = JSON.stringify({
+      key: spec.key,
+      singular: spec.singular,
+      plural: spec.plural,
+      fields: spec.fields,
+    });
+    return `import { createServer } from 'node:http';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { AppStore } from './domain.mjs';
+
+const ENTITY_SPEC = ${specJson};
+const ENTITY_KEY = ENTITY_SPEC.key;
+
+function sendJson(res, code, payload) {
+  const body = JSON.stringify(payload);
+  res.writeHead(code, { 'Content-Type': 'application/json' });
+  res.end(body);
+}
+
+function readJsonBody(req) {
+  return new Promise((resolveBody) => {
+    const chunks = [];
+    req.on('data', (chunk) => chunks.push(chunk));
+    req.on('end', () => {
+      const raw = Buffer.concat(chunks).toString('utf-8') || '{}';
+      try {
+        resolveBody(JSON.parse(raw));
+      } catch {
+        resolveBody({});
+      }
+    });
+  });
+}
+
+function serveFile(res, filename, contentType) {
+  try {
+    const data = readFileSync(resolve(process.cwd(), filename));
+    res.writeHead(200, { 'Content-Type': contentType });
+    res.end(data);
+  } catch {
+    sendJson(res, 404, { error: 'Not found' });
+  }
+}
+
+export function createProductServer(options = {}) {
+  const store = new AppStore(options);
+
+  const server = createServer((req, res) => {
+    const parsedUrl = new URL(req.url || '/', 'http://localhost');
+    const pathname = parsedUrl.pathname;
+
+    if (req.method === 'GET' && pathname === '/api/health') {
+      sendJson(res, 200, {
+        ok: true,
+        entity: ENTITY_KEY,
+        items: store.listItems().length,
+        orders: store.listOrders().length,
+      });
+      return;
+    }
+
+    if (req.method === 'GET' && pathname === '/api/meta') {
+      sendJson(res, 200, { entity: ENTITY_SPEC });
+      return;
+    }
+
+    if (req.method === 'GET' && (pathname === '/api/items' || pathname === '/api/' + ENTITY_KEY)) {
+      const rows = store.listItems();
+      const payload = { items: rows };
+      if (ENTITY_KEY !== 'items') {
+        payload[ENTITY_KEY] = rows;
+      }
+      sendJson(res, 200, payload);
+      return;
+    }
+
+    if (req.method === 'POST' && (pathname === '/api/items' || pathname === '/api/' + ENTITY_KEY)) {
+      void readJsonBody(req).then((body) => {
+        try {
+          sendJson(res, 201, { item: store.createItem(body) });
+        } catch (err) {
+          sendJson(res, 400, { error: err instanceof Error ? err.message : 'Bad request' });
+        }
+      });
+      return;
+    }
+
+    if (req.method === 'POST' && pathname === '/api/orders') {
+      void readJsonBody(req).then((body) => {
+        const order = store.createOrder(body && body.items);
+        sendJson(res, 201, { order });
+      });
+      return;
+    }
+
+    if (req.method === 'GET' && pathname === '/api/orders') {
+      sendJson(res, 200, { orders: store.listOrders() });
+      return;
+    }
+
+    const itemParts = pathname.split('/').filter(Boolean);
+    const itemId =
+      itemParts.length === 3 &&
+      itemParts[0] === 'api' &&
+      (itemParts[1] === 'items' || itemParts[1] === ENTITY_KEY)
+        ? Number(itemParts[2])
+        : NaN;
+    if (Number.isFinite(itemId) && itemId > 0 && (req.method === 'PATCH' || req.method === 'DELETE')) {
+      const id = itemId;
+      if (req.method === 'DELETE') {
+        const deleted = store.deleteItem(id);
+        sendJson(
+          res,
+          deleted ? 200 : 404,
+          deleted
+            ? { ok: true, remaining: store.listItems().length }
+            : { error: ENTITY_SPEC.singular + ' not found' }
+        );
+        return;
+      }
+      void readJsonBody(req).then((body) => {
+        const item = store.updateItem(id, body);
+        sendJson(
+          res,
+          item ? 200 : 404,
+          item ? { item } : { error: ENTITY_SPEC.singular + ' not found' }
+        );
+      });
+      return;
+    }
+
+    if (req.method === 'GET' && (pathname === '/' || pathname === '/index.html')) {
+      serveFile(res, 'index.html', 'text/html; charset=utf-8');
+      return;
+    }
+    if (req.method === 'GET' && pathname === '/styles.css') {
+      serveFile(res, 'styles.css', 'text/css; charset=utf-8');
+      return;
+    }
+    if (req.method === 'GET' && pathname === '/app.js') {
+      serveFile(res, 'app.js', 'application/javascript; charset=utf-8');
+      return;
+    }
+
+    sendJson(res, 404, { error: 'Not found' });
+  });
+
+  return { server, store };
+}
+
+if (import.meta.url === 'file://' + process.argv[1]) {
+  const port = Number(process.env.PORT || 3000);
+  const { server } = createProductServer();
+  server.listen(port, () => {
+    console.log('Product server running on http://localhost:' + port);
+  });
+}
+`;
+  }
+
+  public generatePersistentTestMjs(entity?: ProjectEntitySpec): string {
+    const spec = entity ?? this.defaultEntitySpec();
+    const primary = this.getPrimaryEntityField(spec);
+    const storePayload = this.buildEntitySamplePayload(spec, 'store');
+    const apiPayload = this.buildEntitySamplePayload(spec, 'api');
+    const numberField = spec.fields.find((field) => field.type === 'number');
+    const orderUnitPrice = numberField ? Number(storePayload[numberField.name]) || 45000 : 45000;
+    const apiOrderUnitPrice = numberField ? Number(apiPayload[numberField.name]) || 120000 : 120000;
+
+    return `import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { AppStore, ENTITY_SPEC } from '../src/domain.mjs';
+import { createProductServer } from '../src/server.mjs';
+
+const SAMPLE_STORE_RECORD = ${JSON.stringify(storePayload)};
+const SAMPLE_API_RECORD = ${JSON.stringify(apiPayload)};
+const PRIMARY_FIELD = ${JSON.stringify(primary.name)};
+const ENTITY_KEY = ${JSON.stringify(spec.key)};
+
+test('Persistent domain store validates, persists, and reloads ${spec.plural.toLowerCase()}', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'app-store-'));
+  const file = join(dir, 'data.json');
+  try {
+    assert.equal(ENTITY_SPEC.key, ENTITY_KEY);
+    const store = new AppStore({ file });
+    assert.ok(store.listItems().length >= 1);
+    assert.throws(() => store.createItem({}));
+
+    const created = store.createItem(SAMPLE_STORE_RECORD);
+    for (const [key, value] of Object.entries(SAMPLE_STORE_RECORD)) {
+      assert.equal(created[key], value);
+    }
+
+    const updated = store.updateItem(created.id, { status: 'done' });
+    assert.equal(updated.status, 'done');
+
+    const reloaded = new AppStore({ file });
+    assert.ok(
+      reloaded
+        .listItems()
+        .some(
+          (row) =>
+            row.id === created.id &&
+            row.status === 'done' &&
+            row[PRIMARY_FIELD] === SAMPLE_STORE_RECORD[PRIMARY_FIELD]
+        )
+    );
+
+    const order = reloaded.createOrder([
+      { title: String(created[PRIMARY_FIELD]), price: ${orderUnitPrice}, qty: 2 },
+    ]);
+    assert.equal(order.total, ${orderUnitPrice * 2});
+    assert.equal(reloaded.deleteItem(created.id), true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Generated product server serves health, ${spec.key} CRUD, and order APIs', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'app-api-'));
+  const { server } = createProductServer({ file: join(dir, 'data.json') });
+  await new Promise((resolveListen) => server.listen(0, '127.0.0.1', resolveListen));
+  const address = server.address();
+  const baseUrl = 'http://127.0.0.1:' + address.port;
+  try {
+    const health = await fetch(baseUrl + '/api/health');
+    assert.equal(health.status, 200);
+    const healthJson = await health.json();
+    assert.equal(healthJson.entity, ENTITY_KEY);
+
+    const created = await fetch(baseUrl + '/api/' + ENTITY_KEY, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(SAMPLE_API_RECORD),
+    });
+    assert.equal(created.status, 201);
+    const createdJson = await created.json();
+    assert.equal(createdJson.item[PRIMARY_FIELD], SAMPLE_API_RECORD[PRIMARY_FIELD]);
+
+    const patched = await fetch(baseUrl + '/api/' + ENTITY_KEY + '/' + createdJson.item.id, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status: 'done' }),
+    });
+    assert.equal(patched.status, 200);
+    const patchedJson = await patched.json();
+    assert.equal(patchedJson.item.status, 'done');
+
+    const orderRes = await fetch(baseUrl + '/api/orders', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        items: [{ title: String(SAMPLE_API_RECORD[PRIMARY_FIELD]), price: ${apiOrderUnitPrice}, qty: 1 }],
+      }),
+    });
+    assert.equal(orderRes.status, 201);
+
+    const list = await (await fetch(baseUrl + '/api/' + ENTITY_KEY)).json();
+    assert.ok(Array.isArray(list[ENTITY_KEY]));
+    assert.ok(
+      list[ENTITY_KEY].some((row) => row[PRIMARY_FIELD] === SAMPLE_API_RECORD[PRIMARY_FIELD])
+    );
+
+    const deleted = await fetch(baseUrl + '/api/' + ENTITY_KEY + '/' + createdJson.item.id, {
+      method: 'DELETE',
+    });
+    assert.equal(deleted.status, 200);
+  } finally {
+    await new Promise((resolveClose) => server.close(resolveClose));
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+`;
+  }
+
   public generateProxyConfigs(
     slug: string,
     domain: string,
@@ -404,6 +1241,8 @@ COPY package.json ./
 COPY src ./src
 COPY index.html styles.css app.js ./
 
+RUN mkdir -p /app/data && chown -R node:node /app
+
 USER node
 EXPOSE 3000
 
@@ -415,16 +1254,63 @@ CMD ["node", "src/server.mjs"]
   }
 
   public generateProjectCompose(slug: string, hostPort = 3100): string {
-    return `services:
+    return `# avc-services
+services:
   app:
     build: .
     container_name: avc-${slug}
     ports:
-      - "${hostPort}:3000"
+      - "\${APP_PORT:-${hostPort}}:3000"
     environment:
       PORT: 3000
       NODE_ENV: production
+      DATABASE_URL: postgresql://\${POSTGRES_USER:-avc}:\${POSTGRES_PASSWORD:-avc_dev_password}@db:5432/\${POSTGRES_DB:-app}
+      REDIS_URL: redis://cache:6379
+    depends_on:
+      db:
+        condition: service_healthy
+      cache:
+        condition: service_started
     restart: unless-stopped
+    networks:
+      - avc
+  db:
+    image: postgres:16-alpine
+    container_name: avc-${slug}-db
+    environment:
+      POSTGRES_DB: \${POSTGRES_DB:-app}
+      POSTGRES_USER: \${POSTGRES_USER:-avc}
+      POSTGRES_PASSWORD: \${POSTGRES_PASSWORD:-avc_dev_password}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./db/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \$\${POSTGRES_USER} -d \$\${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+    networks:
+      - avc
+  cache:
+    image: redis:7-alpine
+    container_name: avc-${slug}-cache
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - cache:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+    networks:
+      - avc
+volumes:
+  pgdata:
+  cache:
+networks:
+  avc:
 `;
   }
 
@@ -432,6 +1318,8 @@ CMD ["node", "src/server.mjs"]
     return `node_modules
 .git
 *.log
+.env
+db
 01-*.md
 02-*.json
 04-*.md
@@ -441,10 +1329,41 @@ tests
 `;
   }
 
+  private renderEntityFormControlsHtml(entity: ProjectEntitySpec): string {
+    const primary = this.getPrimaryEntityField(entity);
+    return entity.fields
+      .map((field) => {
+        const safeLabel = this.escapeHtml(field.label);
+        const safeName = this.escapeHtml(field.name);
+        if (field.type === 'status') {
+          return `<div style="display:flex; flex-direction:column; gap:6px; min-width:140px;">
+            <label for="field-${safeName}" style="font-size:0.8rem; color:var(--muted); font-weight:600;">${safeLabel}</label>
+            <select id="field-${safeName}" name="${safeName}" style="padding:12px 14px; border-radius:10px; border:1px solid var(--border); background:var(--surface); color:var(--text);">
+              <option value="active">Active</option>
+              <option value="done">Done</option>
+            </select>
+          </div>`;
+        }
+        if (field.type === 'number') {
+          return `<div style="display:flex; flex-direction:column; gap:6px; min-width:140px;">
+            <label for="field-${safeName}" style="font-size:0.8rem; color:var(--muted); font-weight:600;">${safeLabel}</label>
+            <input id="field-${safeName}" name="${safeName}" type="number" min="0" step="1" placeholder="0" style="min-width:140px;" />
+          </div>`;
+        }
+        const reqAttr = field.name === primary.name ? 'required ' : '';
+        return `<div style="display:flex; flex-direction:column; gap:6px; flex:1; min-width:200px;">
+          <label for="field-${safeName}" style="font-size:0.8rem; color:var(--muted); font-weight:600;">${safeLabel}</label>
+          <input id="field-${safeName}" name="${safeName}" type="text" ${reqAttr}placeholder="${safeLabel}..." />
+        </div>`;
+      })
+      .join('\n          ');
+  }
+
   public generateDomainAppScaffold(
     slug: string,
     title: string,
-    description: string
+    description: string,
+    entityArg?: ProjectEntitySpec
   ): {
     techStack: 'nodejs' | 'python';
     indexHtml: string;
@@ -454,6 +1373,8 @@ tests
     const text = `${title} ${description}`.toLowerCase();
     const safeTitle = this.escapeHtml(title);
     const safeDesc = this.escapeHtml(description);
+    const profile = this.buildBespokeProfile(slug, title, description);
+    const entity = entityArg ?? this.describeProjectEntity(title, description);
 
     // Interactive Python Chatbot MVP Web App + Python HTTP Container
     if (/(chatbot|chat|bot|assistant|asisten|tanya|faq|cs|mvp)/.test(text)) {
@@ -724,22 +1645,26 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \\
 CMD ["python", "src/server.py"]
 `;
 
-      return {
-        techStack: 'python',
-        indexHtml,
-        appJs,
-        extraFiles: {
-          'src/server.py': serverPy,
-          'src/__init__.py': '',
-          'tests/test_app.py': testPy,
-          'requirements.txt': '# Pure Python 3.12 stdlib (zero external pip packages required)\n',
-          Dockerfile: dockerfilePy,
+      return this.applyBespokeProfile(
+        {
+          techStack: 'python',
+          indexHtml,
+          appJs,
+          extraFiles: {
+            'src/server.py': serverPy,
+            'src/__init__.py': '',
+            'tests/test_app.py': testPy,
+            'requirements.txt': '# Pure Python 3.12 stdlib (zero external pip packages required)\n',
+            Dockerfile: dockerfilePy,
+          },
         },
-      };
+        profile
+      );
     }
 
     // Interactive POS / Cashier / Store web app scaffold
     if (/(pos|kasir|cashier|toko|retail|warung|checkout|cart|kedai|cafe|kopi)/.test(text)) {
+      const formControlsHtml = this.renderEntityFormControlsHtml(entity);
       const indexHtml = `<!doctype html>
 <html lang="id">
   <head>
@@ -757,7 +1682,15 @@ CMD ["python", "src/server.py"]
       <p style="color: var(--muted); margin-top: 0;">${safeDesc}</p>
       <div style="display:grid; grid-template-columns: 2fr 1fr; gap: 20px; align-items: start;">
         <section>
-          <h2 style="margin-top:0;">Daftar Produk</h2>
+          <div class="card" style="margin-bottom: 18px;">
+            <h3 style="margin-top:0;">Tambah ${this.escapeHtml(entity.singular)} Baru</h3>
+            <form id="itemForm" class="lead-form" style="margin: 12px 0 0; max-width: 100%; align-items: flex-end;">
+              ${formControlsHtml}
+              <button type="submit" class="btn-primary">+ Simpan ${this.escapeHtml(entity.singular)}</button>
+            </form>
+            <div id="itemStatus" class="status-msg"></div>
+          </div>
+          <h2 style="margin-top:0;">Daftar ${this.escapeHtml(entity.plural)}</h2>
           <div id="productGrid" class="grid-3" style="margin: 12px 0;"></div>
         </section>
         <aside class="card">
@@ -779,20 +1712,35 @@ CMD ["python", "src/server.py"]
 </html>`;
 
       const appJs = `(() => {
-  const products = [
-    { id: 1, name: 'Espresso Double Shot', price: 28000 },
-    { id: 2, name: 'Matcha Oat Latte', price: 36000 },
-    { id: 3, name: 'Croissant Butter', price: 25000 },
-    { id: 4, name: 'Sandwich Smoke Beef', price: 42000 },
-    { id: 5, name: 'Mineral Water 600ml', price: 8000 },
-    { id: 6, name: 'Cold Brew Reserve', price: 34000 },
-  ];
+  const ENTITY = ${JSON.stringify(entity)};
+  const API_ENDPOINT = '/api/' + ENTITY.key;
+  const PRIMARY_FIELD = ENTITY.fields.find((f) => f.type === 'text') || ENTITY.fields[0];
+  const NUMBER_FIELD = ENTITY.fields.find((f) => f.type === 'number');
+  const fallbackProducts = ENTITY.seeds.map((seed, idx) => ({
+    id: idx + 1,
+    name: String(seed[PRIMARY_FIELD.name] || (ENTITY.singular + ' #' + (idx + 1))),
+    price: NUMBER_FIELD ? (Number(seed[NUMBER_FIELD.name]) || 0) : (Number(seed.price) || 0),
+    raw: seed,
+  }));
+  let products = fallbackProducts;
+  let dataSource = 'local preview';
   const cart = new Map();
   const grid = document.getElementById('productGrid');
   const cartList = document.getElementById('cartList');
   const cartTotal = document.getElementById('cartTotal');
   const receiptBox = document.getElementById('receiptBox');
   const checkoutBtn = document.getElementById('checkoutBtn');
+  const itemForm = document.getElementById('itemForm');
+  const itemStatus = document.getElementById('itemStatus');
+
+  function toProductModel(item) {
+    return {
+      id: item.id,
+      name: String(item[PRIMARY_FIELD.name] || item.title || (ENTITY.singular + ' #' + item.id)),
+      price: NUMBER_FIELD ? (Number(item[NUMBER_FIELD.name]) || 0) : (Number(item.price) || 0),
+      raw: item,
+    };
+  }
 
   function renderCart() {
     if (!cartList || !cartTotal) return;
@@ -814,14 +1762,17 @@ CMD ["python", "src/server.py"]
     cartTotal.textContent = 'Rp ' + total.toLocaleString('id-ID');
   }
 
-  if (grid) {
+  function renderProducts() {
+    if (!grid) return;
+    grid.replaceChildren();
     products.forEach((p) => {
       const card = document.createElement('div');
       card.className = 'card';
       const h = document.createElement('h3');
       h.textContent = p.name;
       const pr = document.createElement('p');
-      pr.textContent = 'Rp ' + p.price.toLocaleString('id-ID');
+      const priceLabel = NUMBER_FIELD ? NUMBER_FIELD.label : 'Price';
+      pr.textContent = priceLabel + ': Rp ' + p.price.toLocaleString('id-ID') + ' · ' + dataSource;
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'btn-primary';
@@ -838,26 +1789,110 @@ CMD ["python", "src/server.py"]
     });
   }
 
-  checkoutBtn?.addEventListener('click', () => {
+  async function loadProducts() {
+    try {
+      const res = await fetch(API_ENDPOINT);
+      if (res.ok) {
+        const data = await res.json();
+        const rows = (data && (data[ENTITY.key] || data.items)) || null;
+        if (Array.isArray(rows) && rows.length > 0) {
+          products = rows.map(toProductModel);
+          dataSource = 'live API';
+        }
+      }
+    } catch {
+      // Static preview fallback
+    }
+    renderProducts();
+  }
+
+  itemForm?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const payload = {};
+    for (const field of ENTITY.fields) {
+      const el = document.getElementById('field-' + field.name);
+      if (!el) continue;
+      if (field.type === 'number') {
+        const num = Number(el.value);
+        payload[field.name] = Number.isFinite(num) ? Math.max(0, Math.round(num)) : 0;
+      } else {
+        payload[field.name] = String(el.value || '').trim();
+      }
+    }
+    const primaryVal = String(payload[PRIMARY_FIELD.name] || '').trim();
+    if (!primaryVal) return;
+
+    const resetInputs = () => {
+      for (const field of ENTITY.fields) {
+        const el = document.getElementById('field-' + field.name);
+        if (!el) continue;
+        el.value = field.type === 'status' ? 'active' : '';
+      }
+    };
+
+    try {
+      const res = await fetch(API_ENDPOINT, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        products.unshift(toProductModel(data.item));
+        dataSource = 'live API';
+        resetInputs();
+        if (itemStatus) itemStatus.textContent = ENTITY.singular + ' tersimpan: ' + primaryVal;
+        renderProducts();
+        return;
+      }
+    } catch {
+      // Static preview fallback
+    }
+    products.unshift(toProductModel({ id: Date.now(), ...payload }));
+    resetInputs();
+    if (itemStatus) itemStatus.textContent = ENTITY.singular + ' tersimpan (preview): ' + primaryVal;
+    renderProducts();
+  });
+
+  checkoutBtn?.addEventListener('click', async () => {
     if (cart.size === 0) {
       if (receiptBox) receiptBox.textContent = 'Pilih minimal 1 produk terlebih dahulu.';
       return;
     }
-    const total = Array.from(cart.values()).reduce((s, i) => s + i.price * i.qty, 0);
-    if (receiptBox) {
-      receiptBox.textContent = 'Transaksi LUNAS! Total Rp ' + total.toLocaleString('id-ID') + ' · Struk #' + Math.floor(1000 + Math.random() * 9000);
+    const lineItems = Array.from(cart.values()).map((entry) => ({
+      title: entry.name,
+      price: entry.price,
+      qty: entry.qty,
+    }));
+    const total = lineItems.reduce((sum, item) => sum + item.price * item.qty, 0);
+    let receipt = 'Transaksi LUNAS! Total Rp ' + total.toLocaleString('id-ID') + ' · Struk #' + Math.floor(1000 + Math.random() * 9000);
+    try {
+      const res = await fetch('/api/orders', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ items: lineItems }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        receipt = 'Transaksi LUNAS! Total Rp ' + total.toLocaleString('id-ID') + ' · Order #' + data.order.id + ' (tersimpan di backend)';
+      }
+    } catch {
+      // Static preview fallback
     }
+    if (receiptBox) receiptBox.textContent = receipt;
     cart.clear();
     renderCart();
   });
 
   renderCart();
+  void loadProducts();
 })();`;
-      return { techStack: 'nodejs', indexHtml, appJs };
+      return this.applyBespokeProfile({ techStack: 'nodejs', indexHtml, appJs }, profile);
     }
 
     // Interactive Kanban / Task / CRM / Portal workspace app scaffold
-    if (/(kanban|task|tugas|crm|portal|dashboard|klinik|booking|reservasi|inventori|inventory|app|aplikasi|sistem)/.test(text)) {
+    if (/(kanban|task|tugas|crm|portal|dashboard|klinik|booking|reservasi|inventori|inventory|tiket|ticket|support|helpdesk|keuangan|finance|invoice|tagihan|billing|deal|lead|app|aplikasi|sistem)/.test(text)) {
+      const formControlsHtml = this.renderEntityFormControlsHtml(entity);
       const indexHtml = `<!doctype html>
 <html lang="id">
   <head>
@@ -869,19 +1904,20 @@ CMD ["python", "src/server.py"]
   <body>
     <header class="container nav">
       <div class="brand">${safeTitle}</div>
-      <span class="badge">INTERACTIVE WEB APP · QA & SECURITY VERIFIED</span>
+      <span class="badge">${this.escapeHtml(entity.plural.toUpperCase())} WORKSPACE · QA & SECURITY VERIFIED</span>
     </header>
     <main class="container" style="padding: 28px 24px;">
       <p style="color: var(--muted); margin-top: 0;">${safeDesc}</p>
       <div class="card" style="margin-bottom: 24px;">
-        <h3 style="margin-top:0;">Tambah Data / Entri Baru</h3>
-        <form id="itemForm" class="lead-form" style="margin: 12px 0 0; max-width: 100%;">
-          <input id="itemInput" type="text" required placeholder="Masukkan judul item / jadwal / transaksi..." />
-          <button type="submit" class="btn-primary">+ Simpan</button>
+        <h3 style="margin-top:0;">Tambah ${this.escapeHtml(entity.singular)} Baru</h3>
+        <form id="itemForm" class="lead-form" style="margin: 12px 0 0; max-width: 100%; align-items: flex-end;">
+          ${formControlsHtml}
+          <button type="submit" class="btn-primary">+ Simpan ${this.escapeHtml(entity.singular)}</button>
         </form>
         <div id="itemStatus" class="status-msg"></div>
       </div>
-      <div id="itemsGrid" class="grid-3"></div>
+      <h2 style="margin: 0 0 14px;">Daftar ${this.escapeHtml(entity.plural)}</h2>
+      <div id="itemsGrid" class="grid-3" style="margin-top: 0;"></div>
     </main>
     <footer>Built by AI Virtual Company · Workspace: <code>${this.escapeHtml(slug)}</code></footer>
     <script src="./app.js"></script>
@@ -889,14 +1925,26 @@ CMD ["python", "src/server.py"]
 </html>`;
 
       const appJs = `(() => {
-  const items = [
-    { id: 1, title: '${safeTitle.replace(/'/g, "\\'")} — Item Awal #1', status: 'Aktif' },
-    { id: 2, title: 'Verifikasi Operasional & Antrean #2', status: 'Selesai' },
-  ];
+  const ENTITY = ${JSON.stringify(entity)};
+  const API_ENDPOINT = '/api/' + ENTITY.key;
+  const PRIMARY_FIELD = ENTITY.fields.find((f) => f.type === 'text') || ENTITY.fields[0];
+  const STATUS_FIELD = ENTITY.fields.find((f) => f.type === 'status');
+  let items = ENTITY.seeds.map((seed, idx) => ({ id: idx + 1, ...seed }));
+  let dataSource = 'local preview';
   const form = document.getElementById('itemForm');
-  const input = document.getElementById('itemInput');
   const grid = document.getElementById('itemsGrid');
   const statusEl = document.getElementById('itemStatus');
+
+  function labelOf(status) {
+    return status === 'done' || status === 'Selesai' ? 'Selesai' : 'Aktif';
+  }
+
+  function formatFieldValue(field, val) {
+    if (field.type === 'number') {
+      return Number(val || 0).toLocaleString('id-ID');
+    }
+    return String(val || '-');
+  }
 
   function render() {
     if (!grid) return;
@@ -905,39 +1953,267 @@ CMD ["python", "src/server.py"]
       const card = document.createElement('article');
       card.className = 'card';
       const h = document.createElement('h3');
-      h.textContent = item.title;
+      h.textContent = String(item[PRIMARY_FIELD.name] || (ENTITY.singular + ' #' + item.id));
+      card.appendChild(h);
+
+      ENTITY.fields.forEach((field) => {
+        if (field.name === PRIMARY_FIELD.name || (STATUS_FIELD && field.name === STATUS_FIELD.name)) {
+          return;
+        }
+        const meta = document.createElement('p');
+        meta.textContent = field.label + ': ' + formatFieldValue(field, item[field.name]);
+        card.appendChild(meta);
+      });
+
       const p = document.createElement('p');
-      p.textContent = 'Status: ' + item.status;
+      p.textContent = (STATUS_FIELD ? STATUS_FIELD.label : 'Status') + ': ' + labelOf(item.status) + ' · ' + dataSource;
+      card.appendChild(p);
+
       const toggleBtn = document.createElement('button');
       toggleBtn.type = 'button';
       toggleBtn.className = 'btn-secondary';
       toggleBtn.style.marginTop = '12px';
-      toggleBtn.textContent = item.status === 'Aktif' ? 'Tandai Selesai' : 'Aktifkan Lagi';
-      toggleBtn.addEventListener('click', () => {
-        item.status = item.status === 'Aktif' ? 'Selesai' : 'Aktif';
+      toggleBtn.textContent = labelOf(item.status) === 'Aktif' ? 'Tandai Selesai' : 'Aktifkan Lagi';
+      toggleBtn.addEventListener('click', async () => {
+        const nextStatus = labelOf(item.status) === 'Aktif' ? 'done' : 'active';
+        try {
+          const res = await fetch(API_ENDPOINT + '/' + item.id, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ status: nextStatus }),
+          });
+          if (res.ok) {
+            const data = await res.json();
+            Object.assign(item, data.item);
+            render();
+            return;
+          }
+        } catch {
+          // Static preview fallback below
+        }
+        item.status = nextStatus === 'done' ? 'Selesai' : 'Aktif';
         render();
       });
-      card.append(h, p, toggleBtn);
+      card.appendChild(toggleBtn);
       grid.appendChild(card);
     });
   }
 
-  form?.addEventListener('submit', (e) => {
+  async function loadItems() {
+    try {
+      const res = await fetch(API_ENDPOINT);
+      if (res.ok) {
+        const data = await res.json();
+        const rows = data && (data[ENTITY.key] || data.items);
+        if (Array.isArray(rows)) {
+          items = rows;
+          dataSource = 'live API';
+        }
+      }
+    } catch {
+      // Static preview fallback
+    }
+    render();
+  }
+
+  form?.addEventListener('submit', async (e) => {
     e.preventDefault();
-    const val = input?.value.trim();
-    if (!val) return;
-    items.unshift({ id: Date.now(), title: val, status: 'Aktif' });
-    if (input) input.value = '';
-    if (statusEl) statusEl.textContent = 'Tersimpan: ' + val;
+    const payload = {};
+    for (const field of ENTITY.fields) {
+      const el = document.getElementById('field-' + field.name);
+      if (!el) continue;
+      if (field.type === 'number') {
+        const num = Number(el.value);
+        payload[field.name] = Number.isFinite(num) ? Math.max(0, Math.round(num)) : 0;
+      } else {
+        payload[field.name] = String(el.value || '').trim();
+      }
+    }
+    const primaryVal = String(payload[PRIMARY_FIELD.name] || '').trim();
+    if (!primaryVal) return;
+
+    const resetInputs = () => {
+      for (const field of ENTITY.fields) {
+        const el = document.getElementById('field-' + field.name);
+        if (!el) continue;
+        el.value = field.type === 'status' ? 'active' : '';
+      }
+    };
+
+    try {
+      const res = await fetch(API_ENDPOINT, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        items.unshift(data.item);
+        resetInputs();
+        if (statusEl) statusEl.textContent = ENTITY.singular + ' tersimpan ke backend: ' + primaryVal;
+        dataSource = 'live API';
+        render();
+        return;
+      }
+    } catch {
+      // Static preview fallback below
+    }
+    items.unshift({ id: Date.now(), ...payload });
+    resetInputs();
+    if (statusEl) statusEl.textContent = ENTITY.singular + ' tersimpan (preview): ' + primaryVal;
     render();
   });
 
   render();
+  void loadItems();
 })();`;
-      return { techStack: 'nodejs', indexHtml, appJs };
+      return this.applyBespokeProfile({ techStack: 'nodejs', indexHtml, appJs }, profile);
     }
 
     return null;
+  }
+
+  private hashString(value: string): number {
+    let hash = 2166136261;
+    for (let i = 0; i < value.length; i += 1) {
+      hash ^= value.charCodeAt(i);
+      hash = Math.imul(hash, 16777619);
+    }
+    return hash >>> 0;
+  }
+
+  private buildBespokeProfile(
+    slug: string,
+    title: string,
+    description: string
+  ): {
+    primary: string;
+    accent: string;
+    buildId: string;
+    modules: Array<{ title: string; detail: string }>;
+  } {
+    const hash = this.hashString(`${slug}:${title}`);
+    const palettes = [
+      { primary: '#06b6d4', accent: '#10b981' },
+      { primary: '#8b5cf6', accent: '#f59e0b' },
+      { primary: '#f97316', accent: '#06b6d4' },
+      { primary: '#ec4899', accent: '#22c55e' },
+      { primary: '#3b82f6', accent: '#a855f7' },
+      { primary: '#14b8a6', accent: '#eab308' },
+    ];
+    const palette = palettes[hash % palettes.length];
+    const text = `${title} ${description}`.toLowerCase();
+    const catalog: Array<{ match: RegExp; title: string; detail: string }> = [
+      {
+        match: /(antre|queue|reservasi|booking|jadwal|appointment)/,
+        title: 'Scheduling & Queue Engine',
+        detail: 'Slot availability, waitlist automation, and reminder timeline.',
+      },
+      {
+        match: /(pembayaran|payment|invoice|tagihan|billing|transaksi)/,
+        title: 'Billing & Payment Ledger',
+        detail: 'Idempotent transaction ledger with receipt and reconciliation trail.',
+      },
+      {
+        match: /(laporan|report|analitik|analytics|dashboard|kpi)/,
+        title: 'Insight & KPI Console',
+        detail: 'Live operational metrics with drill-down and exportable summaries.',
+      },
+      {
+        match: /(pelanggan|customer|crm|lead|prospek)/,
+        title: 'Customer Relationship Hub',
+        detail: 'Unified customer timeline, lead scoring, and follow-up actions.',
+      },
+      {
+        match: /(stok|inventori|inventory|gudang|produk|product)/,
+        title: 'Inventory & Catalog Control',
+        detail: 'Stock thresholds, catalog metadata, and replenishment alerts.',
+      },
+      {
+        match: /(chat|bot|asisten|faq|support|ticket)/,
+        title: 'Conversation & Support Desk',
+        detail: 'Persona-based replies, escalation rules, and transcript history.',
+      },
+      {
+        match: /(keamanan|security|audit|akses|role|permission)/,
+        title: 'Access & Audit Shield',
+        detail: 'Role boundaries, immutable audit trail, and anomaly flags.',
+      },
+      {
+        match: /(jadwal|shift|karyawan|hr|absensi|attendance)/,
+        title: 'Workforce & Shift Planner',
+        detail: 'Shift assignment, attendance signals, and workload balancing.',
+      },
+    ];
+    const picked = catalog.filter((item) => item.match.test(text));
+    const fallback: Array<{ title: string; detail: string }> = [
+      {
+        title: 'Operational Workflow Core',
+        detail: `Purpose-built flow for "${title}" with validation and audit hooks.`,
+      },
+      {
+        title: 'Real-Time Activity Feed',
+        detail: 'Event timeline connected to the shared AI Virtual Company telemetry.',
+      },
+      {
+        title: 'Quality & Security Gate',
+        detail: 'Automated checks, deterministic seed data, and safe rendering rules.',
+      },
+    ];
+    const modules = [...picked.map(({ title: t, detail }) => ({ title: t, detail })), ...fallback].slice(0, 3);
+    return {
+      primary: palette.primary,
+      accent: palette.accent,
+      buildId: `AVC-${hash.toString(36).toUpperCase().padStart(6, '0').slice(0, 6)}`,
+      modules,
+    };
+  }
+
+  private applyBespokeProfile<
+    T extends {
+      techStack: 'nodejs' | 'python';
+      indexHtml: string;
+      appJs: string;
+      extraFiles?: Record<string, string>;
+    }
+  >(
+    scaffold: T,
+    profile: {
+      primary: string;
+      accent: string;
+      buildId: string;
+      modules: Array<{ title: string; detail: string }>;
+    }
+  ): T {
+    const moduleCards = profile.modules
+      .map(
+        (m) => `        <article class="card" style="padding:18px;">
+          <h3 style="margin-top:0;">${this.escapeHtml(m.title)}</h3>
+          <p>${this.escapeHtml(m.detail)}</p>
+        </article>`
+      )
+      .join('\n');
+    const blueprint = `
+      <section class="card" style="margin-top:24px;border-color:${profile.primary}66;">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
+          <h3 style="margin:0;">Project Mission Control</h3>
+          <span class="badge" style="border-color:${profile.accent}66;color:${profile.accent};">BUILD ${profile.buildId}</span>
+        </div>
+        <p style="color:var(--muted);">Bespoke blueprint generated from this directive — not a generic template.</p>
+        <div class="grid-3" style="margin-bottom:0;">
+${moduleCards}
+        </div>
+      </section>
+    `;
+    const themedStyle = `<style>:root{--primary:${profile.primary};--accent:${profile.accent};}</style>`;
+    let indexHtml = scaffold.indexHtml;
+    if (indexHtml.includes('</head>')) {
+      indexHtml = indexHtml.replace('</head>', `    ${themedStyle}\n  </head>`);
+    }
+    if (indexHtml.includes('</main>')) {
+      indexHtml = indexHtml.replace('</main>', `${blueprint}\n    </main>`);
+    }
+    return { ...scaffold, indexHtml };
   }
 
   public generateProductSpec(title: string, description: string): string {

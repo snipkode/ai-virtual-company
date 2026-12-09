@@ -2,6 +2,7 @@ import type {
   DeliverableArtifact,
   LanguageCode,
   RealProjectState,
+  SdlcStageId,
   TaskDomain,
   TaskPriority,
   TaskStatus,
@@ -68,6 +69,17 @@ export interface UiTranslations {
   tabTasks: string;
   tabGates: string;
   tabOrgBi: string;
+  tabSdlc: string;
+  sdlcTitle: string;
+  sdlcEmpty: string;
+  sdlcServices: string;
+  sdlcDatabase: string;
+  sdlcReviewer: string;
+  sdlcPending: string;
+  sdlcApproved: string;
+  sdlcRejected: string;
+  sdlcGateHint: string;
+  sdlcStageLabels: Record<SdlcStageId, string>;
   companyDirectives: string;
   taskPipeline: string;
   artifactsSuffix: string;
@@ -255,6 +267,28 @@ export const TRANSLATIONS: Record<LanguageCode, UiTranslations> = {
     tabTasks: 'Tasks',
     tabGates: 'Gates',
     tabOrgBi: 'Org & BI',
+    tabSdlc: 'SDLC',
+    sdlcTitle: 'Staged SDLC Reviews',
+    sdlcEmpty:
+      'No project is under review yet. Issue a directive to start the staged SDLC chain.',
+    sdlcServices: 'Services',
+    sdlcDatabase: 'Dummy database',
+    sdlcReviewer: 'Reviewer',
+    sdlcPending: 'Pending',
+    sdlcApproved: 'Approved',
+    sdlcRejected: 'Rejected',
+    sdlcGateHint:
+      'Stage gates flow from Board → CTO → CPO → Tech Lead → QA/Security → Release → DevOps. Final deployment stays blocked by the Board gate.',
+    sdlcStageLabels: {
+      board_approval: 'Board Approval',
+      architecture: 'Architecture',
+      planning: 'Planning',
+      implementation: 'Implementation',
+      code_review: 'Code Review',
+      qa_security: 'QA & Security',
+      release: 'Release',
+      deployment: 'Deployment',
+    },
     companyDirectives: 'Company Directives',
     taskPipeline: 'Autonomous Task Pipeline',
     artifactsSuffix: 'artifacts',
@@ -485,6 +519,28 @@ export const TRANSLATIONS: Record<LanguageCode, UiTranslations> = {
     tabTasks: 'Tugas',
     tabGates: 'Izin',
     tabOrgBi: 'Org & BI',
+    tabSdlc: 'SDLC',
+    sdlcTitle: 'Review SDLC Bertahap',
+    sdlcEmpty:
+      'Belum ada proyek dalam review. Terbitkan direktif untuk memulai alur SDLC bertahap.',
+    sdlcServices: 'Layanan',
+    sdlcDatabase: 'Database dummy',
+    sdlcReviewer: 'Reviewer',
+    sdlcPending: 'Menunggu',
+    sdlcApproved: 'Disetujui',
+    sdlcRejected: 'Ditolak',
+    sdlcGateHint:
+      'Gate tahap mengalir dari Dewan → CTO → CPO → Tech Lead → QA/Keamanan → Rilis → DevOps. Deploy final tetap diblokir oleh gate Dewan.',
+    sdlcStageLabels: {
+      board_approval: 'Persetujuan Dewan',
+      architecture: 'Arsitektur',
+      planning: 'Perencanaan',
+      implementation: 'Implementasi',
+      code_review: 'Code Review',
+      qa_security: 'QA & Keamanan',
+      release: 'Rilis',
+      deployment: 'Deploy',
+    },
     companyDirectives: 'Arahan Perusahaan',
     taskPipeline: 'Alur Tugas Otonom',
     artifactsSuffix: 'artefak',

@@ -129,17 +129,40 @@ test('Board Directive Software Factory builds multi-file app, runs real node --t
       assert.ok(fileNames.includes(expected), `Expected ${expected} in project files`);
     }
 
-    // Verify nested file inspection endpoint
+    // Verify nested file inspection endpoint & entity-aware backend/schema/tests
     const nestedFileRes = await fetch(`${baseUrl}/api/projects/${slug}/files/src/server.mjs`);
     assert.equal(nestedFileRes.status, 200);
     const nestedJson = (await nestedFileRes.json()) as { content: string };
     assert.match(nestedJson.content, /createProductServer/);
+    assert.match(nestedJson.content, /"key":"appointments"/);
 
-    // Verify generated HTML reflects the dynamic directive title & is served live
+    const schemaJson = (await (
+      await fetch(`${baseUrl}/api/projects/${slug}/files/schema.sql`)
+    ).json()) as { content: string };
+    assert.match(schemaJson.content, /CREATE TABLE IF NOT EXISTS appointments/);
+    assert.match(schemaJson.content, /patient TEXT NOT NULL/);
+    assert.match(schemaJson.content, /schedule TEXT NOT NULL/);
+
+    const initSqlJson = (await (
+      await fetch(`${baseUrl}/api/projects/${slug}/files/db/init.sql`)
+    ).json()) as { content: string };
+    assert.match(initSqlJson.content, /CREATE TABLE IF NOT EXISTS appointments/);
+    assert.match(initSqlJson.content, /INSERT INTO appointments \(patient, schedule, status\)/);
+
+    const domainJson = (await (
+      await fetch(`${baseUrl}/api/projects/${slug}/files/src/domain.mjs`)
+    ).json()) as { content: string };
+    assert.match(domainJson.content, /"key": "appointments"/);
+
+    // Verify generated HTML reflects the dynamic directive title & entity-bound form/labels
     const htmlRes = await fetch(`${baseUrl}${previewUrl}`);
     assert.equal(htmlRes.status, 200);
     const htmlText = await htmlRes.text();
     assert.match(htmlText, /Klinik Gigi Modern Portal/);
+    assert.match(htmlText, /Patient Name/);
+    assert.match(htmlText, /Schedule/);
+    assert.match(htmlText, /id="field-patient"/);
+    assert.match(htmlText, /id="field-schedule"/);
 
     // Verify SQLite CRM lead submission & retrieval API
     const leadRes = await fetch(`${baseUrl}/api/projects/${slug}/leads`, {
@@ -203,6 +226,9 @@ test('Board Directive Software Factory builds multi-file app, runs real node --t
     const posHtmlRes = await fetch(`${baseUrl}${posData.project.previewUrl}`);
     const posHtml = await posHtmlRes.text();
     assert.match(posHtml, /Keranjang & Pembayaran/);
+    assert.match(posHtml, /Daftar Products/);
+    assert.match(posHtml, /Product Name/);
+    assert.match(posHtml, /id="field-price"/);
     assert.ok(!posHtml.includes('Interactive Team Savings Calculator'));
 
     // Verify Chatbot MVP directive builds a Python 3.12 container & passes python unittest

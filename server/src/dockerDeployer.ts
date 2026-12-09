@@ -1,5 +1,5 @@
 import { execFile, spawn } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { createServer as createNetServer } from 'node:net';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -330,6 +330,62 @@ export class DockerDeployer {
       }
     }
 
+    const composeFile = join(projectDir, 'docker-compose.yml');
+    if (existsSync(composeFile)) {
+      try {
+        const composeHostPort = await this.findAvailablePort(preferredPort);
+        this.upsertEnvValue(projectDir, 'APP_PORT', String(composeHostPort));
+        const composeProject = containerName;
+        for (const stale of [containerName, `${containerName}-db`, `${containerName}-cache`]) {
+          try {
+            await execFileAsync('docker', ['rm', '-f', stale], { timeout: 10_000 });
+          } catch {
+            // Ignore if the container does not exist yet.
+          }
+        }
+        onBuildLog?.(
+          'stdout',
+          `$ docker compose -p ${composeProject} up -d --build (app, PostgreSQL, Redis)`
+        );
+        await this.runDockerStreaming(
+          ['compose', '-p', composeProject, 'up', '-d', '--build'],
+          projectDir,
+          240_000,
+          onBuildLog
+        );
+        onBuildLog?.(
+          'stdout',
+          `[compose] Stack ${composeProject} healthy at http://${this.publicHost}:${composeHostPort}`
+        );
+        return {
+          target: 'docker_cli',
+          status: 'running',
+          containerName,
+          imageTag,
+          hostPort: composeHostPort,
+          liveUrl: `http://${this.publicHost}:${composeHostPort}`,
+          domainUrl,
+          lastError: null,
+          gitBranch,
+          gitCommitSha,
+          updatedAt: Date.now(),
+        };
+      } catch (composeErr) {
+        const msg = this.formatExecError(composeErr);
+        onBuildLog?.(
+          'stderr',
+          `[compose] ERROR: ${msg} — falling back to single-container Docker build.`
+        );
+        try {
+          await execFileAsync('docker', ['compose', '-p', containerName, 'down'], {
+            timeout: 30_000,
+          });
+        } catch {
+          // Ignore cleanup failure; legacy path will rebuild the app container.
+        }
+      }
+    }
+
     let hostPort = preferredPort ?? this.nextPort;
     try {
       const buildArgs = ['build', '--progress=plain', '-t', imageTag];
@@ -616,12 +672,19 @@ export class DockerDeployer {
       };
     }
 
-    try {
-      await execFileAsync('docker', ['rm', '-f', containerName], {
-        timeout: 10_000,
-      });
-    } catch {
-      // Container already removed
+    const stackContainers = [
+      containerName,
+      `${containerName}-db`,
+      `${containerName}-cache`,
+    ];
+    for (const name of stackContainers) {
+      try {
+        await execFileAsync('docker', ['rm', '-f', name], {
+          timeout: 10_000,
+        });
+      } catch {
+        // Container already removed
+      }
     }
 
     return {
@@ -700,6 +763,18 @@ export class DockerDeployer {
     } finally {
       clearTimeout(timeout);
     }
+  }
+
+  private upsertEnvValue(dir: string, key: string, value: string): void {
+    const envFile = join(dir, '.env');
+    let content = existsSync(envFile) ? readFileSync(envFile, 'utf-8') : '';
+    const matcher = new RegExp(`^${key}=.*$`, 'm');
+    if (matcher.test(content)) {
+      content = content.replace(matcher, `${key}=${value}`);
+    } else {
+      content = `${content.replace(/\s*$/, '')}\n${key}=${value}\n`.replace(/^\n+/, '');
+    }
+    writeFileSync(envFile, content, 'utf-8');
   }
 
   private collectFilesMap(dir: string, prefix = ''): Record<string, string> {

@@ -22,7 +22,10 @@ import {
   type LanguageCode,
   type ProjectInvoiceRecord,
   type ProjectLeadRecord,
+  type ProjectServiceSpec,
   type RealProjectState,
+  type SdlcReview,
+  type SdlcStageId,
   type SimulationConfig,
   type SupportTicket,
   type TaskDomain,
@@ -36,7 +39,7 @@ import type { HybridAiBrain } from './llmProvider.js';
 import { DockerDeployer } from './dockerDeployer.js';
 import { GitWorkspaceManager } from './gitManager.js';
 import { OfficePathfinder } from './pathfinding.js';
-import { RealProjectWorkspace } from './projectBuilder.js';
+import { RealProjectWorkspace, type ProjectEntitySpec } from './projectBuilder.js';
 import { ProjectSandboxVerifier } from './projectVerifier.js';
 
 const AUTONOMOUS_INITIATIVES = [
@@ -60,6 +63,71 @@ const AUTONOMOUS_INITIATIVES = [
       'Redesign interactive onboarding UX, instrument conversion telemetry, and launch targeted SEO & LinkedIn acquisition campaigns.',
     priority: 'high' as TaskPriority,
     budget: 7400,
+  },
+];
+
+const SDLC_STAGE_META: Array<{
+  stage: SdlcStageId;
+  reviewerAgentId: string;
+  reviewerRole: SdlcReview['reviewerRole'];
+  titleEn: string;
+  titleId: string;
+}> = [
+  {
+    stage: 'board_approval',
+    reviewerAgentId: 'ceo',
+    reviewerRole: 'board',
+    titleEn: 'Board Directive Approval',
+    titleId: 'Persetujuan Direktif Dewan',
+  },
+  {
+    stage: 'architecture',
+    reviewerAgentId: 'cto',
+    reviewerRole: 'executive',
+    titleEn: 'CTO Architecture & Database Review',
+    titleId: 'Review Arsitektur & Database oleh CTO',
+  },
+  {
+    stage: 'planning',
+    reviewerAgentId: 'cpo',
+    reviewerRole: 'executive',
+    titleEn: 'CPO Delivery Plan Review',
+    titleId: 'Review Rencana Pengiriman oleh CPO',
+  },
+  {
+    stage: 'implementation',
+    reviewerAgentId: 'code_reviewer',
+    reviewerRole: 'lead',
+    titleEn: 'Tech Lead Implementation Review',
+    titleId: 'Review Implementasi oleh Tech Lead',
+  },
+  {
+    stage: 'code_review',
+    reviewerAgentId: 'code_reviewer',
+    reviewerRole: 'lead',
+    titleEn: 'Code Review Sign-off',
+    titleId: 'Persetujuan Code Review',
+  },
+  {
+    stage: 'qa_security',
+    reviewerAgentId: 'qa',
+    reviewerRole: 'qa',
+    titleEn: 'QA & Security Sign-off',
+    titleId: 'Persetujuan QA & Keamanan',
+  },
+  {
+    stage: 'release',
+    reviewerAgentId: 'cto',
+    reviewerRole: 'executive',
+    titleEn: 'CTO Release Approval',
+    titleId: 'Persetujuan Rilis oleh CTO',
+  },
+  {
+    stage: 'deployment',
+    reviewerAgentId: 'devops',
+    reviewerRole: 'operations',
+    titleEn: 'DevOps Deployment Verification',
+    titleId: 'Verifikasi Deploy oleh DevOps',
   },
 ];
 
@@ -245,6 +313,252 @@ export class CompanySimulation {
 
   private txt(en: string, id: string): string {
     return this.config.language === 'id' ? id : en;
+  }
+
+  private initializeProjectSdlc(project: RealProjectState): void {
+    if (!project.reviews || project.reviews.length === 0) {
+      project.reviews = SDLC_STAGE_META.map((meta) => ({
+        id: `sdlc-${randomUUID().slice(0, 8)}`,
+        stage: meta.stage,
+        title: this.txt(meta.titleEn, meta.titleId),
+        reviewerAgentId: meta.reviewerAgentId,
+        reviewerName:
+          this.agents.find((a) => a.id === meta.reviewerAgentId)?.name ??
+          meta.reviewerAgentId,
+        reviewerRole: meta.reviewerRole,
+        decision: 'pending' as const,
+        notes: this.txt('Queued for review', 'Menunggu review'),
+        decidedBy: null,
+        decidedAt: null,
+        createdAt: Date.now(),
+      }));
+    }
+    if (!project.services || project.services.length === 0) {
+      project.services = [
+        {
+          name: 'app',
+          kind: 'app',
+          image: `avc-client-${project.slug}:latest`,
+          status: 'planned',
+          internalPort: 3000,
+          hostPort: null,
+          healthcheck: '/api/health',
+        },
+        {
+          name: 'db',
+          kind: 'database',
+          image: 'postgres:16-alpine',
+          status: 'planned',
+          internalPort: 5432,
+          hostPort: null,
+          healthcheck: 'pg_isready',
+        },
+        {
+          name: 'cache',
+          kind: 'cache',
+          image: 'redis:7-alpine',
+          status: 'planned',
+          internalPort: 6379,
+          hostPort: null,
+          healthcheck: 'redis-cli ping',
+        },
+      ];
+    }
+    project.database ??= {
+      engine: 'postgres',
+      name: 'app',
+      user: 'avc',
+      initFile: 'db/init.sql',
+    };
+    this.ensureProjectInfrastructure(project);
+
+    if (!project.reviews.some((r) => r.decision !== 'pending')) {
+      this.recordSdlcReview(
+        project,
+        'board_approval',
+        'approved',
+        this.txt(
+          'Board authorized directive scope, budget, and delivery mandate.',
+          'Dewan menyetujui lingkup direktif, anggaran, dan mandat pengiriman.'
+        ),
+        'ceo'
+      );
+      this.recordSdlcReview(
+        project,
+        'architecture',
+        'approved',
+        this.txt(
+          'CTO approved the technology stack, PostgreSQL schema, and Docker service topology.',
+          'CTO menyetujui stack teknologi, skema PostgreSQL, dan topologi layanan Docker.'
+        ),
+        'cto'
+      );
+    }
+  }
+
+  private getProjectEntity(project: RealProjectState): ProjectEntitySpec {
+    const dir = this.directives.find((d) => d.id === project.directiveId);
+    return this.workspace.describeProjectEntity(
+      project.title,
+      dir?.description || project.title
+    );
+  }
+
+  private ensureProjectInfrastructure(project: RealProjectState): void {
+    const slug = project.slug;
+    const entity = this.getProjectEntity(project);
+    const compose = this.workspace.readProjectFile(slug, 'docker-compose.yml');
+    if (!compose || !compose.includes('avc-services')) {
+      this.workspace.writeProjectFile(
+        project,
+        'docker-compose.yml',
+        this.workspace.generateProjectCompose(slug),
+        'devops',
+        'Docker Compose Services'
+      );
+    }
+    if (!this.workspace.readProjectFile(slug, 'db/init.sql')) {
+      this.workspace.writeProjectFile(
+        project,
+        'db/init.sql',
+        this.workspace.generatePostgresInitSql(slug, entity),
+        'db_engineer',
+        'PostgreSQL Dummy Schema & Seed'
+      );
+    }
+    if (!this.workspace.readProjectFile(slug, '.env.example')) {
+      this.workspace.writeProjectFile(
+        project,
+        '.env.example',
+        this.workspace.generateProjectEnvExample(),
+        'devops',
+        'Docker Environment Template'
+      );
+    }
+    if (!this.workspace.readProjectFile(slug, '.gitignore')) {
+      this.workspace.writeProjectFile(
+        project,
+        '.gitignore',
+        this.workspace.generateProjectGitignore(),
+        'devops',
+        'Git Ignore'
+      );
+    }
+    const existingEnv = this.workspace.readProjectFile(slug, '.env');
+    if (!existingEnv) {
+      const password = randomUUID().replace(/-/g, '').slice(0, 20);
+      this.workspace.writeRawProjectFile(
+        slug,
+        '.env',
+        this.workspace.generateProjectEnv(password)
+      );
+    }
+
+    if (!project.services || project.services.length === 0) {
+      project.services = [
+        {
+          name: 'app',
+          kind: 'app',
+          image: `avc-client-${slug}:latest`,
+          status: 'planned',
+          internalPort: 3000,
+          hostPort: null,
+          healthcheck: '/api/health',
+        },
+        {
+          name: 'db',
+          kind: 'database',
+          image: 'postgres:16-alpine',
+          status: 'planned',
+          internalPort: 5432,
+          hostPort: null,
+          healthcheck: 'pg_isready',
+        },
+        {
+          name: 'cache',
+          kind: 'cache',
+          image: 'redis:7-alpine',
+          status: 'planned',
+          internalPort: 6379,
+          hostPort: null,
+          healthcheck: 'redis-cli ping',
+        },
+      ];
+    }
+    project.database ??= {
+      engine: 'postgres',
+      name: 'app',
+      user: 'avc',
+      initFile: 'db/init.sql',
+    };
+  }
+
+  private recordSdlcReview(
+    project: RealProjectState,
+    stage: SdlcStageId,
+    decision: SdlcReview['decision'],
+    notes: string,
+    decidedBy: string | null = null
+  ): void {
+    const meta = SDLC_STAGE_META.find((m) => m.stage === stage);
+    if (!meta) return;
+    if (!project.reviews) project.reviews = [];
+    let review = project.reviews.find((r) => r.stage === stage);
+    if (!review) {
+      review = {
+        id: `sdlc-${randomUUID().slice(0, 8)}`,
+        stage,
+        title: this.txt(meta.titleEn, meta.titleId),
+        reviewerAgentId: meta.reviewerAgentId,
+        reviewerName:
+          this.agents.find((a) => a.id === meta.reviewerAgentId)?.name ??
+          meta.reviewerAgentId,
+        reviewerRole: meta.reviewerRole,
+        decision: 'pending',
+        notes: this.txt('Queued for review', 'Menunggu review'),
+        decidedBy: null,
+        decidedAt: null,
+        createdAt: Date.now(),
+      };
+      project.reviews.push(review);
+    }
+    review.decision = decision;
+    review.notes = notes;
+    if (decision !== 'pending') {
+      review.decidedBy = decidedBy ?? review.reviewerName;
+      review.decidedAt = Date.now();
+    } else {
+      review.decidedBy = null;
+      review.decidedAt = null;
+    }
+
+    const stageIndex = SDLC_STAGE_META.findIndex((m) => m.stage === stage);
+    const currentIndex = project.sdlcStage
+      ? SDLC_STAGE_META.findIndex((m) => m.stage === project.sdlcStage)
+      : -1;
+    if (decision === 'rejected' || stageIndex >= currentIndex) {
+      project.sdlcStage = stage;
+    }
+
+    this.db.appendAudit(
+      'sdlc',
+      `${project.slug} ${stage} -> ${decision}${review.decidedBy ? ` by ${review.decidedBy}` : ''}: ${notes}`
+    );
+    this.broadcast({ type: 'project_upsert', payload: project });
+  }
+
+  private syncProjectServiceStatus(
+    project: RealProjectState,
+    status: ProjectServiceSpec['status'],
+    hostPort: number | null = null
+  ): void {
+    if (!project.services) return;
+    for (const service of project.services) {
+      service.status = status;
+      if (service.kind === 'app') {
+        service.hostPort = status === 'running' ? hostPort ?? service.hostPort : null;
+      }
+    }
   }
 
   private initializeFreshCompany(): void {
@@ -564,6 +878,7 @@ export class CompanySimulation {
       deployedAt: null,
     };
     this.projects.unshift(project);
+    this.initializeProjectSdlc(project);
 
     // Ensure .dockerignore, GitHub Actions CI, and local Git repository (`main`) exist
     this.workspace.writeProjectFile(
@@ -747,13 +1062,37 @@ export class CompanySimulation {
         if (!res.buildPassed || !res.qaPassed) {
           // Keep AI custom UI/frontend while ensuring runnable container backend/tests
           if (bundle.techStack === 'nodejs') {
+            const entity = this.workspace.describeProjectEntity(
+              directive.title,
+              directive.description
+            );
             if (!bundle.files['src/domain.mjs']) {
-              this.workspace.writeProjectFile(project, 'src/domain.mjs', this.workspace.generateBackendDomainMjs(directive.title), 'backend', 'Auto-Heal Domain');
+              this.workspace.writeProjectFile(
+                project,
+                'src/domain.mjs',
+                this.workspace.generatePersistentDomainMjs(directive.title, entity),
+                'backend',
+                'Auto-Heal Domain'
+              );
             }
             if (!res.buildPassed) {
-              this.workspace.writeProjectFile(project, 'src/server.mjs', this.workspace.generateBackendServerMjs(), 'backend', 'Auto-Heal Server');
+              this.workspace.writeProjectFile(
+                project,
+                'src/server.mjs',
+                this.workspace.generatePersistentServerMjs(entity),
+                'backend',
+                'Auto-Heal Server'
+              );
             }
-            this.workspace.writeProjectFile(project, 'tests/app.test.mjs', this.workspace.generateProductTestMjs(), 'qa', 'Auto-Heal Tests');
+            if (!bundle.files['tests/app.test.mjs']) {
+              this.workspace.writeProjectFile(
+                project,
+                'tests/app.test.mjs',
+                this.workspace.generatePersistentTestMjs(entity),
+                'qa',
+                'Auto-Heal Tests'
+              );
+            }
           }
           const healed = await this.verifier.verifyProjectDirectory(
             this.workspace.getProjectDir(slug),
@@ -942,6 +1281,7 @@ export class CompanySimulation {
       deployedAt: null,
     };
     this.projects.unshift(project);
+    this.initializeProjectSdlc(project);
 
     // Ensure .dockerignore, GitHub Actions CI, and local Git repository (`main`) exist
     this.workspace.writeProjectFile(
@@ -1094,8 +1434,24 @@ export class CompanySimulation {
     if (approval.relatedTaskId) {
       const task = this.tasks.find((t) => t.id === approval.relatedTaskId);
       if (task) {
+        const project = this.projects.find((p) => p.directiveId === task.directiveId);
         if (decision === 'approved') {
+          if (project) {
+            this.recordSdlcReview(
+              project,
+              'release',
+              'approved',
+              this.txt(
+                `Board release gate approved by ${decidedBy}.`,
+                `Gate rilis Dewan disetujui oleh ${decidedBy}.`
+              ),
+              decidedBy
+            );
+          }
           this.completeTaskDeployment(task);
+          if (project) {
+            this.maybeAutoDeployApprovedProject(project);
+          }
           this.postMessage(
             'ceo',
             'devops',
@@ -1107,6 +1463,18 @@ export class CompanySimulation {
             task.id
           );
         } else {
+          if (project) {
+            this.recordSdlcReview(
+              project,
+              'release',
+              'rejected',
+              this.txt(
+                `Board release gate rejected by ${decidedBy}. Engineering must revise before redeploy.`,
+                `Gate rilis Dewan ditolak oleh ${decidedBy}. Engineering harus merevisi sebelum deploy ulang.`
+              ),
+              decidedBy
+            );
+          }
           task.status = 'in_progress';
           task.progress = 60;
           task.updatedAt = Date.now();
@@ -1397,6 +1765,21 @@ export class CompanySimulation {
               task.progress = 0;
               reviewer.currentTaskId = null;
               reviewer.tasksCompleted += 1;
+              const reviewProject = this.projects.find(
+                (p) => p.directiveId === task.directiveId
+              );
+              if (reviewProject) {
+                this.recordSdlcReview(
+                  reviewProject,
+                  'code_review',
+                  'approved',
+                  this.txt(
+                    `Code review approved "${task.title}" and merged the pull request into main.`,
+                    `Code review menyetujui "${task.title}" dan menggabungkan pull request ke main.`
+                  ),
+                  'code_reviewer'
+                );
+              }
               this.moveAgentTo(reviewer.id, reviewer.deskPos, this.txt('Review complete', 'Review selesai'));
               this.appendAgentLog(
                 'code_reviewer',
@@ -1438,12 +1821,25 @@ export class CompanySimulation {
             qa.tasksCompleted += 1;
             sec.tasksCompleted += 1;
 
-            const needsApproval =
-              this.config.requireHumanBoardApproval &&
-              (task.priority === 'critical' ||
-                task.domain === 'backend' ||
-                task.domain === 'database' ||
-                task.domain === 'devops');
+            const gateProject = this.projects.find(
+              (p) => p.directiveId === task.directiveId
+            );
+            if (gateProject) {
+              this.recordSdlcReview(
+                gateProject,
+                'qa_security',
+                'approved',
+                this.txt(
+                  `QA and Security signed off "${task.title}" after automated tests and security audit.`,
+                  `QA dan Keamanan menyetujui "${task.title}" setelah tes otomatis dan audit keamanan.`
+                ),
+                'qa'
+              );
+            }
+
+            // When the human Board gate is enabled, every deployable task must
+            // pass an explicit Board approval before it can reach production.
+            const needsApproval = this.config.requireHumanBoardApproval;
 
             if (needsApproval) {
               task.status = 'pending_approval';
@@ -1478,6 +1874,18 @@ export class CompanySimulation {
                 task.id
               );
             } else {
+              if (gateProject) {
+                this.recordSdlcReview(
+                  gateProject,
+                  'release',
+                  'approved',
+                  this.txt(
+                    'CTO approved the release because the Board gate is set to automatic.',
+                    'CTO menyetujui rilis karena gate Dewan diatur otomatis.'
+                  ),
+                  'cto'
+                );
+              }
               this.completeTaskDeployment(task);
             }
             this.broadcast({ type: 'task_upsert', payload: task });
@@ -1485,6 +1893,31 @@ export class CompanySimulation {
         }
       }
     }
+  }
+
+  private isReleaseApproved(project: RealProjectState): boolean {
+    if (!this.config.requireHumanBoardApproval) return true;
+    const release = project.reviews?.find((r) => r.stage === 'release');
+    return release?.decision === 'approved';
+  }
+
+  private maybeAutoDeployApprovedProject(project: RealProjectState): void {
+    if (this.disposed || !this.isReleaseApproved(project)) return;
+    if (this.inFlightDeploys.has(project.slug)) return;
+    if (
+      project.deployment?.status === 'running' ||
+      project.deployment?.status === 'deploying'
+    ) {
+      return;
+    }
+    const job = this.docker
+      .checkStatus()
+      .then((dockerState) => {
+        if (this.disposed || dockerState.available !== true) return null;
+        return this.deployProjectToDocker(project.slug);
+      })
+      .finally(() => this.pendingPromises.delete(job));
+    this.pendingPromises.add(job);
   }
 
   private completeTaskDeployment(task: WorkTask): void {
@@ -1649,7 +2082,7 @@ export class CompanySimulation {
       }
     }
 
-    // 2b. Spontaneous real two-way peer conversations during active work or Dev Visualization Mode
+    // 2b. Ownership-scoped peer sync: only active task/stage owners communicate as needed
     if (
       (hasActiveWork || this.config.autopilotEnabled) &&
       this.config.tickCount >= this.nextDialogueAllowedTick &&
@@ -1658,24 +2091,72 @@ export class CompanySimulation {
       this.dialoguePumpTimer === null
     ) {
       this.nextDialogueAllowedTick = this.config.tickCount + 22;
-      const pool = this.agents.filter((a) => a.activity !== 'walking' && a.activity !== 'break');
-      if (pool.length >= 2) {
-        const speaker = pool[Math.floor(Math.random() * pool.length)];
-        const sameZonePeers = pool.filter((a) => a.id !== speaker.id && a.zone === speaker.zone);
-        const listener =
-          sameZonePeers.length > 0
-            ? sameZonePeers[Math.floor(Math.random() * sameZonePeers.length)]
-            : pool.find((a) => a.id !== speaker.id)!;
-        const activeDir = this.directives.find((d) => d.status === 'active');
-        const topic = activeDir
-          ? `delivery progress on "${activeDir.title}"`
-          : `workstation status (${speaker.statusNote}) and upcoming company initiatives`;
-        this.triggerAgentConversation(
-          speaker.id,
-          listener.id,
-          speaker.department === 'executive' ? 'executive' : speaker.department === 'engineering' ? 'engineering' : 'business',
-          topic
+      const activeOwnedTasks = this.tasks.filter(
+        (t) => t.status !== 'done' && t.status !== 'rejected'
+      );
+
+      if (activeOwnedTasks.length > 0) {
+        const task =
+          activeOwnedTasks[Math.floor(Math.random() * activeOwnedTasks.length)];
+        let ownerId = task.assigneeId;
+        let counterpartId = this.isEngineeringDomain(task.domain)
+          ? 'code_reviewer'
+          : (this.agents.find((a) => a.id === task.assigneeId)?.reportsTo ?? 'ceo');
+
+        if (task.status === 'code_review') {
+          ownerId = 'code_reviewer';
+          counterpartId = task.assigneeId;
+        } else if (task.status === 'qa_security') {
+          ownerId = 'qa';
+          counterpartId = 'security';
+        } else if (task.status === 'pending_approval') {
+          ownerId = 'cto';
+          counterpartId = 'ceo';
+        }
+
+        const owner = this.agents.find((a) => a.id === ownerId);
+        const counterpart = this.agents.find((a) => a.id === counterpartId);
+        if (
+          owner &&
+          counterpart &&
+          owner.id !== counterpart.id &&
+          owner.activity !== 'break' &&
+          counterpart.activity !== 'break'
+        ) {
+          const channel: AgentMessage['channel'] =
+            owner.department === 'executive'
+              ? 'executive'
+              : this.isEngineeringDomain(task.domain) ||
+                  task.status === 'code_review' ||
+                  task.status === 'qa_security'
+                ? 'engineering'
+                : 'business';
+          this.triggerAgentConversation(
+            owner.id,
+            counterpart.id,
+            channel,
+            `ownership check-in on "${task.title}" (${task.status})`,
+            task.id
+          );
+        }
+      } else if (this.config.autopilotEnabled) {
+        const leadIds = ['ceo', 'cto', 'cfo', 'coo'];
+        const leads = this.agents.filter(
+          (a) =>
+            leadIds.includes(a.id) &&
+            a.activity !== 'walking' &&
+            a.activity !== 'break'
         );
+        if (leads.length >= 2) {
+          const speaker = leads[0];
+          const listener = leads[1];
+          this.triggerAgentConversation(
+            speaker.id,
+            listener.id,
+            'executive',
+            `readiness & pipeline check (${speaker.statusNote})`
+          );
+        }
       }
     }
 
@@ -1922,6 +2403,16 @@ export class CompanySimulation {
         'Product Spec'
       );
       project.stage = 'design_copy';
+      this.recordSdlcReview(
+        project,
+        'planning',
+        'approved',
+        this.txt(
+          'CPO approved the product roadmap spec and delivery sequencing.',
+          'CPO menyetujui spesifikasi roadmap produk dan urutan pengiriman.'
+        ),
+        'cpo'
+      );
     } else if (phase === 'non_eng' && task.domain === 'marketing') {
       if (!this.workspace.readProjectFile(project.slug, '02-marketing-copy.json')) {
         const copyJson = JSON.stringify(
@@ -1944,68 +2435,140 @@ export class CompanySimulation {
         );
       }
     } else if (phase === 'build' && task.domain === 'architecture') {
-      this.workspace.writeProjectFile(
+      if (!this.workspace.readProjectFile(project.slug, 'package.json')) {
+        this.workspace.writeProjectFile(
+          project,
+          'package.json',
+          this.workspace.generatePackageJson(project.slug, project.title),
+          task.assigneeId,
+          'Architecture Package'
+        );
+      }
+      this.recordSdlcReview(
         project,
-        'package.json',
-        this.workspace.generatePackageJson(project.slug, project.title),
-        task.assigneeId,
-        'Architecture Package'
+        'architecture',
+        'approved',
+        this.txt(
+          'CTO approved application architecture, package contract, and runtime topology.',
+          'CTO menyetujui arsitektur aplikasi, kontrak paket, dan topologi runtime.'
+        ),
+        'cto'
       );
     } else if (phase === 'build' && task.domain === 'database') {
-      this.workspace.writeProjectFile(
-        project,
-        'schema.sql',
-        this.workspace.generateDatabaseSchemaSql(project.slug),
-        task.assigneeId,
-        'Database Schema'
-      );
+      if (!this.workspace.readProjectFile(project.slug, 'schema.sql')) {
+        const entity = this.getProjectEntity(project);
+        this.workspace.writeProjectFile(
+          project,
+          'schema.sql',
+          this.workspace.generateDatabaseSchemaSql(project.slug, entity),
+          task.assigneeId,
+          'Database Schema'
+        );
+      }
     } else if (phase === 'build' && task.domain === 'backend') {
-      this.workspace.writeProjectFile(
-        project,
-        'src/domain.mjs',
-        this.workspace.generateBackendDomainMjs(project.title),
-        task.assigneeId,
-        'Backend Domain'
-      );
-      this.workspace.writeProjectFile(
-        project,
-        'src/server.mjs',
-        this.workspace.generateBackendServerMjs(),
-        task.assigneeId,
-        'Backend HTTP Server'
-      );
-      this.workspace.writeProjectFile(
-        project,
-        'tests/app.test.mjs',
-        this.workspace.generateProductTestMjs(),
-        'qa',
-        'Integration Test Suite'
-      );
+      // Only fill gaps. AI-generated bespoke backend files must never be
+      // replaced by the generic scaffold during the SDLC build stage.
+      const entity = this.getProjectEntity(project);
+      if (!this.workspace.readProjectFile(project.slug, 'src/domain.mjs')) {
+        this.workspace.writeProjectFile(
+          project,
+          'src/domain.mjs',
+          this.workspace.generatePersistentDomainMjs(project.title, entity),
+          task.assigneeId,
+          'Backend Domain'
+        );
+      }
+      if (!this.workspace.readProjectFile(project.slug, 'src/server.mjs')) {
+        this.workspace.writeProjectFile(
+          project,
+          'src/server.mjs',
+          this.workspace.generatePersistentServerMjs(entity),
+          task.assigneeId,
+          'Backend HTTP Server'
+        );
+      }
+      if (!this.workspace.readProjectFile(project.slug, 'tests/app.test.mjs')) {
+        this.workspace.writeProjectFile(
+          project,
+          'tests/app.test.mjs',
+          this.workspace.generatePersistentTestMjs(entity),
+          'qa',
+          'Integration Test Suite'
+        );
+      }
     } else if (phase === 'build' && task.domain === 'design') {
-      const css = this.workspace.generateDesignSystemCss();
-      this.workspace.writeProjectFile(
-        project,
-        'styles.css',
-        css,
-        task.assigneeId,
-        'UI/UX Design'
-      );
+      if (!this.workspace.readProjectFile(project.slug, 'styles.css')) {
+        const css = this.workspace.generateDesignSystemCss();
+        this.workspace.writeProjectFile(
+          project,
+          'styles.css',
+          css,
+          task.assigneeId,
+          'UI/UX Design'
+        );
+      }
       project.stage = 'building';
     } else if (phase === 'build' && task.domain === 'frontend') {
       this.ensureFullstackProjectFiles(project);
       project.stage = 'verifying';
+      this.recordSdlcReview(
+        project,
+        'implementation',
+        'approved',
+        this.txt(
+          'Tech Lead verified the implementation against the approved plan and coding standards.',
+          'Tech Lead memverifikasi implementasi terhadap rencana yang disetujui dan standar kode.'
+        ),
+        'code_reviewer'
+      );
     } else if (phase === 'review_qa' && task.domain === 'frontend') {
       this.ensureFullstackProjectFiles(project);
       this.runRealVerificationAsync(project);
     } else if (phase === 'pending_deploy' && task.domain === 'frontend') {
       project.stage = 'pending_deploy';
+      this.recordSdlcReview(
+        project,
+        'release',
+        'pending',
+        this.txt(
+          'QA and Security are green. Awaiting Board deployment approval.',
+          'QA dan Keamanan sudah hijau. Menunggu persetujuan deploy dari Dewan.'
+        ),
+        null
+      );
     } else if (phase === 'deploy' && task.domain === 'frontend') {
       this.ensureFullstackProjectFiles(project);
       if (!this.workspace.readProjectFile(project.slug, '05-qa-report.md')) {
         this.runRealVerificationAsync(project);
       }
+      // Never flip a project live while the Board release gate is still pending.
+      if (!this.isReleaseApproved(project)) {
+        project.stage = 'pending_deploy';
+        this.recordSdlcReview(
+          project,
+          'release',
+          'pending',
+          this.txt(
+            'Deployment blocked: Board release approval is still pending.',
+            'Deploy diblokir: persetujuan rilis dari Dewan masih menunggu.'
+          ),
+          null
+        );
+        this.broadcast({ type: 'project_upsert', payload: project });
+        return;
+      }
       project.stage = 'live';
       project.deployedAt = Date.now();
+      this.recordSdlcReview(
+        project,
+        'deployment',
+        'approved',
+        this.txt(
+          'DevOps verified the deployment, service health, and seeded dummy database.',
+          'DevOps memverifikasi deploy, kesehatan layanan, dan database dummy yang sudah di-seed.'
+        ),
+        'devops'
+      );
     }
 
     this.broadcast({ type: 'project_upsert', payload: project });
@@ -2020,11 +2583,18 @@ export class CompanySimulation {
       return;
     }
 
+    this.initializeProjectSdlc(project);
+
     const dir = this.directives.find((d) => d.id === project.directiveId);
+    const entity = this.workspace.describeProjectEntity(
+      project.title,
+      dir?.description || project.title
+    );
     const domainScaffold = this.workspace.generateDomainAppScaffold(
       project.slug,
       project.title,
-      dir?.description || project.title
+      dir?.description || project.title,
+      entity
     );
 
     if (domainScaffold) {
@@ -2129,7 +2699,7 @@ export class CompanySimulation {
       this.workspace.writeProjectFile(
         project,
         'schema.sql',
-        this.workspace.generateDatabaseSchemaSql(project.slug),
+        this.workspace.generateDatabaseSchemaSql(project.slug, entity),
         'db_engineer',
         'Database Schema'
       );
@@ -2138,7 +2708,7 @@ export class CompanySimulation {
       this.workspace.writeProjectFile(
         project,
         'src/domain.mjs',
-        this.workspace.generateBackendDomainMjs(project.title),
+        this.workspace.generatePersistentDomainMjs(project.title, entity),
         'backend',
         'Backend Domain'
       );
@@ -2147,7 +2717,7 @@ export class CompanySimulation {
       this.workspace.writeProjectFile(
         project,
         'src/server.mjs',
-        this.workspace.generateBackendServerMjs(),
+        this.workspace.generatePersistentServerMjs(entity),
         'backend',
         'Backend HTTP Server'
       );
@@ -2156,7 +2726,7 @@ export class CompanySimulation {
       this.workspace.writeProjectFile(
         project,
         'tests/app.test.mjs',
-        this.workspace.generateProductTestMjs(),
+        this.workspace.generatePersistentTestMjs(entity),
         'qa',
         'Integration Test Suite'
       );
@@ -2370,6 +2940,17 @@ export class CompanySimulation {
     if (result.status === 'running') {
       project.stage = 'live';
       project.deployedAt = Date.now();
+      this.syncProjectServiceStatus(project, 'running', result.hostPort);
+      this.recordSdlcReview(
+        project,
+        'deployment',
+        'approved',
+        this.txt(
+          'DevOps verified the Docker Compose stack, application health, PostgreSQL, and Redis services.',
+          'DevOps memverifikasi stack Docker Compose, kesehatan aplikasi, layanan PostgreSQL, dan Redis.'
+        ),
+        'devops'
+      );
       this.appendAgentLog(
         'devops',
         'deploy',
@@ -2385,6 +2966,7 @@ export class CompanySimulation {
         `Deployed "${project.title}" from Git branch ${gitBranch}${gitCommitSha ? ` (${gitCommitSha})` : ''} into Docker container ${result.containerName} at ${result.liveUrl}`
       );
     } else {
+      this.syncProjectServiceStatus(project, 'failed');
       this.postMessage(
         'devops',
         'cto',
@@ -2544,17 +3126,10 @@ export class CompanySimulation {
         );
         this.broadcast({ type: 'project_upsert', payload: project });
 
-        // Integrate directly with installed local Docker if project is live/verified & daemon is reachable
-        if (
-          task.domain === 'frontend' &&
-          !this.inFlightDeploys.has(project.slug) &&
-          project.deployment?.status !== 'running' &&
-          project.deployment?.status !== 'deploying'
-        ) {
-          const dockerState = await this.docker.checkStatus();
-          if (dockerState.available && !this.disposed) {
-            await this.deployProjectToDocker(project.slug);
-          }
+        // Auto-deploy only after the Board release gate is approved. With the
+        // gate enabled this defers rollout until decideApproval() runs.
+        if (task.domain === 'frontend') {
+          this.maybeAutoDeployApprovedProject(project);
         }
       })
       .finally(() => this.pendingPromises.delete(job));
@@ -2687,6 +3262,7 @@ export class CompanySimulation {
 
     const result = await this.docker.stopProject(project.slug);
     project.deployment = result;
+    this.syncProjectServiceStatus(project, 'stopped');
     this.broadcast({ type: 'project_upsert', payload: project });
     this.persist();
     return project;

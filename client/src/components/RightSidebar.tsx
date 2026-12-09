@@ -17,6 +17,7 @@ import {
   Terminal,
   Trash2,
   Users,
+  Workflow,
   XCircle,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
@@ -39,7 +40,7 @@ import { AgentAvatarFace } from './AgentAvatarFace';
 import { StreamingText, useLiveTypingIds } from './StreamingText';
 import { VoiceMicButton } from './VoiceMicButton';
 
-type SidebarTab = 'comms' | 'workflows' | 'approvals' | 'org';
+type SidebarTab = 'comms' | 'workflows' | 'approvals' | 'org' | 'sdlc';
 
 interface RightSidebarProps {
   agents: AgentRuntimeState[];
@@ -157,6 +158,11 @@ export function RightSidebar({
   }, [tab, showContainersPanel]);
 
   const pendingApprovals = approvals.filter((a) => a.status === 'pending');
+  const pendingStageReviews = projects.reduce(
+    (acc, project) =>
+      acc + (project.reviews?.filter((r) => r.decision === 'pending').length ?? 0),
+    0
+  );
 
   const agentLookup = new Map(agents.map((a) => [a.id, a]));
   const getAgentLabel = (id: string) => {
@@ -206,11 +212,37 @@ export function RightSidebar({
     <aside className="flex h-[44vh] md:h-full w-full md:w-[330px] lg:w-[390px] xl:w-[430px] shrink-0 flex-col border-t md:border-t-0 md:border-l border-white/10 bg-slate-950/90 backdrop-blur-xl">
       {/* Apple-Style Segmented Tab Navigation */}
       {isClientPortal ? (
-        <div className="mx-2.5 mt-2.5 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] font-medium text-amber-200">
-          {t.clientReadOnlyHint}
+        <div className="mx-2.5 mt-2.5 space-y-2">
+          <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] font-medium text-amber-200">
+            {t.clientReadOnlyHint}
+          </div>
+          <nav className="grid grid-cols-2 gap-1 rounded-xl border border-white/10 bg-white/[0.04] p-1">
+            <button
+              onClick={() => setTab('workflows')}
+              className={`flex items-center justify-center gap-1 rounded-lg py-1.5 text-[11px] font-medium transition cursor-pointer ${
+                tab === 'workflows'
+                  ? 'bg-white/15 text-cyan-300 shadow-sm'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <Layers className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">{t.tabTasks}</span>
+            </button>
+            <button
+              onClick={() => setTab('sdlc')}
+              className={`flex items-center justify-center gap-1 rounded-lg py-1.5 text-[11px] font-medium transition cursor-pointer ${
+                tab === 'sdlc'
+                  ? 'bg-white/15 text-cyan-300 shadow-sm'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <Workflow className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">{t.tabSdlc}</span>
+            </button>
+          </nav>
         </div>
       ) : (
-        <nav className="mx-2.5 mt-2.5 grid grid-cols-4 gap-1 rounded-xl border border-white/10 bg-white/[0.04] p-1">
+        <nav className="mx-2.5 mt-2.5 grid grid-cols-5 gap-1 rounded-xl border border-white/10 bg-white/[0.04] p-1">
           <button
             onClick={() => setTab('comms')}
             className={`flex items-center justify-center gap-1 rounded-lg py-1.5 text-[11px] font-medium transition cursor-pointer ${
@@ -235,6 +267,23 @@ export function RightSidebar({
             <span className="truncate">
               {t.tabTasks} ({tasks.filter((t) => t.status !== 'done').length})
             </span>
+          </button>
+
+          <button
+            onClick={() => setTab('sdlc')}
+            className={`relative flex items-center justify-center gap-1 rounded-lg py-1.5 text-[11px] font-medium transition cursor-pointer ${
+              tab === 'sdlc'
+                ? 'bg-white/15 text-cyan-300 shadow-sm'
+                : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <Workflow className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">{t.tabSdlc}</span>
+            {pendingStageReviews > 0 && (
+              <span className="rounded-full bg-cyan-400 px-1.5 py-0.2 font-mono text-[9px] font-bold text-slate-950">
+                {pendingStageReviews}
+              </span>
+            )}
           </button>
 
           <button
@@ -597,6 +646,11 @@ export function RightSidebar({
                         >
                           {t.projectStageLabels[prj.stage] ?? prj.stage.replace('_', ' ')}
                         </span>
+                        {prj.sdlcStage && (
+                          <span className="rounded bg-violet-500/20 px-1.5 py-0.5 font-mono text-[9px] uppercase text-violet-300">
+                            {t.sdlcStageLabels[prj.sdlcStage] ?? prj.sdlcStage}
+                          </span>
+                        )}
                       </div>
                     </div>
 
@@ -1038,6 +1092,134 @@ export function RightSidebar({
               })}
               </div>
             )}
+          </div>
+        )}
+
+        {/* TAB: STAGED SDLC REVIEWS */}
+        {tab === 'sdlc' && (
+          <div className="space-y-2.5">
+            <div className="rounded-lg border border-violet-500/25 bg-violet-500/10 p-2.5 text-[10px] leading-relaxed text-violet-200">
+              {t.sdlcGateHint}
+            </div>
+            {projects.length === 0 && (
+              <div className="rounded-lg border border-slate-800 bg-slate-900/50 p-4 text-center text-xs text-slate-400">
+                {t.sdlcEmpty}
+              </div>
+            )}
+            {projects.map((prj) => {
+              const reviews = prj.reviews ?? [];
+              return (
+                <div
+                  key={prj.id}
+                  className="rounded-xl border border-slate-800/90 bg-slate-950/90 p-3 space-y-2.5 shadow-sm"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <span className="text-xs font-semibold leading-snug text-white">
+                      {prj.title}
+                    </span>
+                    <span className="shrink-0 rounded-full bg-violet-500/20 px-2 py-0.5 font-mono text-[9px] font-semibold uppercase text-violet-300">
+                      {prj.sdlcStage
+                        ? t.sdlcStageLabels[prj.sdlcStage] ?? prj.sdlcStage
+                        : t.sdlcPending}
+                    </span>
+                  </div>
+
+                  {prj.database && (
+                    <div className="rounded-md border border-sky-500/25 bg-sky-500/10 px-2 py-1 font-mono text-[10px] text-sky-300">
+                      {t.sdlcDatabase}: {prj.database.engine} · {prj.database.name} ·{' '}
+                      {prj.database.initFile}
+                    </div>
+                  )}
+
+                  <div className="space-y-1">
+                    <div className="font-mono text-[9px] uppercase tracking-wide text-slate-500">
+                      {t.sdlcServices}
+                    </div>
+                    <div className="flex flex-wrap gap-1">
+                      {(prj.services ?? []).map((service) => (
+                        <span
+                          key={service.name}
+                          className={`rounded border px-1.5 py-0.5 font-mono text-[9px] ${
+                            service.status === 'running'
+                              ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-300'
+                              : service.status === 'failed'
+                                ? 'border-red-500/35 bg-red-500/10 text-red-300'
+                                : 'border-slate-800 bg-slate-900/70 text-slate-400'
+                          }`}
+                        >
+                          {service.name} · {service.status}
+                          {service.hostPort ? ` :${service.hostPort}` : ''}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    {reviews.length === 0 && (
+                      <div className="rounded-md border border-slate-800 bg-slate-900/60 px-2 py-1.5 text-[10px] text-slate-400">
+                        {t.sdlcEmpty}
+                      </div>
+                    )}
+                    {reviews.map((review) => {
+                      const decisionLabel =
+                        review.decision === 'approved'
+                          ? t.sdlcApproved
+                          : review.decision === 'rejected'
+                            ? t.sdlcRejected
+                            : t.sdlcPending;
+                      const badgeClass =
+                        review.decision === 'approved'
+                          ? 'bg-emerald-500/20 text-emerald-300'
+                          : review.decision === 'rejected'
+                            ? 'bg-red-500/20 text-red-300'
+                            : 'bg-amber-500/20 text-amber-300';
+                      const dotClass =
+                        review.decision === 'approved'
+                          ? 'bg-emerald-400'
+                          : review.decision === 'rejected'
+                            ? 'bg-red-400'
+                            : 'bg-amber-400';
+                      return (
+                        <div
+                          key={review.id}
+                          className="rounded-md border border-slate-800 bg-slate-900/60 px-2 py-1.5"
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <span className="inline-flex items-start gap-1.5 text-[11px] font-semibold text-slate-200">
+                              <span
+                                className={`mt-1 h-1.5 w-1.5 shrink-0 rounded-full ${dotClass}`}
+                              />
+                              {review.title}
+                            </span>
+                            <span
+                              className={`shrink-0 rounded px-1.5 py-0.5 font-mono text-[9px] uppercase ${badgeClass}`}
+                            >
+                              {decisionLabel}
+                            </span>
+                          </div>
+                          <p className="mt-1 text-[10px] leading-relaxed text-slate-400">
+                            {review.notes}
+                          </p>
+                          <div className="mt-1 flex items-center justify-between font-mono text-[9px] text-slate-500">
+                            <span>
+                              {t.sdlcReviewer}: {review.reviewerName}
+                            </span>
+                            {review.decidedAt && (
+                              <span>
+                                {new Date(review.decidedAt).toLocaleTimeString(
+                                  language === 'id' ? 'id-ID' : 'en-US',
+                                  { hour: '2-digit', minute: '2-digit' }
+                                )}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })}
           </div>
         )}
 

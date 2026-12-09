@@ -46,6 +46,24 @@ test('CompanySimulation starts clean with zero hardcoded tasks and executes Boar
     assert.equal(afterDirective.directives.length, 1);
     assert.equal(afterDirective.tasks.length, 8);
 
+    const project = afterDirective.projects[0];
+    assert.ok(project);
+    assert.equal(project.reviews?.length, 8);
+    assert.equal(
+      project.reviews?.find((r) => r.stage === 'board_approval')?.decision,
+      'approved'
+    );
+    assert.equal(
+      project.reviews?.find((r) => r.stage === 'architecture')?.decision,
+      'approved'
+    );
+    assert.ok(project.services?.some((s) => s.kind === 'database'));
+    assert.ok(project.services?.some((s) => s.kind === 'cache'));
+    assert.equal(project.database?.engine, 'postgres');
+    assert.ok(project.files.some((f) => f.filename === 'docker-compose.yml'));
+    assert.ok(project.files.some((f) => f.filename === 'db/init.sql'));
+    assert.ok(project.files.some((f) => f.filename === '.env.example'));
+
     // Speed up and advance ticks until an approval gate appears or tasks complete
     sim.updateControl({ speed: 4 });
     for (let i = 0; i < 120; i++) {

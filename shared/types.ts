@@ -372,6 +372,49 @@ export interface ProjectGitRepoInfo {
   pullRequests: ProjectPullRequest[];
 }
 
+export type SdlcStageId =
+  | 'board_approval'
+  | 'architecture'
+  | 'planning'
+  | 'implementation'
+  | 'code_review'
+  | 'qa_security'
+  | 'release'
+  | 'deployment';
+
+export type SdlcDecision = 'pending' | 'approved' | 'rejected';
+
+export interface SdlcReview {
+  id: string;
+  stage: SdlcStageId;
+  title: string;
+  reviewerAgentId: string;
+  reviewerName: string;
+  reviewerRole: 'board' | 'executive' | 'lead' | 'qa' | 'operations';
+  decision: SdlcDecision;
+  notes: string;
+  decidedBy: string | null;
+  decidedAt: number | null;
+  createdAt: number;
+}
+
+export interface ProjectServiceSpec {
+  name: string;
+  kind: 'app' | 'database' | 'cache';
+  image: string | null;
+  status: 'planned' | 'running' | 'stopped' | 'failed';
+  internalPort: number | null;
+  hostPort: number | null;
+  healthcheck: string | null;
+}
+
+export interface ProjectDatabaseSpec {
+  engine: 'postgres';
+  name: string;
+  user: string;
+  initFile: string;
+}
+
 export interface ProjectBuildStreamEvent {
   slug: string;
   stage: 'codegen' | 'verify' | 'git_pr' | 'docker_build' | 'docker_run';
@@ -406,6 +449,10 @@ export interface RealProjectState {
   latestInvoice?: ProjectInvoiceRecord | null;
   gitRepo?: ProjectGitRepoInfo;
   deployment?: ProjectDeploymentInfo;
+  sdlcStage?: SdlcStageId;
+  reviews?: SdlcReview[];
+  services?: ProjectServiceSpec[];
+  database?: ProjectDatabaseSpec;
   deployedAt: number | null;
 }
 

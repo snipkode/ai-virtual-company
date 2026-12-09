@@ -95,6 +95,61 @@ test('HybridAiBrain calls Anthropic /v1/messages with x-api-key and hides secret
   }
 });
 
+test('HybridAiBrain serializes local ollama_q4 requests and yields background chatter when busy', async () => {
+  let inFlight = 0;
+  let maxObservedInFlight = 0;
+  let requestCount = 0;
+
+  const mockOllama = createServer((req, res) => {
+    requestCount += 1;
+    inFlight += 1;
+    maxObservedInFlight = Math.max(maxObservedInFlight, inFlight);
+    setTimeout(() => {
+      inFlight -= 1;
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(
+        JSON.stringify({
+          choices: [{ message: { content: `ok-${requestCount}` } }],
+          usage: { total_tokens: 18 },
+        })
+      );
+    }, 60);
+  });
+
+  await new Promise<void>((resolve) => mockOllama.listen(0, '127.0.0.1', resolve));
+  const { port } = mockOllama.address() as AddressInfo;
+
+  try {
+    const brain = new HybridAiBrain({
+      mode: 'ollama_q4',
+      baseUrl: `http://127.0.0.1:${port}/v1`,
+      model: 'qwen2.5-coder:3b',
+    });
+
+    const agent = makeAgent();
+    const [reply1, reply2, peerTurn] = await Promise.all([
+      brain.generateAgentReply(agent, 'Status 1', 'Cash: Rp 1.000.000', 'en'),
+      brain.generateAgentReply(agent, 'Status 2', 'Cash: Rp 1.000.000', 'en'),
+      brain.generatePeerDialogueTurn(
+        agent,
+        agent,
+        'Sprint sync',
+        null,
+        'Cash: Rp 1.000.000',
+        'en'
+      ),
+    ]);
+
+    assert.equal(reply1.source, 'llm');
+    assert.equal(reply2.source, 'llm');
+    assert.equal(peerTurn.source, 'fallback');
+    assert.equal(maxObservedInFlight, 1);
+    assert.equal(requestCount, 2);
+  } finally {
+    await new Promise<void>((resolve) => mockOllama.close(() => resolve()));
+  }
+});
+
 test('Production server enforces security headers, readiness probe, traversal guard, and rate limit', async () => {
   const srv = createVirtualCompanyServer({
     dbPath: ':memory:',
