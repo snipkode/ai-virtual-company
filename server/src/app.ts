@@ -490,6 +490,34 @@ export function createVirtualCompanyServer(
     );
   });
 
+  // Older-page pagination for the comms chat. Initial state already carries
+  // the latest 5 messages; clients page backwards with `before=<oldest id>`.
+  app.get('/api/messages', requireReadAuth, (req, res) => {
+    const allowedChannels = [
+      'executive',
+      'engineering',
+      'business',
+      'compliance',
+      'operations',
+      'direct',
+    ];
+    const channel =
+      typeof req.query.channel === 'string' && req.query.channel
+        ? req.query.channel
+        : undefined;
+    if (channel && channel !== 'all' && !allowedChannels.includes(channel)) {
+      res.status(400).json({ error: 'Invalid channel.' });
+      return;
+    }
+    const rawLimit = Number(req.query.limit ?? 5);
+    const limit = Number.isFinite(rawLimit)
+      ? Math.min(50, Math.max(1, Math.floor(rawLimit)))
+      : 5;
+    const beforeId =
+      typeof req.query.before === 'string' && req.query.before ? req.query.before : undefined;
+    res.json(simulation.getMessagesPage({ beforeId, channel, limit }));
+  });
+
   app.post('/api/directives', writeLimiter, requireBoardAuth, (req, res) => {
     const body = req.body as {
       title?: string;

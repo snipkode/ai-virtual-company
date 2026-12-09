@@ -84,7 +84,7 @@ test('Board Directive Software Factory builds multi-file app, runs real node --t
         finalPrj.gitRepo?.initialized &&
         (finalPrj.gitRepo?.pullRequests.length ?? 0) >= 1 &&
         srv.simulation
-          .getSnapshot()
+          .getMessagesPage({ limit: 100 })
           .messages.some((m) => m.fromAgentId !== 'ceo' && m.toAgentId !== 'all')
       ) {
         break;
@@ -110,7 +110,7 @@ test('Board Directive Software Factory builds multi-file app, runs real node --t
     assert.ok(prDiffJson.diff.length > 10);
 
     // Verify two-way peer agent messages took place during pipeline execution
-    const snapMessages = srv.simulation.getSnapshot().messages;
+    const snapMessages = srv.simulation.getMessagesPage({ limit: 100 }).messages;
     assert.ok(snapMessages.some((m) => m.fromAgentId !== 'ceo' && m.toAgentId !== 'all'));
 
     const fileNames = verifiedProject.files.map((f) => f.filename);

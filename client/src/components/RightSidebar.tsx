@@ -35,6 +35,7 @@ import type {
   DepartmentId,
   FinancialSnapshot,
   LanguageCode,
+  MessagesPage,
   RealProjectState,
   SupportTicket,
   WorkTask,
@@ -53,6 +54,10 @@ type SidebarTab = 'comms' | 'workflows' | 'approvals' | 'org' | 'sdlc' | 'rpg';
 interface RightSidebarProps {
   agents: AgentRuntimeState[];
   messages: AgentMessage[];
+  onLoadOlderMessages?: (opts: {
+    beforeId?: string | null;
+    channel?: string;
+  }) => Promise<MessagesPage>;
   directives: CompanyDirective[];
   tasks: WorkTask[];
   approvals: ApprovalRequest[];
@@ -93,6 +98,7 @@ interface RightSidebarProps {
 export function RightSidebar({
   agents,
   messages,
+  onLoadOlderMessages,
   directives,
   tasks,
   approvals,
@@ -157,8 +163,12 @@ export function RightSidebar({
   const [chatInput, setChatInput] = useState('');
   const [chatSending, setChatSending] = useState(false);
   const [chatListening, setChatListening] = useState(false);
+  const [loadingOlderMsgs, setLoadingOlderMsgs] = useState(false);
+  const [hasMoreMessages, setHasMoreMessages] = useState(true);
   const chatVoiceBaseRef = useRef('');
   const commsEndRef = useRef<HTMLDivElement | null>(null);
+  const commsScrollRef = useRef<HTMLDivElement | null>(null);
+  const pendingScrollPreserveRef = useRef<{ height: number; top: number } | null>(null);
   const { isLive, markComplete } = useLiveTypingIds(messages);
   const [dockerStatus, setDockerStatus] = useState<{
     mode: string;
@@ -218,10 +228,50 @@ export function RightSidebar({
   }, [selectedAgentId]);
 
   useEffect(() => {
-    if (tab === 'comms' && commsEndRef.current) {
+    if (tab !== 'comms') return;
+    const el = commsScrollRef.current;
+    const pending = pendingScrollPreserveRef.current;
+    if (pending && el) {
+      pendingScrollPreserveRef.current = null;
+      el.scrollTop = pending.top + (el.scrollHeight - pending.height);
+      return;
+    }
+    if (commsEndRef.current) {
       commsEndRef.current.scrollIntoView({ behavior: 'smooth', block: 'end' });
     }
   }, [tab, filteredMessages.length]);
+
+  useEffect(() => {
+    setHasMoreMessages(true);
+  }, [channelFilter]);
+
+  const handleLoadOlder = async () => {
+    if (!onLoadOlderMessages || loadingOlderMsgs || !hasMoreMessages) return;
+    const container = commsScrollRef.current;
+    const pending = container
+      ? { height: container.scrollHeight, top: container.scrollTop }
+      : null;
+    if (pending) pendingScrollPreserveRef.current = pending;
+    setLoadingOlderMsgs(true);
+    try {
+      const page = await onLoadOlderMessages({
+        beforeId: filteredMessages[0]?.id ?? null,
+        channel: channelFilter,
+      });
+      setHasMoreMessages(page.hasMore);
+      if (pending) {
+        window.setTimeout(() => {
+          if (pendingScrollPreserveRef.current === pending) {
+            pendingScrollPreserveRef.current = null;
+          }
+        }, 800);
+      }
+    } catch {
+      pendingScrollPreserveRef.current = null;
+    } finally {
+      setLoadingOlderMsgs(false);
+    }
+  };
 
   const handleCommsSend = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -423,7 +473,25 @@ export function RightSidebar({
               )}
             </div>
 
-            <div className="flex-1 space-y-3 overflow-y-auto pr-1">
+            <div
+              ref={commsScrollRef}
+              onScroll={(e) => {
+                if (e.currentTarget.scrollTop < 24) void handleLoadOlder();
+              }}
+              className="flex-1 space-y-3 overflow-y-auto pr-1"
+            >
+              {onLoadOlderMessages && hasMoreMessages && (
+                <div className="flex justify-center">
+                  <button
+                    type="button"
+                    disabled={loadingOlderMsgs}
+                    onClick={() => void handleLoadOlder()}
+                    className="rounded-full border border-slate-700 bg-slate-900 px-3 py-1 text-[11px] font-medium text-cyan-300 transition hover:border-cyan-500/50 hover:text-cyan-200 disabled:opacity-50 cursor-pointer"
+                  >
+                    {loadingOlderMsgs ? t.loadingOlderMessages : t.loadOlderMessages}
+                  </button>
+                </div>
+              )}
               {filteredMessages.length === 0 && (
                 <div className="rounded-xl border border-dashed border-slate-800 bg-slate-900/40 p-5 text-center text-xs text-slate-400">
                   {t.noCommsHint}

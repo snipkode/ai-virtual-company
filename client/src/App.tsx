@@ -7,12 +7,14 @@ import {
 } from 'lucide-react';
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
+  AgentMessage,
   AgentTaskSummary,
   AgentWorkLogEntry,
   AuthStatusResponse,
   CompanyStateSnapshot,
   LanguageCode,
   LlmBrainMode,
+  MessagesPage,
   PortalRole,
   RealProjectState,
   TaskPriority,
@@ -60,6 +62,14 @@ const ProjectDetailModal = lazy(() =>
 const AgentTaskPanel = lazy(() =>
   import('./components/AgentTaskPanel').then((m) => ({ default: m.AgentTaskPanel }))
 );
+
+function mergeMessages(existing: AgentMessage[], incoming: AgentMessage[]): AgentMessage[] {
+  const byId = new Map<string, AgentMessage>();
+  for (const m of [...existing, ...incoming]) {
+    if (!byId.has(m.id)) byId.set(m.id, m);
+  }
+  return [...byId.values()].sort((a, b) => a.timestamp - b.timestamp).slice(-300);
+}
 
 export function App() {
   const [state, setState] = useState<CompanyStateSnapshot | null>(null);
@@ -176,6 +186,24 @@ export function App() {
     }
   }, [authHeaders]);
 
+  const loadOlderMessages = useCallback(
+    async (opts: { beforeId?: string | null; channel?: string } = {}): Promise<MessagesPage> => {
+      const params = new URLSearchParams({ limit: '5' });
+      if (opts.beforeId) params.set('before', opts.beforeId);
+      if (opts.channel && opts.channel !== 'all') params.set('channel', opts.channel);
+      const res = await fetch(`/api/messages?${params.toString()}`, { headers: authHeaders() });
+      if (!res.ok) return { messages: [], hasMore: false, nextCursor: null };
+      const page = (await res.json()) as MessagesPage;
+      if (page.messages?.length) {
+        setState((prev) =>
+          prev ? { ...prev, messages: mergeMessages(prev.messages, page.messages) } : prev
+        );
+      }
+      return page;
+    },
+    [authHeaders]
+  );
+
   useEffect(() => {
     void loadInitialState();
 
@@ -206,7 +234,18 @@ export function App() {
           setLastAgentTask(msg.payload);
         }
         setState((prev) => {
-          if (msg.type === 'snapshot') return msg.payload;
+          if (msg.type === 'snapshot') {
+            if (!prev) return msg.payload;
+            // Keep older pages already loaded, unless this snapshot is a reset.
+            const isReset =
+              prev.config.tickCount > 0 && msg.payload.config.tickCount === 0;
+            return isReset
+              ? msg.payload
+              : {
+                  ...msg.payload,
+                  messages: mergeMessages(prev.messages, msg.payload.messages),
+                };
+          }
           if (!prev) return prev;
 
           if (msg.type === 'tick') {
@@ -226,9 +265,10 @@ export function App() {
           }
 
           if (msg.type === 'message') {
+            if (prev.messages.some((m) => m.id === msg.payload.id)) return prev;
             return {
               ...prev,
-              messages: [...prev.messages.slice(-119), msg.payload],
+              messages: [...prev.messages, msg.payload].slice(-300),
             };
           }
 
@@ -816,6 +856,7 @@ export function App() {
           <RightSidebar
             agents={state.agents}
             messages={state.messages}
+            onLoadOlderMessages={loadOlderMessages}
             directives={state.directives}
             tasks={state.tasks}
             approvals={state.approvals}

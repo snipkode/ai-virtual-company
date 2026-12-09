@@ -20,6 +20,7 @@ import {
   type DeliverableArtifact,
   type FinancialSnapshot,
   type LanguageCode,
+  type MessagesPage,
   type ProjectInvoiceRecord,
   type ProjectLeadRecord,
   type ProjectServiceSpec,
@@ -622,7 +623,9 @@ export class CompanySimulation {
       agents: this.agents.map((a) => ({ ...a })),
       directives: this.directives.slice(0, 20),
       tasks: this.tasks.slice(0, 80),
-      messages: this.messages.slice(-100),
+      // Initial snapshot carries only the latest 5 messages; older history
+      // is fetched on demand via getMessagesPage (older pagination).
+      messages: this.messages.slice(-5),
       approvals: this.approvals.slice(0, 40),
       financials: {
         ...this.financials,
@@ -633,6 +636,29 @@ export class CompanySimulation {
       cameras: CCTV_CAMERAS,
       projects: this.projects.slice(0, 12),
     };
+  }
+
+  public getMessagesPage(
+    options: { beforeId?: string; channel?: string; limit?: number } = {}
+  ): MessagesPage {
+    const requested = Number(options.limit ?? 5);
+    const limit = Number.isFinite(requested)
+      ? Math.min(100, Math.max(1, Math.floor(requested)))
+      : 5;
+    const channel = options.channel?.trim();
+    const pool =
+      channel && channel !== 'all'
+        ? this.messages.filter((m) => m.channel === channel)
+        : this.messages;
+    let end = pool.length;
+    if (options.beforeId) {
+      const idx = pool.findIndex((m) => m.id === options.beforeId);
+      if (idx === -1) return { messages: [], hasMore: false, nextCursor: null };
+      end = idx;
+    }
+    const start = Math.max(0, end - limit);
+    const messages = pool.slice(start, end);
+    return { messages, hasMore: start > 0, nextCursor: messages[0]?.id ?? null };
   }
 
   public updateControl(patch: {

@@ -51,6 +51,8 @@ export interface UiTranslations {
   detailsHideBtn: string;
   cameraMenuTitle: string;
   settingsBtn: string;
+  loadOlderMessages: string;
+  loadingOlderMessages: string;
   liveLlm: string;
   offlineRules: string;
   resetTooltip: string;
@@ -301,6 +303,8 @@ export const TRANSLATIONS: Record<LanguageCode, UiTranslations> = {
     detailsHideBtn: 'Hide details',
     cameraMenuTitle: 'CCTV Camera',
     settingsBtn: 'Settings',
+    loadOlderMessages: 'Load older messages',
+    loadingOlderMessages: 'Loading older messages…',
     liveLlm: 'Live LLM',
     offlineRules: 'Offline Rules',
     resetTooltip: 'Reset Virtual Company State',
@@ -611,6 +615,8 @@ export const TRANSLATIONS: Record<LanguageCode, UiTranslations> = {
     detailsHideBtn: 'Sembunyikan detail',
     cameraMenuTitle: 'Kamera CCTV',
     settingsBtn: 'Pengaturan',
+    loadOlderMessages: 'Muat pesan lebih lama',
+    loadingOlderMessages: 'Memuat pesan lebih lama…',
     liveLlm: 'LLM Aktif',
     offlineRules: 'Aturan Offline',
     resetTooltip: 'Reset Status Perusahaan Virtual',

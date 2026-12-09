@@ -190,6 +190,12 @@ export interface AgentMessage {
   timestamp: number;
 }
 
+export interface MessagesPage {
+  messages: AgentMessage[];
+  hasMore: boolean;
+  nextCursor: string | null;
+}
+
 export interface ApprovalRequest {
   id: string;
   type: 'deployment' | 'budget' | 'strategy' | 'hiring';
