@@ -13,6 +13,7 @@ const DEV_AUTOPILOT =
 const claudeKey =
   process.env.CLAUDE_API_KEY?.trim() ||
   process.env.ANTHROPIC_API_KEY?.trim() ||
+  process.env.ANTHROPIC_AUTH_TOKEN?.trim() ||
   '';
 const opencodeKey =
   process.env.OPENCODE_API_KEY?.trim() ||
@@ -41,7 +42,9 @@ const resolvedApiKey =
 const resolvedBaseUrl =
   process.env.LLM_BASE_URL?.trim() ||
   (resolvedMode === 'claude_api'
-    ? process.env.CLAUDE_BASE_URL?.trim() || 'https://api.anthropic.com/v1'
+    ? process.env.CLAUDE_BASE_URL?.trim() ||
+      process.env.ANTHROPIC_BASE_URL?.trim() ||
+      'https://api.anthropic.com/v1'
     : resolvedMode === 'opencode_ai'
       ? process.env.OPENCODE_BASE_URL?.trim() || 'https://opencode.ai/zen/v1'
       : undefined);

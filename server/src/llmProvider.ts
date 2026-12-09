@@ -196,17 +196,31 @@ export class HybridAiBrain {
   ): Promise<{ text: string; tokens: number } | null> {
     if (!this.settings.apiKey) return null;
 
-    const endpoint = this.settings.baseUrl.endsWith('/messages')
-      ? this.settings.baseUrl
-      : `${this.settings.baseUrl}/messages`;
+    const cleanBase = this.settings.baseUrl.replace(/\/+$/, '');
+    const endpoint = cleanBase.endsWith('/messages')
+      ? cleanBase
+      : cleanBase.endsWith('/v1')
+        ? `${cleanBase}/messages`
+        : `${cleanBase}/v1/messages`;
+
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      'x-api-key': this.settings.apiKey,
+      'anthropic-version': '2023-06-01',
+    };
+    let parsedHost = '';
+    try {
+      parsedHost = new URL(cleanBase).hostname;
+    } catch {
+      parsedHost = '';
+    }
+    if (parsedHost !== 'api.anthropic.com') {
+      headers.Authorization = `Bearer ${this.settings.apiKey}`;
+    }
 
     const response = await fetch(endpoint, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-api-key': this.settings.apiKey,
-        'anthropic-version': '2023-06-01',
-      },
+      headers,
       body: JSON.stringify({
         model: this.settings.model || DEFAULT_CLAUDE_MODEL,
         max_tokens: maxTokens,

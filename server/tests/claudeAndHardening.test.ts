@@ -95,6 +95,53 @@ test('HybridAiBrain calls Anthropic /v1/messages with x-api-key and hides secret
   }
 });
 
+test('HybridAiBrain appends /v1/messages and Authorization Bearer on Anthropic proxy base URLs without /v1', async () => {
+  let capturedHeaders: Record<string, string | string[] | undefined> = {};
+  let capturedPath = '';
+
+  const mockProxy = createServer((req, res) => {
+    capturedHeaders = req.headers;
+    capturedPath = req.url ?? '';
+    req.on('data', () => {});
+    req.on('end', () => {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(
+        JSON.stringify({
+          content: [{ type: 'text', text: 'Proxy OK.' }],
+          usage: { input_tokens: 10, output_tokens: 5 },
+        })
+      );
+    });
+  });
+
+  await new Promise<void>((resolve) => mockProxy.listen(0, '127.0.0.1', resolve));
+  const { port } = mockProxy.address() as AddressInfo;
+
+  try {
+    const brain = new HybridAiBrain({
+      mode: 'claude_api',
+      apiKey: 'bluepack_secret_test',
+      baseUrl: `http://127.0.0.1:${port}/anthropic`,
+      model: 'claude-sonnet-4-20250514',
+    });
+
+    const res = await brain.generateAgentReply(
+      makeAgent(),
+      'Ping proxy',
+      'Active tasks: 1',
+      'en'
+    );
+
+    assert.equal(res.source, 'llm');
+    assert.equal(res.reply, 'Proxy OK.');
+    assert.equal(capturedPath, '/anthropic/v1/messages');
+    assert.equal(capturedHeaders['authorization'], 'Bearer bluepack_secret_test');
+    assert.equal(capturedHeaders['x-api-key'], 'bluepack_secret_test');
+  } finally {
+    await new Promise<void>((resolve) => mockProxy.close(() => resolve()));
+  }
+});
+
 test('HybridAiBrain serializes local ollama_q4 requests and yields background chatter when busy', async () => {
   let inFlight = 0;
   let maxObservedInFlight = 0;
