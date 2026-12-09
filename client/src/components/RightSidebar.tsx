@@ -1547,6 +1547,16 @@ export function RightSidebar({
             )}
             {projects.map((prj) => {
               const reviews = prj.reviews ?? [];
+              const infraLine = [
+                prj.database
+                  ? `${t.sdlcDatabase}: ${prj.database.engine} · ${prj.database.name} · ${prj.database.initFile}`
+                  : null,
+                ...(prj.services ?? []).map(
+                  (s) => `${s.name}:${s.status}${s.hostPort ? `:${s.hostPort}` : ''}`
+                ),
+              ]
+                .filter(Boolean)
+                .join(' · ');
               return (
                 <div
                   key={prj.id}
@@ -1563,35 +1573,11 @@ export function RightSidebar({
                     </span>
                   </div>
 
-                  {prj.database && (
-                    <div className="rounded-md border border-sky-500/25 bg-sky-500/10 px-2 py-1 font-mono text-[10px] text-sky-300">
-                      {t.sdlcDatabase}: {prj.database.engine} · {prj.database.name} ·{' '}
-                      {prj.database.initFile}
-                    </div>
+                  {infraLine && (
+                    <p className="truncate font-mono text-[9px] text-slate-500" title={infraLine}>
+                      {infraLine}
+                    </p>
                   )}
-
-                  <div className="space-y-1">
-                    <div className="font-mono text-[9px] uppercase tracking-wide text-slate-500">
-                      {t.sdlcServices}
-                    </div>
-                    <div className="flex flex-wrap gap-1">
-                      {(prj.services ?? []).map((service) => (
-                        <span
-                          key={service.name}
-                          className={`rounded border px-1.5 py-0.5 font-mono text-[9px] ${
-                            service.status === 'running'
-                              ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-300'
-                              : service.status === 'failed'
-                                ? 'border-red-500/35 bg-red-500/10 text-red-300'
-                                : 'border-slate-800 bg-slate-900/70 text-slate-400'
-                          }`}
-                        >
-                          {service.name} · {service.status}
-                          {service.hostPort ? ` :${service.hostPort}` : ''}
-                        </span>
-                      ))}
-                    </div>
-                  </div>
 
                   <div className="space-y-1.5">
                     {reviews.length === 0 && (
@@ -1618,49 +1604,45 @@ export function RightSidebar({
                           : review.decision === 'rejected'
                             ? 'bg-red-400'
                             : 'bg-amber-400';
+                      const reviewerAgent = agentLookup.get(review.reviewerAgentId);
+                      const isCurrentStage = review.stage === prj.sdlcStage;
                       return (
-                        <div
+                        <button
                           key={review.id}
-                          className="rounded-md border border-slate-800 bg-slate-900/60 px-2 py-1.5"
+                          type="button"
+                          onClick={() => onSelectAgent(review.reviewerAgentId)}
+                          title={`${review.reviewerName} · ${review.notes}`}
+                          className={`flex w-full cursor-pointer items-center gap-2 rounded-md border px-2 py-1.5 text-left transition ${
+                            isCurrentStage
+                              ? 'border-cyan-500/40 bg-cyan-950/20 hover:border-cyan-400/60'
+                              : 'border-slate-800 bg-slate-900/60 hover:border-cyan-500/40'
+                          }`}
                         >
-                          <div className="flex items-start justify-between gap-2">
-                            <span className="inline-flex items-start gap-1.5 text-[11px] font-semibold text-slate-200">
-                              <span
-                                className={`mt-1 h-1.5 w-1.5 shrink-0 rounded-full ${dotClass}`}
-                              />
+                          <span
+                            className={`h-1.5 w-1.5 shrink-0 rounded-full ${dotClass}`}
+                          />
+                          <AgentAvatarFace agent={reviewerAgent} size={20} />
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate text-[11px] font-semibold text-slate-200">
                               {review.title}
                             </span>
-                            <span
-                              className={`shrink-0 rounded px-1.5 py-0.5 font-mono text-[9px] uppercase ${badgeClass}`}
-                            >
-                              {decisionLabel}
-                            </span>
-                          </div>
-                          <p className="mt-1 text-[10px] leading-relaxed text-slate-400">
-                            {review.notes}
-                          </p>
-                          <div className="mt-1 flex items-center justify-between font-mono text-[9px] text-slate-500">
-                            <span>
-                              {t.sdlcReviewer}: {review.reviewerName}
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => onSelectAgent(review.reviewerAgentId)}
-                              className="inline-flex shrink-0 cursor-pointer items-center rounded border border-cyan-500/40 bg-cyan-500/15 p-1 text-cyan-200 transition hover:bg-cyan-500/25"
-                              title={review.reviewerName}
-                            >
-                              <Crosshair className="h-3 w-3" />
-                            </button>
-                            {review.decidedAt && (
-                              <span>
-                                {new Date(review.decidedAt).toLocaleTimeString(
+                            <span className="block truncate text-[10px] text-slate-400">
+                              {review.reviewerName}
+                              {review.decidedAt &&
+                                ` · ${new Date(review.decidedAt).toLocaleTimeString(
                                   language === 'id' ? 'id-ID' : 'en-US',
                                   { hour: '2-digit', minute: '2-digit' }
-                                )}
-                              </span>
-                            )}
-                          </div>
-                        </div>
+                                )}`}{' '}
+                              · {review.notes}
+                            </span>
+                          </span>
+                          <span
+                            className={`shrink-0 rounded px-1.5 py-0.5 font-mono text-[9px] uppercase ${badgeClass}`}
+                          >
+                            {decisionLabel}
+                          </span>
+                          <Crosshair className="h-3.5 w-3.5 shrink-0 text-cyan-300" />
+                        </button>
                       );
                     })}
                   </div>
