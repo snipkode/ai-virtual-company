@@ -22,7 +22,7 @@ import type {
   CctvCameraPreset,
 } from '../../../shared/types';
 import type { UiTranslations } from '../i18n';
-import { OfficeScene3D } from '../three/OfficeScene3D';
+import type { OfficeScene3D } from '../three/OfficeScene3D';
 
 interface CctvMonitorPanelProps {
   cameras: CctvCameraPreset[];
@@ -49,7 +49,10 @@ export function CctvMonitorPanel({
 }: CctvMonitorPanelProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const sceneRef = useRef<OfficeScene3D | null>(null);
+  const latestAgentsRef = useRef<AgentRuntimeState[]>(agents);
+  latestAgentsRef.current = agents;
 
+  const [sceneReady, setSceneReady] = useState(false);
   const [activeCamId, setActiveCamId] = useState<string>('cam-01');
   const [quadMode, setQuadMode] = useState(false);
   const [ghostMode, setGhostMode] = useState(false);
@@ -61,19 +64,29 @@ export function CctvMonitorPanel({
 
   useEffect(() => {
     if (!mountRef.current) return;
-    const engine = new OfficeScene3D(mountRef.current, {
-      onSelectAgent: (id) => onSelectAgent(id),
-      onSelectCamera: (camId) => {
-        setActiveCamId(camId);
-        setQuadMode(false);
-        setGhostMode(false);
-        setFollowTarget(false);
-      },
-      onGhostZoneChange: (zone) => setGhostZone(zone),
+    let disposed = false;
+    let engine: OfficeScene3D | null = null;
+
+    void import('../three/OfficeScene3D').then(({ OfficeScene3D: SceneClass }) => {
+      if (disposed || !mountRef.current) return;
+      engine = new SceneClass(mountRef.current, {
+        onSelectAgent: (id) => onSelectAgent(id),
+        onSelectCamera: (camId) => {
+          setActiveCamId(camId);
+          setQuadMode(false);
+          setGhostMode(false);
+          setFollowTarget(false);
+        },
+        onGhostZoneChange: (zone) => setGhostZone(zone),
+      });
+      sceneRef.current = engine;
+      engine.syncAgents(latestAgentsRef.current);
+      setSceneReady(true);
     });
-    sceneRef.current = engine;
+
     return () => {
-      engine.dispose();
+      disposed = true;
+      engine?.dispose();
       sceneRef.current = null;
     };
   }, [onSelectAgent]);
@@ -165,6 +178,11 @@ export function CctvMonitorPanel({
               : ''
         }`}
       />
+      {!sceneReady && (
+        <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-slate-950/90 font-mono text-xs text-cyan-300">
+          Initializing 3D WebGL Office Scene...
+        </div>
+      )}
 
       {/* CRT Scanline + Vignette Security Overlay */}
       {scanlines && (

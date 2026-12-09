@@ -5,7 +5,7 @@ import {
   PanelRightClose,
   PanelRightOpen,
 } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import type {
   AgentWorkLogEntry,
   AuthStatusResponse,
@@ -19,21 +19,38 @@ import type {
   WsServerEvent,
 } from '../../shared/types';
 import { AgentInspectorDrawer } from './components/AgentInspectorDrawer';
-import { CctvMonitorPanel } from './components/CctvMonitorPanel';
-import {
-  AuthLoginModal,
-  BuildStreamModal,
-  ContainerLogsModal,
-  DirectiveModal,
-  LlmSettingsModal,
-  ProjectFilePreviewModal,
-  PullRequestDiffModal,
-  TaskDeliverablesModal,
-} from './components/Modals';
 import { RightSidebar } from './components/RightSidebar';
 import { TopControlBar } from './components/TopControlBar';
 import type { CurrencyCode } from './currency';
 import { TRANSLATIONS } from './i18n';
+
+const CctvMonitorPanel = lazy(() =>
+  import('./components/CctvMonitorPanel').then((m) => ({ default: m.CctvMonitorPanel }))
+);
+const AuthLoginModal = lazy(() =>
+  import('./components/Modals').then((m) => ({ default: m.AuthLoginModal }))
+);
+const DirectiveModal = lazy(() =>
+  import('./components/Modals').then((m) => ({ default: m.DirectiveModal }))
+);
+const LlmSettingsModal = lazy(() =>
+  import('./components/Modals').then((m) => ({ default: m.LlmSettingsModal }))
+);
+const TaskDeliverablesModal = lazy(() =>
+  import('./components/Modals').then((m) => ({ default: m.TaskDeliverablesModal }))
+);
+const ProjectFilePreviewModal = lazy(() =>
+  import('./components/Modals').then((m) => ({ default: m.ProjectFilePreviewModal }))
+);
+const PullRequestDiffModal = lazy(() =>
+  import('./components/Modals').then((m) => ({ default: m.PullRequestDiffModal }))
+);
+const ContainerLogsModal = lazy(() =>
+  import('./components/Modals').then((m) => ({ default: m.ContainerLogsModal }))
+);
+const BuildStreamModal = lazy(() =>
+  import('./components/Modals').then((m) => ({ default: m.BuildStreamModal }))
+);
 
 export function App() {
   const [state, setState] = useState<CompanyStateSnapshot | null>(null);
@@ -559,11 +576,13 @@ export function App() {
 
   if (authStatus.required && !authStatus.authenticated) {
     return (
-      <AuthLoginModal
-        clientPortalEnabled={authStatus.clientPortalEnabled}
-        t={t}
-        onLogin={handlePortalLogin}
-      />
+      <Suspense fallback={null}>
+        <AuthLoginModal
+          clientPortalEnabled={authStatus.clientPortalEnabled}
+          t={t}
+          onLogin={handlePortalLogin}
+        />
+      </Suspense>
     );
   }
 
@@ -658,16 +677,24 @@ export function App() {
 
       <main className="relative flex flex-1 flex-col md:flex-row overflow-hidden">
         <div className="relative flex flex-1 overflow-hidden">
-          <CctvMonitorPanel
-            cameras={state.cameras}
-            agents={state.agents}
-            liveLogs={liveAgentLogs}
-            simTimeIso={state.config.simTimeIso}
-            selectedAgentId={selectedAgentId}
-            laptopFocusNonce={laptopFocusNonce}
-            t={t}
-            onSelectAgent={setSelectedAgentId}
-          />
+          <Suspense
+            fallback={
+              <div className="flex flex-1 items-center justify-center bg-slate-950 font-mono text-xs text-cyan-400">
+                {t.loadingTelemetry}
+              </div>
+            }
+          >
+            <CctvMonitorPanel
+              cameras={state.cameras}
+              agents={state.agents}
+              liveLogs={liveAgentLogs}
+              simTimeIso={state.config.simTimeIso}
+              selectedAgentId={selectedAgentId}
+              laptopFocusNonce={laptopFocusNonce}
+              t={t}
+              onSelectAgent={setSelectedAgentId}
+            />
+          </Suspense>
 
           {selectedAgent && (
             <AgentInspectorDrawer
@@ -723,73 +750,75 @@ export function App() {
         )}
       </main>
 
-      {showDirectiveModal && (
-        <DirectiveModal
-          currency={currency}
-          language={language}
-          t={t}
-          onClose={() => setShowDirectiveModal(false)}
-          onSubmit={handleIssueDirective}
-        />
-      )}
-
-      {showLlmModal && (
-        <LlmSettingsModal
-          status={state.llmStatus}
-          t={t}
-          onClose={() => setShowLlmModal(false)}
-          onSave={handleSaveLlm}
-        />
-      )}
-
-      {inspectedTask && (
-        <TaskDeliverablesModal
-          task={inspectedTask}
-          language={language}
-          t={t}
-          onClose={() => setInspectedTaskId(null)}
-        />
-      )}
-
-      {inspectedProjectFile && (
-        <ProjectFilePreviewModal
-          file={inspectedProjectFile}
-          onClose={() => setInspectedProjectFile(null)}
-        />
-      )}
-
-      {inspectedPullRequest && (
-        <PullRequestDiffModal
-          info={inspectedPullRequest}
-          onClose={() => setInspectedPullRequest(null)}
-        />
-      )}
-
-      {inspectedDockerLogs && (
-        <ContainerLogsModal
-          info={inspectedDockerLogs}
-          onRefresh={() => void handleInspectDockerLogs(inspectedDockerLogs.slug)}
-          onClose={() => setInspectedDockerLogs(null)}
-        />
-      )}
-
-      {inspectedBuildStreamSlug && (() => {
-        const bp = (state.projects ?? []).find((p) => p.slug === inspectedBuildStreamSlug);
-        if (!bp) return null;
-        return (
-          <BuildStreamModal
-            project={{
-              slug: bp.slug,
-              title: bp.title,
-              stage: bp.stage,
-              codegenStatus: bp.codegenStatus,
-              deploymentStatus: bp.deployment?.status,
-              lines: bp.buildLogs ?? [],
-            }}
-            onClose={() => setInspectedBuildStreamSlug(null)}
+      <Suspense fallback={null}>
+        {showDirectiveModal && (
+          <DirectiveModal
+            currency={currency}
+            language={language}
+            t={t}
+            onClose={() => setShowDirectiveModal(false)}
+            onSubmit={handleIssueDirective}
           />
-        );
-      })()}
+        )}
+
+        {showLlmModal && (
+          <LlmSettingsModal
+            status={state.llmStatus}
+            t={t}
+            onClose={() => setShowLlmModal(false)}
+            onSave={handleSaveLlm}
+          />
+        )}
+
+        {inspectedTask && (
+          <TaskDeliverablesModal
+            task={inspectedTask}
+            language={language}
+            t={t}
+            onClose={() => setInspectedTaskId(null)}
+          />
+        )}
+
+        {inspectedProjectFile && (
+          <ProjectFilePreviewModal
+            file={inspectedProjectFile}
+            onClose={() => setInspectedProjectFile(null)}
+          />
+        )}
+
+        {inspectedPullRequest && (
+          <PullRequestDiffModal
+            info={inspectedPullRequest}
+            onClose={() => setInspectedPullRequest(null)}
+          />
+        )}
+
+        {inspectedDockerLogs && (
+          <ContainerLogsModal
+            info={inspectedDockerLogs}
+            onRefresh={() => void handleInspectDockerLogs(inspectedDockerLogs.slug)}
+            onClose={() => setInspectedDockerLogs(null)}
+          />
+        )}
+
+        {inspectedBuildStreamSlug && (() => {
+          const bp = (state.projects ?? []).find((p) => p.slug === inspectedBuildStreamSlug);
+          if (!bp) return null;
+          return (
+            <BuildStreamModal
+              project={{
+                slug: bp.slug,
+                title: bp.title,
+                stage: bp.stage,
+                codegenStatus: bp.codegenStatus,
+                deploymentStatus: bp.deployment?.status,
+                lines: bp.buildLogs ?? [],
+              }}
+              onClose={() => setInspectedBuildStreamSlug(null)}
+            />
+          );
+        })()}
+      </Suspense>
     </div>
   );
 }
