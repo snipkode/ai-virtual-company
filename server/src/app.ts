@@ -1,15 +1,21 @@
+import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { resolve } from 'node:path';
 import cors from 'cors';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { WebSocket, WebSocketServer } from 'ws';
-import type {
-  CurrencyCode,
-  LanguageCode,
-  LlmBrainMode,
-  TaskPriority,
-  WsServerEvent,
+import {
+  formatMoneyValue,
+  type AuthStatusResponse,
+  type CompanyStateSnapshot,
+  type CurrencyCode,
+  type LanguageCode,
+  type LlmBrainMode,
+  type PortalRole,
+  type ProjectInvoiceRecord,
+  type TaskPriority,
+  type WsServerEvent,
 } from '../../shared/types.js';
 import { CompanyDatabase } from './database.js';
 import { HybridAiBrain } from './llmProvider.js';
@@ -31,6 +37,11 @@ export interface ServerOptions {
   mcpDockerUrl?: string;
   mcpDockerToken?: string;
   dockerPublicHost?: string;
+  boardAuthToken?: string;
+  clientPortalToken?: string;
+  clientAllowedSlugs?: string[];
+  proxyBaseDomain?: string;
+  billingWebhookSecret?: string;
 }
 
 export interface VirtualCompanyServer {
@@ -108,15 +119,191 @@ export function createVirtualCompanyServer(
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('X-Frame-Options', 'SAMEORIGIN');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
-    res.setHeader('Permissions-Policy', 'camera=(), microphone=()');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(self)');
     next();
   });
 
   app.use(express.json({ limit: '512kb' }));
 
+  const boardAuthToken =
+    options.boardAuthToken?.trim() ?? process.env.AVC_BOARD_TOKEN?.trim() ?? '';
+  const clientPortalToken =
+    options.clientPortalToken?.trim() ?? process.env.AVC_CLIENT_TOKEN?.trim() ?? '';
+  const rawAllowed = options.clientAllowedSlugs ??
+    (process.env.AVC_CLIENT_PROJECTS
+      ? process.env.AVC_CLIENT_PROJECTS.split(',').map((s) => s.trim()).filter(Boolean)
+      : []);
+  const clientAllowedSlugs: string[] | null =
+    rawAllowed.length > 0 ? rawAllowed : null;
+
+  const authRequired = Boolean(boardAuthToken || clientPortalToken);
+  const signingSecret = createHmac(
+    'sha256',
+    `${boardAuthToken}|${clientPortalToken}|avc-session-key`
+  )
+    .update(randomBytes(8).toString('hex'))
+    .digest();
+
+  const safeEqual = (a: string, b: string): boolean => {
+    const ab = Buffer.from(a);
+    const bb = Buffer.from(b);
+    return ab.length === bb.length && timingSafeEqual(ab, bb);
+  };
+
+  interface SessionPayload {
+    role: PortalRole;
+    allowedSlugs: string[] | null;
+    exp: number;
+  }
+
+  const signSessionToken = (role: PortalRole, allowedSlugs: string[] | null): string => {
+    const payload: SessionPayload = {
+      role,
+      allowedSlugs,
+      exp: Date.now() + 24 * 60 * 60 * 1000,
+    };
+    const encoded = Buffer.from(JSON.stringify(payload)).toString('base64url');
+    const sig = createHmac('sha256', signingSecret).update(encoded).digest('base64url');
+    return `avcs_${encoded}.${sig}`;
+  };
+
+  const verifySessionToken = (token: string): SessionPayload | null => {
+    if (!token.startsWith('avcs_')) return null;
+    const raw = token.slice(5);
+    const dot = raw.indexOf('.');
+    if (dot <= 0) return null;
+    const encoded = raw.slice(0, dot);
+    const sig = raw.slice(dot + 1);
+    const expected = createHmac('sha256', signingSecret).update(encoded).digest('base64url');
+    if (!safeEqual(sig, expected)) return null;
+    try {
+      const parsed = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf-8')) as SessionPayload;
+      if (!parsed.exp || Date.now() > parsed.exp) return null;
+      return parsed;
+    } catch {
+      return null;
+    }
+  };
+
+  const extractToken = (req: Request): string => {
+    const authHeader = req.headers.authorization?.trim() ?? '';
+    if (authHeader.startsWith('Bearer ')) {
+      return authHeader.slice(7).trim();
+    }
+    const qTok = typeof req.query.token === 'string' ? req.query.token.trim() : '';
+    return qTok;
+  };
+
+  const resolveAuth = (token: string): AuthStatusResponse => {
+    if (!authRequired) {
+      return {
+        required: false,
+        clientPortalEnabled: true,
+        authenticated: true,
+        role: 'board_admin',
+        allowedSlugs: null,
+      };
+    }
+    if (boardAuthToken && token && safeEqual(token, boardAuthToken)) {
+      return {
+        required: true,
+        clientPortalEnabled: Boolean(clientPortalToken),
+        authenticated: true,
+        role: 'board_admin',
+        allowedSlugs: null,
+      };
+    }
+    if (clientPortalToken && token && safeEqual(token, clientPortalToken)) {
+      return {
+        required: true,
+        clientPortalEnabled: true,
+        authenticated: true,
+        role: 'client_viewer',
+        allowedSlugs: clientAllowedSlugs,
+      };
+    }
+    const session = token ? verifySessionToken(token) : null;
+    if (session) {
+      return {
+        required: true,
+        clientPortalEnabled: Boolean(clientPortalToken),
+        authenticated: true,
+        role: session.role,
+        allowedSlugs: session.allowedSlugs,
+      };
+    }
+    return {
+      required: true,
+      clientPortalEnabled: Boolean(clientPortalToken),
+      authenticated: false,
+      role: 'client_viewer',
+      allowedSlugs: clientAllowedSlugs,
+    };
+  };
+
+  const redactSnapshotForClient = (
+    snap: CompanyStateSnapshot,
+    allowedSlugs: string[] | null
+  ): CompanyStateSnapshot => {
+    const visibleProjects = allowedSlugs
+      ? snap.projects.filter((p) => allowedSlugs.includes(p.slug))
+      : snap.projects;
+    const visibleDirectiveIds = new Set(visibleProjects.map((p) => p.directiveId));
+    return {
+      ...snap,
+      directives: snap.directives.filter((d) => visibleDirectiveIds.has(d.id)),
+      approvals: [],
+      tickets: [],
+      projects: visibleProjects,
+      llmStatus: {
+        ...snap.llmStatus,
+        providerUrl: '',
+      },
+    };
+  };
+
+  const canAccessProject = (auth: AuthStatusResponse, slug: string): boolean => {
+    if (auth.role === 'board_admin') return true;
+    if (!auth.allowedSlugs) return true;
+    return auth.allowedSlugs.includes(slug);
+  };
+
+  const requireReadAuth = (req: Request, res: Response, next: NextFunction) => {
+    const auth = resolveAuth(extractToken(req));
+    if (!auth.authenticated) {
+      res.status(401).json({
+        error: 'Authentication required. Sign in with Board Admin or Client Portal credentials.',
+        authRequired: true,
+      });
+      return;
+    }
+    (req as Request & { auth?: AuthStatusResponse }).auth = auth;
+    next();
+  };
+
+  const requireBoardAuth = (req: Request, res: Response, next: NextFunction) => {
+    const auth = resolveAuth(extractToken(req));
+    if (!auth.authenticated) {
+      res.status(401).json({
+        error: 'Unauthorized: valid Bearer token required.',
+        authRequired: true,
+      });
+      return;
+    }
+    if (auth.role !== 'board_admin') {
+      res.status(403).json({
+        error: 'Forbidden: Board Admin role required for this action.',
+      });
+      return;
+    }
+    next();
+  };
+
   const writeLimiter = createRateLimiter(options.rateLimitMax ?? 120, 60_000);
 
   const httpServer = createServer(app);
+  // Allow long-running local Ollama vibecoding/revision requests (up to 16 min)
+  httpServer.requestTimeout = 960_000;
   const wss = new WebSocketServer({
     server: httpServer,
     path: '/ws',
@@ -124,21 +311,46 @@ export function createVirtualCompanyServer(
   });
 
   const broadcast = (event: WsServerEvent) => {
-    const payload = JSON.stringify(event);
+    const rawPayload = JSON.stringify(event);
     for (const client of wss.clients) {
-      if (client.readyState === WebSocket.OPEN) {
-        client.send(payload);
+      if (client.readyState !== WebSocket.OPEN) continue;
+      const meta = (client as WebSocket & { auth?: AuthStatusResponse }).auth;
+      if (event.type === 'snapshot' && meta?.role === 'client_viewer') {
+        client.send(
+          JSON.stringify({
+            type: 'snapshot',
+            payload: redactSnapshotForClient(event.payload, meta.allowedSlugs),
+          } satisfies WsServerEvent)
+        );
+      } else {
+        client.send(rawPayload);
       }
     }
   };
 
   const db = new CompanyDatabase(options.dbPath);
-  const brain = new HybridAiBrain({
+  const savedLlm = db.loadLlmSettings();
+
+  const envLlm = {
     mode: options.llmMode,
     apiKey: options.llmApiKey,
     baseUrl: options.llmBaseUrl,
     model: options.llmModel,
-  });
+  };
+  const envHasKey = Boolean(options.llmApiKey?.trim());
+  const savedHasKey = Boolean(savedLlm?.apiKey?.trim());
+  const preferEnv = !savedLlm || (envHasKey && !savedHasKey);
+
+  const brain = new HybridAiBrain(
+    preferEnv
+      ? envLlm
+      : {
+          mode: savedLlm!.mode,
+          apiKey: savedLlm!.apiKey,
+          baseUrl: savedLlm!.baseUrl,
+          model: savedLlm!.model,
+        }
+  );
 
   const simulation = new CompanySimulation(
     db,
@@ -151,14 +363,32 @@ export function createVirtualCompanyServer(
       mcpUrl: options.mcpDockerUrl,
       mcpToken: options.mcpDockerToken,
       publicHost: options.dockerPublicHost,
+      proxyBaseDomain: options.proxyBaseDomain,
     }
   );
+  const webhookSecret =
+    options.billingWebhookSecret?.trim() ??
+    process.env.AVC_WEBHOOK_SECRET?.trim() ??
+    '';
 
-  wss.on('connection', (socket) => {
+  wss.on('connection', (socket, req) => {
+    const parsedUrl = new URL(req.url ?? '/ws', 'http://localhost');
+    const wsToken = parsedUrl.searchParams.get('token')?.trim() ?? '';
+    const auth = resolveAuth(wsToken);
+    if (!auth.authenticated) {
+      socket.close(4401, 'Authentication required');
+      return;
+    }
+    (socket as WebSocket & { auth?: AuthStatusResponse }).auth = auth;
+    const rawSnap = simulation.getSnapshot();
+    const payload =
+      auth.role === 'client_viewer'
+        ? redactSnapshotForClient(rawSnap, auth.allowedSlugs)
+        : rawSnap;
     socket.send(
       JSON.stringify({
         type: 'snapshot',
-        payload: simulation.getSnapshot(),
+        payload,
       } satisfies WsServerEvent)
     );
   });
@@ -187,11 +417,41 @@ export function createVirtualCompanyServer(
     res.json({ ok: true, status: 'ready', db: true });
   });
 
-  app.get('/api/state', (_req, res) => {
-    res.json(simulation.getSnapshot());
+  app.get('/api/auth/status', (req, res) => {
+    res.json(resolveAuth(extractToken(req)));
   });
 
-  app.post('/api/directives', writeLimiter, (req, res) => {
+  app.post('/api/auth/login', writeLimiter, (req, res) => {
+    const { token } = (req.body ?? {}) as { token?: string };
+    const clean = token?.trim() ?? '';
+    const auth = resolveAuth(clean);
+    if (!auth.authenticated || (authRequired && !clean)) {
+      res.status(401).json({
+        error: 'Invalid Board Admin or Client Portal access token.',
+      });
+      return;
+    }
+    const sessionToken = signSessionToken(auth.role, auth.allowedSlugs);
+    res.json({
+      ok: true,
+      sessionToken,
+      role: auth.role,
+      allowedSlugs: auth.allowedSlugs,
+      expiresAt: Date.now() + 24 * 60 * 60 * 1000,
+    });
+  });
+
+  app.get('/api/state', requireReadAuth, (req, res) => {
+    const auth = (req as Request & { auth?: AuthStatusResponse }).auth;
+    const snap = simulation.getSnapshot();
+    res.json(
+      auth?.role === 'client_viewer'
+        ? redactSnapshotForClient(snap, auth.allowedSlugs)
+        : snap
+    );
+  });
+
+  app.post('/api/directives', writeLimiter, requireBoardAuth, (req, res) => {
     const body = req.body as {
       title?: string;
       description?: string;
@@ -230,7 +490,7 @@ export function createVirtualCompanyServer(
     res.status(201).json({ ...directive, project });
   });
 
-  app.post('/api/approvals/:id/decide', writeLimiter, (req, res) => {
+  app.post('/api/approvals/:id/decide', writeLimiter, requireBoardAuth, (req, res) => {
     const { decision, decidedBy } = (req.body ?? {}) as {
       decision?: 'approved' | 'rejected';
       decidedBy?: string;
@@ -251,7 +511,7 @@ export function createVirtualCompanyServer(
     res.json(updated);
   });
 
-  app.post('/api/agents/:id/chat', writeLimiter, async (req, res, next) => {
+  app.post('/api/agents/:id/chat', writeLimiter, requireBoardAuth, async (req, res, next) => {
     try {
       const { message, language, currency } = (req.body ?? {}) as {
         message?: string;
@@ -281,9 +541,10 @@ export function createVirtualCompanyServer(
     }
   });
 
-  app.post('/api/simulation/control', writeLimiter, (req, res) => {
+  app.post('/api/simulation/control', writeLimiter, requireBoardAuth, (req, res) => {
     const body = (req.body ?? {}) as {
       paused?: boolean;
+      halted?: boolean;
       speed?: 1 | 2 | 4;
       requireHumanBoardApproval?: boolean;
       autopilotEnabled?: boolean;
@@ -304,7 +565,7 @@ export function createVirtualCompanyServer(
     }
   });
 
-  app.post('/api/settings/llm', writeLimiter, (req, res) => {
+  app.post('/api/settings/llm', writeLimiter, requireBoardAuth, (req, res) => {
     const body = (req.body ?? {}) as {
       mode?: LlmBrainMode;
       apiKey?: string;
@@ -324,12 +585,13 @@ export function createVirtualCompanyServer(
       }
     }
     const status = brain.updateSettings(body);
+    db.saveLlmSettings(brain.getPersistedSettings());
     broadcast({ type: 'llm_status', payload: status });
     res.json(status);
   });
 
   // Real Digital Product / Landing Page Project Endpoints
-  app.post('/api/projects/launch', writeLimiter, (req, res) => {
+  app.post('/api/projects/launch', writeLimiter, requireBoardAuth, (req, res) => {
     const body = (req.body ?? {}) as {
       title?: string;
       template?: 'landing_page' | 'digital_product';
@@ -341,8 +603,13 @@ export function createVirtualCompanyServer(
     res.status(201).json(result);
   });
 
-  app.get('/api/projects/:slug/files/*', (req, res) => {
+  app.get('/api/projects/:slug/files/*', requireReadAuth, (req, res) => {
     const slug = paramStr(req.params.slug);
+    const auth = (req as Request & { auth?: AuthStatusResponse }).auth!;
+    if (!canAccessProject(auth, slug)) {
+      res.status(403).json({ error: 'Forbidden: project outside client scope.' });
+      return;
+    }
     const relPath = paramStr((req.params as Record<string, string | string[]>)[0]);
     if (
       !SAFE_SLUG_RE.test(slug) ||
@@ -369,7 +636,7 @@ export function createVirtualCompanyServer(
     res.json({ leads: simulation.listProjectLeads(slug) });
   });
 
-  app.post('/api/projects/:slug/verify', writeLimiter, async (req, res, next) => {
+  app.post('/api/projects/:slug/verify', writeLimiter, requireBoardAuth, async (req, res, next) => {
     try {
       const slug = paramStr(req.params.slug);
       if (!SAFE_SLUG_RE.test(slug)) {
@@ -387,8 +654,45 @@ export function createVirtualCompanyServer(
     }
   });
 
-  app.get('/api/projects/:slug/export.zip', (req, res) => {
+  app.post('/api/projects/:slug/revise', writeLimiter, requireBoardAuth, async (req, res, next) => {
+    try {
+      const slug = paramStr(req.params.slug);
+      if (!SAFE_SLUG_RE.test(slug)) {
+        res.status(400).json({ error: 'Invalid project slug.' });
+        return;
+      }
+      const body = (req.body ?? {}) as { instructions?: string; filename?: string };
+      const cleanInstructions = body.instructions?.trim() ?? '';
+      if (!cleanInstructions || cleanInstructions.length > 2000) {
+        res.status(400).json({ error: 'Revision instructions (1-2000 chars) are required.' });
+        return;
+      }
+      const cleanFilename = body.filename?.trim() || undefined;
+      if (
+        cleanFilename &&
+        (!SAFE_REL_PATH_RE.test(cleanFilename) || cleanFilename.includes('..'))
+      ) {
+        res.status(400).json({ error: 'Invalid target filename.' });
+        return;
+      }
+      const updated = await simulation.reviseProject(slug, cleanInstructions, cleanFilename);
+      if (!updated) {
+        res.status(404).json({ error: 'Project not found.' });
+        return;
+      }
+      res.json({ ok: true, project: updated });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.get('/api/projects/:slug/export.zip', requireReadAuth, (req, res) => {
     const slug = paramStr(req.params.slug);
+    const auth = (req as Request & { auth?: AuthStatusResponse }).auth!;
+    if (!canAccessProject(auth, slug)) {
+      res.status(403).json({ error: 'Forbidden: project outside client scope.' });
+      return;
+    }
     if (!SAFE_SLUG_RE.test(slug)) {
       res.status(400).json({ error: 'Invalid project slug.' });
       return;
@@ -427,6 +731,241 @@ export function createVirtualCompanyServer(
     });
   });
 
+  app.get('/api/projects/:slug/prs/:ref', requireReadAuth, async (req, res, next) => {
+    try {
+      const slug = paramStr(req.params.slug);
+      const auth = (req as Request & { auth?: AuthStatusResponse }).auth!;
+      if (!canAccessProject(auth, slug)) {
+        res.status(403).json({ error: 'Forbidden: project outside client scope.' });
+        return;
+      }
+      const ref = paramStr(req.params.ref);
+      if (!SAFE_SLUG_RE.test(slug)) {
+        res.status(400).json({ error: 'Invalid project slug.' });
+        return;
+      }
+      const diff = await simulation.gitManager.getCommitDiff(
+        simulation.workspace.getProjectDir(slug),
+        ref
+      );
+      res.json({ slug, ref, diff });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.get('/api/projects/:slug/docker-logs', requireReadAuth, async (req, res, next) => {
+    try {
+      const slug = paramStr(req.params.slug);
+      const auth = (req as Request & { auth?: AuthStatusResponse }).auth!;
+      if (!canAccessProject(auth, slug)) {
+        res.status(403).json({ error: 'Forbidden: project outside client scope.' });
+        return;
+      }
+      if (!SAFE_SLUG_RE.test(slug)) {
+        res.status(400).json({ error: 'Invalid project slug.' });
+        return;
+      }
+      const result = await simulation.docker.getContainerLogs(slug, 100);
+      res.json(result);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.get('/api/projects/:slug/docker-stats', async (req, res, next) => {
+    try {
+      const slug = paramStr(req.params.slug);
+      if (!SAFE_SLUG_RE.test(slug)) {
+        res.status(400).json({ error: 'Invalid project slug.' });
+        return;
+      }
+      const stats = await simulation.docker.getContainerStats(slug);
+      res.json(stats);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.post('/api/projects/:slug/git-push', writeLimiter, requireBoardAuth, async (req, res, next) => {
+    try {
+      const slug = paramStr(req.params.slug);
+      if (!SAFE_SLUG_RE.test(slug)) {
+        res.status(400).json({ error: 'Invalid project slug.' });
+        return;
+      }
+      const { remoteUrl, token } = (req.body ?? {}) as {
+        remoteUrl?: string;
+        token?: string;
+      };
+      if (!remoteUrl?.trim()) {
+        res.status(400).json({ error: 'remoteUrl is required.' });
+        return;
+      }
+      const result = await simulation.pushProjectToGitRemote(slug, remoteUrl, token);
+      if (!result.ok) {
+        res.status(400).json(result);
+        return;
+      }
+      res.json(result);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.get('/api/projects/:slug/invoice', requireReadAuth, (req, res) => {
+    const slug = paramStr(req.params.slug);
+    const auth = (req as Request & { auth?: AuthStatusResponse }).auth!;
+    if (!canAccessProject(auth, slug)) {
+      res.status(403).json({ error: 'Forbidden: project outside client scope.' });
+      return;
+    }
+    if (!SAFE_SLUG_RE.test(slug)) {
+      res.status(400).json({ error: 'Invalid project slug.' });
+      return;
+    }
+    const currParam = req.query.currency === 'USD' ? 'USD' : req.query.currency === 'IDR' ? 'IDR' : undefined;
+    const invoice = simulation.buildProjectInvoiceMarkdown(slug, currParam);
+    if (!invoice) {
+      res.status(404).json({ error: 'Project not found.' });
+      return;
+    }
+    if (req.query.format === 'json') {
+      res.json(invoice);
+      return;
+    }
+    res.setHeader('Content-Type', 'text/markdown; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${slug}-invoice.md"`);
+    res.send(invoice.markdown);
+  });
+
+  app.post(
+    '/api/projects/:slug/invoice/checkout',
+    writeLimiter,
+    requireReadAuth,
+    (req, res) => {
+      const slug = paramStr(req.params.slug);
+      const auth = (req as Request & { auth?: AuthStatusResponse }).auth!;
+      if (!canAccessProject(auth, slug)) {
+        res.status(403).json({ error: 'Forbidden: project outside client scope.' });
+        return;
+      }
+      if (!SAFE_SLUG_RE.test(slug)) {
+        res.status(400).json({ error: 'Invalid project slug.' });
+        return;
+      }
+      const { currency, provider } = (req.body ?? {}) as {
+        currency?: CurrencyCode;
+        provider?: ProjectInvoiceRecord['provider'];
+      };
+      const record = simulation.createProjectCheckoutInvoice(
+        slug,
+        currency === 'USD' ? 'USD' : currency === 'IDR' ? 'IDR' : undefined,
+        provider
+      );
+      if (!record) {
+        res.status(404).json({ error: 'Project not found.' });
+        return;
+      }
+      res.status(201).json(record);
+    }
+  );
+
+  app.get('/pay/:invoiceId', (req, res) => {
+    const invoiceId = paramStr(req.params.invoiceId);
+    if (!/^inv-[a-z0-9-]+$/i.test(invoiceId)) {
+      res.status(400).send('Invalid invoice ID.');
+      return;
+    }
+    const inv = simulation.getProjectInvoiceRecord(invoiceId);
+    if (!inv) {
+      res.status(404).send('Invoice not found.');
+      return;
+    }
+    const formatted = formatMoneyValue(inv.amountUsd, inv.currency);
+    const esc = (s: string) =>
+      s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.send(`<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Pay Invoice ${esc(inv.id)}</title>
+  <style>
+    body{margin:0;font-family:system-ui,sans-serif;background:#020617;color:#e2e8f0;display:flex;align-items:center;justify-content:center;min-height:100vh;padding:20px}
+    .card{max-width:440px;width:100%;background:#0f172a;border:1px solid #334155;border-radius:16px;padding:24px;box-shadow:0 20px 50px rgba(0,0,0,.5)}
+    .badge{display:inline-block;padding:4px 10px;border-radius:999px;font-size:11px;font-weight:700;text-transform:uppercase;background:${inv.status === 'paid' ? '#065f46' : '#78350f'};color:${inv.status === 'paid' ? '#6ee7b7' : '#fde68a'}}
+    .amt{font-size:28px;font-weight:800;margin:14px 0;color:#38bdf8}
+    button{width:100%;padding:12px;border:none;border-radius:10px;font-weight:700;cursor:pointer;background:#06b6d4;color:#020617;font-size:14px;margin-top:12px}
+    button:disabled{opacity:.5;cursor:not-allowed}
+  </style>
+</head>
+<body>
+  <div class="card">
+    <span class="badge" id="statusBadge">${esc(inv.status)}</span>
+    <h1 style="font-size:18px;margin:12px 0 4px;">${esc(inv.projectTitle)}</h1>
+    <p style="font-size:12px;color:#94a3b8;margin:0;">Invoice ${esc(inv.id)} · Gateway: ${esc(inv.provider.toUpperCase())}</p>
+    <div class="amt">${esc(formatted)}</div>
+    <button id="payBtn" ${inv.status === 'paid' ? 'disabled' : ''}>
+      ${inv.status === 'paid' ? 'Payment Completed' : 'Complete Payment Now'}
+    </button>
+    <p id="msg" style="font-size:12px;color:#34d399;margin-top:12px;"></p>
+  </div>
+  <script>
+    const btn = document.getElementById('payBtn');
+    const msg = document.getElementById('msg');
+    const badge = document.getElementById('statusBadge');
+    btn?.addEventListener('click', async () => {
+      btn.disabled = true;
+      const r = await fetch('/api/billing/webhook', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ invoiceId: '${esc(inv.id)}', status: 'paid' })
+      });
+      if (r.ok) {
+        badge.textContent = 'PAID';
+        btn.textContent = 'Payment Completed';
+        msg.textContent = 'Payment verified! AI Virtual Company cash & MRR credited.';
+      } else {
+        const j = await r.json().catch(() => ({}));
+        msg.style.color = '#fb7185';
+        msg.textContent = j.error || 'Webhook signature verification required.';
+        btn.disabled = false;
+      }
+    });
+  </script>
+</body>
+</html>`);
+  });
+
+  app.post('/api/billing/webhook', writeLimiter, (req, res) => {
+    const { invoiceId, status } = (req.body ?? {}) as {
+      invoiceId?: string;
+      status?: string;
+    };
+    if (webhookSecret) {
+      const provided = String(req.headers['x-avc-signature'] ?? '').trim();
+      const expected = createHmac('sha256', webhookSecret)
+        .update(`${invoiceId ?? ''}:${status ?? ''}`)
+        .digest('hex');
+      if (!provided || !safeEqual(provided, expected)) {
+        res.status(401).json({ error: 'Invalid webhook HMAC signature.' });
+        return;
+      }
+    }
+    if (!invoiceId?.trim() || status !== 'paid') {
+      res.status(400).json({ error: 'invoiceId and status="paid" required.' });
+      return;
+    }
+    const settled = simulation.settleInvoicePayment(invoiceId.trim());
+    if (!settled) {
+      res.status(404).json({ error: 'Invoice not found.' });
+      return;
+    }
+    res.json({ ok: true, invoice: settled });
+  });
+
   app.get('/api/docker/status', async (_req, res, next) => {
     try {
       const status = await simulation.docker.checkStatus();
@@ -436,15 +975,52 @@ export function createVirtualCompanyServer(
     }
   });
 
-  app.post('/api/projects/:slug/deploy-docker', writeLimiter, async (req, res, next) => {
+  app.get('/api/docker/containers', async (_req, res, next) => {
+    try {
+      const containers = await simulation.docker.listAllManagedContainers();
+      res.json({ containers });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.post('/api/docker/prune', writeLimiter, requireBoardAuth, async (_req, res, next) => {
+    try {
+      const removed = await simulation.docker.pruneStoppedContainers();
+      res.json({ ok: true, removed });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.delete(
+    '/api/docker/containers/:name',
+    writeLimiter,
+    requireBoardAuth,
+    async (req, res, next) => {
+      try {
+        const name = paramStr(req.params.name);
+        const removed = await simulation.docker.removeContainer(name);
+        if (!removed) {
+          res.status(400).json({ error: 'Failed to remove container.' });
+          return;
+        }
+        res.json({ ok: true, containerName: name });
+      } catch (err) {
+        next(err);
+      }
+    }
+  );
+
+  app.post('/api/projects/:slug/deploy-docker', writeLimiter, requireBoardAuth, async (req, res, next) => {
     try {
       const slug = paramStr(req.params.slug);
       if (!SAFE_SLUG_RE.test(slug)) {
         res.status(400).json({ error: 'Invalid project slug.' });
         return;
       }
-      const { port } = (req.body ?? {}) as { port?: number };
-      const updated = await simulation.deployProjectToDocker(slug, port);
+      const { port, domain } = (req.body ?? {}) as { port?: number; domain?: string };
+      const updated = await simulation.deployProjectToDocker(slug, port, domain);
       if (!updated) {
         res.status(404).json({ error: 'Project not found.' });
         return;
@@ -455,7 +1031,7 @@ export function createVirtualCompanyServer(
     }
   });
 
-  app.post('/api/projects/:slug/stop-docker', writeLimiter, async (req, res, next) => {
+  app.post('/api/projects/:slug/stop-docker', writeLimiter, requireBoardAuth, async (req, res, next) => {
     try {
       const slug = paramStr(req.params.slug);
       if (!SAFE_SLUG_RE.test(slug)) {

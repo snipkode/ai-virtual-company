@@ -3,13 +3,13 @@ import type { AgentMessage } from '../../../shared/types';
 import { MarkdownRenderer } from './MarkdownRenderer';
 
 /**
- * Tracks message IDs that arrived live after initial mount so only newly
- * received agent messages animate with a natural typing stream.
+ * Tracks only the single latest incoming agent message ID so at most one agent
+ * animates with a typing cursor at any given time.
  */
 export function useLiveTypingIds(messages: AgentMessage[]) {
   const initializedRef = useRef(false);
   const seenIdsRef = useRef<Set<string>>(new Set());
-  const liveIdsRef = useRef<Set<string>>(new Set());
+  const activeLiveIdRef = useRef<string | null>(null);
 
   if (!initializedRef.current) {
     for (const m of messages) {
@@ -17,21 +17,27 @@ export function useLiveTypingIds(messages: AgentMessage[]) {
     }
     initializedRef.current = true;
   } else {
+    let newestIncomingId: string | null = null;
     for (const m of messages) {
       if (!seenIdsRef.current.has(m.id)) {
         seenIdsRef.current.add(m.id);
         if (m.fromAgentId !== 'board_user') {
-          liveIdsRef.current.add(m.id);
+          newestIncomingId = m.id;
         }
       }
+    }
+    if (newestIncomingId) {
+      activeLiveIdRef.current = newestIncomingId;
     }
   }
 
   const markComplete = useCallback((id: string) => {
-    liveIdsRef.current.delete(id);
+    if (activeLiveIdRef.current === id) {
+      activeLiveIdRef.current = null;
+    }
   }, []);
 
-  const isLive = useCallback((id: string) => liveIdsRef.current.has(id), []);
+  const isLive = useCallback((id: string) => activeLiveIdRef.current === id, []);
 
   return { isLive, markComplete };
 }

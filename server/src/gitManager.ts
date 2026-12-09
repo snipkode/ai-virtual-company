@@ -91,9 +91,11 @@ export class GitWorkspaceManager {
         await this.runGit(projectDir, ['add', '-A']);
 
         const status = await this.runGit(projectDir, ['status', '--porcelain']);
-        if (status) {
+        const existingSha = await this.safeHeadSha(projectDir);
+        if (status || !existingSha) {
           await this.runGit(projectDir, [
             'commit',
+            '--allow-empty',
             '-m',
             `chore: initialize ${title} workspace`,
           ]);
@@ -251,6 +253,87 @@ export class GitWorkspaceManager {
         return await this.safeHeadSha(projectDir);
       } catch {
         return null;
+      }
+    });
+  }
+
+  public async getCommitDiff(
+    projectDir: string,
+    ref = 'HEAD'
+  ): Promise<string> {
+    if (!/^[a-zA-Z0-9._/-]{1,64}$/.test(ref)) {
+      throw new Error('Invalid git commit or branch reference.');
+    }
+    return this.withLock(projectDir, async () => {
+      try {
+        if (!existsSync(join(projectDir, '.git'))) {
+          return 'Local Git repository not initialized yet.';
+        }
+        const raw = await this.runGit(projectDir, [
+          'show',
+          '--stat',
+          '--patch',
+          ref,
+        ]);
+        return raw.slice(0, 14_000) || 'No diff recorded for this reference.';
+      } catch (err) {
+        return err instanceof Error ? err.message : 'Unable to read commit diff.';
+      }
+    });
+  }
+
+  public async pushToRemote(
+    projectDir: string,
+    remoteUrl: string,
+    branch = 'main',
+    token?: string
+  ): Promise<{ ok: boolean; remoteUrl: string; output: string }> {
+    const cleanUrl = remoteUrl.trim();
+    if (!cleanUrl || cleanUrl.startsWith('-') || cleanUrl.length > 300) {
+      throw new Error('Invalid git remote URL or path.');
+    }
+    if (!/^[a-zA-Z0-9._/-]{1,64}$/.test(branch) || branch.startsWith('-')) {
+      throw new Error('Invalid git branch name.');
+    }
+
+    return this.withLock(projectDir, async () => {
+      try {
+        if (!existsSync(join(projectDir, '.git'))) {
+          await this.runGit(projectDir, ['init', '-b', 'main']);
+        }
+        await this.runGit(projectDir, ['config', 'user.name', 'AI Virtual Company']);
+        await this.runGit(projectDir, ['config', 'user.email', 'ai@virtual-company.local']);
+        if (!(await this.safeHeadSha(projectDir))) {
+          await this.runGit(projectDir, ['add', '-A']);
+          await this.runGit(projectDir, [
+            'commit',
+            '--allow-empty',
+            '-m',
+            'chore: initial commit before remote push',
+          ]);
+        }
+        try {
+          await this.runGit(projectDir, ['remote', 'set-url', 'origin', cleanUrl]);
+        } catch {
+          await this.runGit(projectDir, ['remote', 'add', 'origin', cleanUrl]);
+        }
+
+        const pushArgs: string[] = [];
+        if (token?.trim() && cleanUrl.startsWith('https://')) {
+          const basic = Buffer.from(`x-access-token:${token.trim()}`).toString('base64');
+          pushArgs.push('-c', `http.extraheader=Authorization: Basic ${basic}`);
+        }
+        pushArgs.push('push', '-u', 'origin', `${branch}:${branch}`);
+
+        const { stdout, stderr } = await execFileAsync('git', pushArgs, {
+          cwd: projectDir,
+          timeout: 25_000,
+        });
+        const summary = [stdout, stderr].filter(Boolean).join('\n').trim() || `Pushed ${branch} to origin.`;
+        return { ok: true, remoteUrl: cleanUrl, output: summary };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        return { ok: false, remoteUrl: cleanUrl, output: msg };
       }
     });
   }

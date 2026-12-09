@@ -14,29 +14,45 @@ const claudeKey =
   process.env.CLAUDE_API_KEY?.trim() ||
   process.env.ANTHROPIC_API_KEY?.trim() ||
   '';
+const opencodeKey =
+  process.env.OPENCODE_API_KEY?.trim() ||
+  process.env.OPENCODE_ZEN_API_KEY?.trim() ||
+  '';
 const genericKey = process.env.LLM_API_KEY?.trim() || '';
-const resolvedApiKey = claudeKey || genericKey;
 
 const explicitMode = process.env.LLM_MODE?.trim() as LlmBrainMode | undefined;
 const resolvedMode: LlmBrainMode =
   explicitMode ||
   (claudeKey || genericKey.startsWith('sk-ant-')
     ? 'claude_api'
-    : genericKey
-      ? 'live_llm'
-      : 'ollama_q4');
+    : opencodeKey
+      ? 'opencode_ai'
+      : genericKey
+        ? 'live_llm'
+        : 'ollama_q4');
+
+const resolvedApiKey =
+  resolvedMode === 'claude_api'
+    ? claudeKey || genericKey
+    : resolvedMode === 'opencode_ai'
+      ? opencodeKey || genericKey
+      : claudeKey || opencodeKey || genericKey;
 
 const resolvedBaseUrl =
   process.env.LLM_BASE_URL?.trim() ||
   (resolvedMode === 'claude_api'
     ? process.env.CLAUDE_BASE_URL?.trim() || 'https://api.anthropic.com/v1'
-    : undefined);
+    : resolvedMode === 'opencode_ai'
+      ? process.env.OPENCODE_BASE_URL?.trim() || 'https://opencode.ai/zen/v1'
+      : undefined);
 
 const resolvedModel =
   process.env.LLM_MODEL?.trim() ||
   (resolvedMode === 'claude_api'
     ? process.env.CLAUDE_MODEL?.trim() || 'claude-sonnet-4-20250514'
-    : undefined);
+    : resolvedMode === 'opencode_ai'
+      ? process.env.OPENCODE_MODEL?.trim() || 'big-pickle'
+      : undefined);
 
 const server = createVirtualCompanyServer({
   dbPath: DB_PATH,
@@ -52,6 +68,13 @@ const server = createVirtualCompanyServer({
   mcpDockerUrl: process.env.MCP_DOCKER_URL,
   mcpDockerToken: process.env.MCP_DOCKER_TOKEN,
   dockerPublicHost: process.env.DOCKER_PUBLIC_HOST,
+  boardAuthToken: process.env.AVC_BOARD_TOKEN,
+  clientPortalToken: process.env.AVC_CLIENT_TOKEN,
+  clientAllowedSlugs: process.env.AVC_CLIENT_PROJECTS
+    ? process.env.AVC_CLIENT_PROJECTS.split(',').map((s) => s.trim()).filter(Boolean)
+    : undefined,
+  proxyBaseDomain: process.env.AVC_PROXY_DOMAIN,
+  billingWebhookSecret: process.env.AVC_WEBHOOK_SECRET,
 });
 
 server.httpServer.listen(PORT, () => {

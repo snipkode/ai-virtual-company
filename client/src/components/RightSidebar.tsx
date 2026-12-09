@@ -9,12 +9,17 @@ import {
   GitBranch,
   GitPullRequest,
   Layers,
+  Maximize2,
   MessageSquare,
   Plus,
   Send,
   ShieldAlert,
+  Sparkles,
   Square,
+  Terminal,
+  Trash2,
   Users,
+  Workflow,
   XCircle,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
@@ -31,13 +36,14 @@ import type {
   SupportTicket,
   WorkTask,
 } from '../../../shared/types';
+import { formatAgentLabel } from '../../../shared/roster';
 import { formatMoney, type CurrencyCode } from '../currency';
 import { localizeTaskTitle, type UiTranslations } from '../i18n';
 import { AgentAvatarFace } from './AgentAvatarFace';
 import { StreamingText, useLiveTypingIds } from './StreamingText';
 import { VoiceMicButton } from './VoiceMicButton';
 
-type SidebarTab = 'comms' | 'workflows' | 'approvals' | 'org';
+type SidebarTab = 'comms' | 'workflows' | 'approvals' | 'org' | 'sdlc';
 
 interface RightSidebarProps {
   agents: AgentRuntimeState[];
@@ -52,13 +58,26 @@ interface RightSidebarProps {
   selectedAgentId: string | null;
   currency: CurrencyCode;
   language: LanguageCode;
+  isClientPortal?: boolean;
+  authToken?: string;
   t: UiTranslations;
   onSelectAgent: (agentId: string) => void;
   onDecideApproval: (id: string, decision: 'approved' | 'rejected') => void;
   onInspectTask: (task: WorkTask) => void;
   onInspectProjectFile: (slug: string, filename: string) => void;
+  onInspectPullRequest: (slug: string, ref: string, branch: string) => void;
+  onInspectBuildStream: (slug: string) => void;
+  onCreateCheckoutInvoice: (slug: string) => Promise<void>;
+  onPushGitRemote: (slug: string, existingRemote?: string | null) => Promise<void>;
+  onInspectDockerLogs: (slug: string) => void;
+  onRemoveDockerContainer: (containerName: string) => Promise<void>;
+  onPruneDockerContainers: () => Promise<void>;
   onDeployDocker: (slug: string) => Promise<void>;
   onStopDocker: (slug: string) => Promise<void>;
+  onOpenProjectModal?: (
+    slug: string,
+    options?: { openRevision?: boolean; filename?: string }
+  ) => void;
   onOpenDirectiveModal?: () => void;
   onSendMessage?: (agentId: string, text: string) => Promise<void>;
 }
@@ -76,17 +95,33 @@ export function RightSidebar({
   selectedAgentId,
   currency,
   language,
+  isClientPortal = false,
+  authToken = '',
   t,
   onSelectAgent,
   onDecideApproval,
   onInspectTask,
   onInspectProjectFile,
+  onInspectPullRequest,
+  onInspectBuildStream,
+  onCreateCheckoutInvoice,
+  onPushGitRemote,
+  onInspectDockerLogs,
+  onRemoveDockerContainer,
+  onPruneDockerContainers,
   onDeployDocker,
   onStopDocker,
+  onOpenProjectModal,
   onOpenDirectiveModal,
   onSendMessage,
 }: RightSidebarProps) {
-  const [tab, setTab] = useState<SidebarTab>('comms');
+  const [tab, setTab] = useState<SidebarTab>(isClientPortal ? 'workflows' : 'comms');
+
+  useEffect(() => {
+    if (isClientPortal && (tab === 'approvals' || tab === 'org' || tab === 'comms')) {
+      setTab('workflows');
+    }
+  }, [isClientPortal, tab]);
   const [channelFilter, setChannelFilter] = useState<string>('all');
   const [deptFilter, setDeptFilter] = useState<DepartmentId | 'all'>('all');
   const [chatTargetId, setChatTargetId] = useState<string>('ceo');
@@ -101,6 +136,19 @@ export function RightSidebar({
     available: boolean;
     serverVersion: string | null;
   } | null>(null);
+  const [showContainersPanel, setShowContainersPanel] = useState(false);
+  const [hostContainers, setHostContainers] = useState<
+    Array<{ containerName: string; image: string; status: string; ports: string }>
+  >([]);
+
+  const refreshHostContainers = () => {
+    fetch('/api/docker/containers')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d?.containers) setHostContainers(d.containers);
+      })
+      .catch(() => {});
+  };
 
   useEffect(() => {
     if (tab !== 'workflows') return;
@@ -111,19 +159,25 @@ export function RightSidebar({
         if (active && data) setDockerStatus(data);
       })
       .catch(() => {});
+    if (showContainersPanel) refreshHostContainers();
     return () => {
       active = false;
     };
-  }, [tab]);
+  }, [tab, showContainersPanel]);
 
   const pendingApprovals = approvals.filter((a) => a.status === 'pending');
+  const pendingStageReviews = projects.reduce(
+    (acc, project) =>
+      acc + (project.reviews?.filter((r) => r.decision === 'pending').length ?? 0),
+    0
+  );
 
   const agentLookup = new Map(agents.map((a) => [a.id, a]));
   const getAgentLabel = (id: string) => {
     if (id === 'board_user') return t.boardObserver;
     if (id === 'all') return t.allDepartments;
     const found = agentLookup.get(id);
-    return found ? `${found.title} (${found.name.split(' ')[0]})` : id.toUpperCase();
+    return found ? formatAgentLabel(found) : id.toUpperCase();
   };
 
   const filteredMessages = messages.filter(
@@ -165,62 +219,111 @@ export function RightSidebar({
   return (
     <aside className="flex h-[44vh] md:h-full w-full md:w-[330px] lg:w-[390px] xl:w-[430px] shrink-0 flex-col border-t md:border-t-0 md:border-l border-white/10 bg-slate-950/90 backdrop-blur-xl">
       {/* Apple-Style Segmented Tab Navigation */}
-      <nav className="mx-2.5 mt-2.5 grid grid-cols-4 gap-1 rounded-xl border border-white/10 bg-white/[0.04] p-1">
-        <button
-          onClick={() => setTab('comms')}
-          className={`flex items-center justify-center gap-1 rounded-lg py-1.5 text-[11px] font-medium transition cursor-pointer ${
-            tab === 'comms'
-              ? 'bg-white/15 text-cyan-300 shadow-sm'
-              : 'text-slate-400 hover:text-slate-200'
-          }`}
-        >
-          <MessageSquare className="h-3.5 w-3.5 shrink-0" />
-          <span className="truncate">{t.tabComms}</span>
-        </button>
+      {isClientPortal ? (
+        <div className="mx-2.5 mt-2.5 space-y-2">
+          <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] font-medium text-amber-200">
+            {t.clientReadOnlyHint}
+          </div>
+          <nav className="grid grid-cols-2 gap-1 rounded-xl border border-white/10 bg-white/[0.04] p-1">
+            <button
+              onClick={() => setTab('workflows')}
+              className={`flex items-center justify-center gap-1 rounded-lg py-1.5 text-[11px] font-medium transition cursor-pointer ${
+                tab === 'workflows'
+                  ? 'bg-white/15 text-cyan-300 shadow-sm'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <Layers className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">{t.tabTasks}</span>
+            </button>
+            <button
+              onClick={() => setTab('sdlc')}
+              className={`flex items-center justify-center gap-1 rounded-lg py-1.5 text-[11px] font-medium transition cursor-pointer ${
+                tab === 'sdlc'
+                  ? 'bg-white/15 text-cyan-300 shadow-sm'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <Workflow className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">{t.tabSdlc}</span>
+            </button>
+          </nav>
+        </div>
+      ) : (
+        <nav className="mx-2.5 mt-2.5 grid grid-cols-5 gap-1 rounded-xl border border-white/10 bg-white/[0.04] p-1">
+          <button
+            onClick={() => setTab('comms')}
+            className={`flex items-center justify-center gap-1 rounded-lg py-1.5 text-[11px] font-medium transition cursor-pointer ${
+              tab === 'comms'
+                ? 'bg-white/15 text-cyan-300 shadow-sm'
+                : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <MessageSquare className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">{t.tabComms}</span>
+          </button>
 
-        <button
-          onClick={() => setTab('workflows')}
-          className={`flex items-center justify-center gap-1 rounded-lg py-1.5 text-[11px] font-medium transition cursor-pointer ${
-            tab === 'workflows'
-              ? 'bg-white/15 text-cyan-300 shadow-sm'
-              : 'text-slate-400 hover:text-slate-200'
-          }`}
-        >
-          <Layers className="h-3.5 w-3.5 shrink-0" />
-          <span className="truncate">
-            {t.tabTasks} ({tasks.filter((t) => t.status !== 'done').length})
-          </span>
-        </button>
-
-        <button
-          onClick={() => setTab('approvals')}
-          className={`relative flex items-center justify-center gap-1 rounded-lg py-1.5 text-[11px] font-medium transition cursor-pointer ${
-            tab === 'approvals'
-              ? 'bg-white/15 text-cyan-300 shadow-sm'
-              : 'text-slate-400 hover:text-slate-200'
-          }`}
-        >
-          <ShieldAlert className="h-3.5 w-3.5 shrink-0" />
-          <span className="truncate">{t.tabGates}</span>
-          {pendingApprovals.length > 0 && (
-            <span className="rounded-full bg-amber-400 px-1.5 py-0.2 font-mono text-[9px] font-bold text-slate-950">
-              {pendingApprovals.length}
+          <button
+            onClick={() => setTab('workflows')}
+            className={`flex items-center justify-center gap-1 rounded-lg py-1.5 text-[11px] font-medium transition cursor-pointer ${
+              tab === 'workflows'
+                ? 'bg-white/15 text-cyan-300 shadow-sm'
+                : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <Layers className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">
+              {t.tabTasks} ({tasks.filter((t) => t.status !== 'done').length})
             </span>
-          )}
-        </button>
+          </button>
 
-        <button
-          onClick={() => setTab('org')}
-          className={`flex items-center justify-center gap-1 rounded-lg py-1.5 text-[11px] font-medium transition cursor-pointer ${
-            tab === 'org'
-              ? 'bg-white/15 text-cyan-300 shadow-sm'
-              : 'text-slate-400 hover:text-slate-200'
-          }`}
-        >
-          <Users className="h-3.5 w-3.5 shrink-0" />
-          <span className="truncate">{t.tabOrgBi}</span>
-        </button>
-      </nav>
+          <button
+            onClick={() => setTab('sdlc')}
+            className={`relative flex items-center justify-center gap-1 rounded-lg py-1.5 text-[11px] font-medium transition cursor-pointer ${
+              tab === 'sdlc'
+                ? 'bg-white/15 text-cyan-300 shadow-sm'
+                : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <Workflow className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">{t.tabSdlc}</span>
+            {pendingStageReviews > 0 && (
+              <span className="rounded-full bg-cyan-400 px-1.5 py-0.2 font-mono text-[9px] font-bold text-slate-950">
+                {pendingStageReviews}
+              </span>
+            )}
+          </button>
+
+          <button
+            onClick={() => setTab('approvals')}
+            className={`relative flex items-center justify-center gap-1 rounded-lg py-1.5 text-[11px] font-medium transition cursor-pointer ${
+              tab === 'approvals'
+                ? 'bg-white/15 text-cyan-300 shadow-sm'
+                : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <ShieldAlert className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">{t.tabGates}</span>
+            {pendingApprovals.length > 0 && (
+              <span className="rounded-full bg-amber-400 px-1.5 py-0.2 font-mono text-[9px] font-bold text-slate-950">
+                {pendingApprovals.length}
+              </span>
+            )}
+          </button>
+
+          <button
+            onClick={() => setTab('org')}
+            className={`flex items-center justify-center gap-1 rounded-lg py-1.5 text-[11px] font-medium transition cursor-pointer ${
+              tab === 'org'
+                ? 'bg-white/15 text-cyan-300 shadow-sm'
+                : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <Users className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">{t.tabOrgBi}</span>
+          </button>
+        </nav>
+      )}
 
       {/* Tab Body */}
       <div
@@ -352,7 +455,7 @@ export function RightSidebar({
                   >
                     {agents.map((ag) => (
                       <option key={ag.id} value={ag.id}>
-                        {ag.title} ({ag.name.split(' ')[0]})
+                        {formatAgentLabel(ag)}
                       </option>
                     ))}
                   </select>
@@ -381,7 +484,11 @@ export function RightSidebar({
                     placeholder={
                       chatListening
                         ? t.voiceListening
-                        : `${t.messagePlaceholder} ${agentLookup.get(chatTargetId)?.title ?? 'AI'}...`
+                        : `${t.messagePlaceholder} ${
+                            agentLookup.get(chatTargetId)
+                              ? formatAgentLabel(agentLookup.get(chatTargetId)!)
+                              : 'Agent'
+                          }...`
                     }
                     className="flex-1 rounded-full border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-white placeholder-slate-500 focus:border-cyan-400 focus:outline-none"
                   />
@@ -414,12 +521,15 @@ export function RightSidebar({
                   )}
                 </h3>
                 {dockerStatus && (
-                  <span
-                    className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2 py-0.5 font-mono text-[9px] font-semibold ${
+                  <button
+                    type="button"
+                    onClick={() => setShowContainersPanel((v) => !v)}
+                    className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2 py-0.5 font-mono text-[9px] font-semibold cursor-pointer ${
                       dockerStatus.available
-                        ? 'border-emerald-500/35 bg-emerald-500/15 text-emerald-300'
+                        ? 'border-emerald-500/35 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25'
                         : 'border-slate-700 bg-slate-900 text-slate-400'
                     }`}
+                    title="Toggle host avc-* Docker containers"
                   >
                     <span
                       className={`h-1.5 w-1.5 rounded-full ${
@@ -429,9 +539,70 @@ export function RightSidebar({
                     {dockerStatus.available
                       ? `Docker${dockerStatus.serverVersion ? ` v${dockerStatus.serverVersion}` : ''}`
                       : t.dockerOfflineLabel}
-                  </span>
+                  </button>
                 )}
               </div>
+
+              {showContainersPanel && (
+                <div className="rounded-lg border border-slate-800 bg-slate-950/90 p-2 space-y-1.5">
+                  <div className="flex items-center justify-between font-mono text-[10px] text-slate-300">
+                    <span>
+                      {t.containersBtn} (avc-*: {hostContainers.length})
+                    </span>
+                    <div className="flex items-center gap-2">
+                      {!isClientPortal && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await onPruneDockerContainers();
+                            refreshHostContainers();
+                          }}
+                          className="text-amber-300 hover:text-amber-200 cursor-pointer"
+                        >
+                          {t.pruneExitedBtn}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={refreshHostContainers}
+                        className="text-cyan-400 hover:text-cyan-300 cursor-pointer"
+                      >
+                        Refresh
+                      </button>
+                    </div>
+                  </div>
+                  {hostContainers.length === 0 ? (
+                    <p className="text-[10px] text-slate-500 font-mono">
+                      No avc-* containers on host.
+                    </p>
+                  ) : (
+                    hostContainers.map((c) => (
+                      <div
+                        key={c.containerName}
+                        className="flex items-center justify-between gap-2 rounded bg-slate-900 px-2 py-1 font-mono text-[9px]"
+                      >
+                        <div className="min-w-0 truncate">
+                          <span className="text-sky-300">{c.containerName}</span>{' '}
+                          <span className="text-slate-500">· {c.status}</span>
+                        </div>
+                        {!isClientPortal && (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              await onRemoveDockerContainer(c.containerName);
+                              refreshHostContainers();
+                            }}
+                            className="shrink-0 text-rose-400 hover:text-rose-300 cursor-pointer"
+                            title="Remove container"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                          </button>
+                        )}
+                      </div>
+                    ))
+                  )}
+                </div>
+              )}
 
               {projects.length === 0 && (
                 <div className="rounded-lg border border-dashed border-slate-800 bg-slate-950/70 p-4 text-center space-y-2.5">
@@ -456,16 +627,32 @@ export function RightSidebar({
 
               {projects.map((prj) => {
                 const hasHtml = prj.files.some((f) => f.filename === 'index.html');
+                const visibleFiles = prj.files.slice(0, 6);
+                const hiddenFileCount = Math.max(0, prj.files.length - visibleFiles.length);
                 return (
                   <div
                     key={prj.id}
-                    className="rounded-xl border border-slate-800/90 bg-slate-950/90 p-3 space-y-2.5 shadow-sm"
+                    className="overflow-hidden rounded-xl border border-slate-800/90 bg-slate-950/90 p-2.5 space-y-2 shadow-sm"
                   >
-                    <div className="flex items-start justify-between gap-2">
-                      <span className="text-xs font-semibold text-white leading-snug">
-                        {prj.title}
-                      </span>
-                      <div className="flex flex-wrap items-center justify-end gap-1 shrink-0">
+                    <div className="space-y-1.5">
+                      <div className="flex items-start justify-between gap-2">
+                        <span className="min-w-0 flex-1 text-xs font-semibold text-white leading-snug break-words">
+                          {prj.title}
+                        </span>
+                        {onOpenProjectModal && (
+                          <button
+                            type="button"
+                            onClick={() => onOpenProjectModal(prj.slug)}
+                            className="inline-flex shrink-0 items-center gap-1 rounded border border-cyan-500/40 bg-cyan-500/15 px-1.5 py-0.5 font-mono text-[9px] font-semibold text-cyan-200 hover:bg-cyan-500/25 cursor-pointer whitespace-nowrap"
+                            title={t.openFullPopupBtn}
+                          >
+                            <Maximize2 className="h-2.5 w-2.5 shrink-0" />
+                            <span>{t.openFullPopupBtn}</span>
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-1">
                         {prj.techStack && (
                           <span className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[9px] uppercase text-amber-300">
                             {prj.techStack}
@@ -487,6 +674,11 @@ export function RightSidebar({
                         >
                           {t.projectStageLabels[prj.stage] ?? prj.stage.replace('_', ' ')}
                         </span>
+                        {prj.sdlcStage && (
+                          <span className="rounded bg-violet-500/20 px-1.5 py-0.5 font-mono text-[9px] uppercase text-violet-300">
+                            {t.sdlcStageLabels[prj.sdlcStage] ?? prj.sdlcStage}
+                          </span>
+                        )}
                       </div>
                     </div>
 
@@ -528,27 +720,78 @@ export function RightSidebar({
                       </div>
                     )}
 
+                    {/* Live Build / Codegen / Docker Streaming Ticker */}
+                    <div className="rounded border border-slate-800 bg-[#050b16] p-2 space-y-1">
+                      <div className="flex items-center justify-between font-mono text-[9px]">
+                        <span className="inline-flex items-center gap-1.5 text-emerald-300 font-semibold">
+                          <span
+                            className={`h-1.5 w-1.5 rounded-full ${
+                              prj.codegenStatus === 'generating' || prj.deployment?.status === 'deploying'
+                                ? 'bg-emerald-400 animate-pulse'
+                                : 'bg-cyan-400'
+                            }`}
+                          />
+                          {t.buildConsoleBtn} ({prj.buildLogs?.length ?? 0})
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => onInspectBuildStream(prj.slug)}
+                          className="text-cyan-400 hover:text-cyan-300 cursor-pointer"
+                        >
+                          Console ↗
+                        </button>
+                      </div>
+                      {(prj.buildLogs ?? []).slice(-2).map((line, i) => (
+                        <div
+                          key={i}
+                          className="truncate font-mono text-[9px] text-slate-300"
+                        >
+                          {line}
+                        </div>
+                      ))}
+                    </div>
+
                     {/* Local Git Repository & Pull Requests linked to Docker Deploy */}
                     {prj.gitRepo && (
                       <div className="rounded border border-slate-800 bg-slate-900/70 p-2 space-y-1">
-                        <div className="flex items-center justify-between font-mono text-[10px]">
-                          <span className="inline-flex items-center gap-1 text-sky-300 font-semibold">
-                            <GitBranch className="h-3 w-3" />
-                            {prj.gitRepo.defaultBranch}
+                        <div className="flex flex-wrap items-center justify-between gap-1 font-mono text-[10px]">
+                          <span className="inline-flex min-w-0 items-center gap-1 text-sky-300 font-semibold">
+                            <GitBranch className="h-3 w-3 shrink-0" />
+                            <span className="truncate">{prj.gitRepo.defaultBranch}</span>
                             {prj.gitRepo.latestCommitSha && (
-                              <span className="text-slate-400">
+                              <span className="truncate text-slate-400">
                                 @{prj.gitRepo.latestCommitSha}
                               </span>
                             )}
                           </span>
-                          <span className="text-[9px] text-slate-400">
-                            {t.gitPrTitle} ({prj.gitRepo.pullRequests.length})
-                          </span>
+                          <div className="flex shrink-0 items-center gap-1.5">
+                            <span className="text-[9px] text-slate-400">
+                              PR ({prj.gitRepo.pullRequests.length})
+                            </span>
+                            {!isClientPortal && (
+                              <button
+                                type="button"
+                                onClick={() => void onPushGitRemote(prj.slug, prj.gitRepo?.remoteUrl)}
+                                className="rounded border border-sky-500/40 bg-sky-500/15 px-1.5 py-0.2 text-[9px] font-semibold text-sky-200 hover:bg-sky-500/25 cursor-pointer whitespace-nowrap"
+                              >
+                                {t.pushRemoteBtn}
+                              </button>
+                            )}
+                          </div>
                         </div>
-                        {prj.gitRepo.pullRequests.slice(-3).map((pr) => (
-                          <div
+                        {prj.gitRepo.pullRequests.slice(-2).map((pr) => (
+                          <button
                             key={pr.id}
-                            className="flex items-center justify-between gap-1.5 rounded bg-slate-950/75 px-1.5 py-0.5 font-mono text-[9px]"
+                            type="button"
+                            onClick={() =>
+                              onInspectPullRequest(
+                                prj.slug,
+                                pr.commitSha ?? pr.mergeCommitSha ?? pr.branch,
+                                pr.branch
+                              )
+                            }
+                            className="flex w-full items-center justify-between gap-1.5 rounded bg-slate-950/75 px-1.5 py-0.5 font-mono text-[9px] hover:bg-slate-800/80 transition cursor-pointer"
+                            title={pr.diffSummary}
                           >
                             <span className="inline-flex items-center gap-1 truncate text-slate-300">
                               <GitPullRequest className="h-2.5 w-2.5 shrink-0 text-purple-400" />
@@ -565,86 +808,156 @@ export function RightSidebar({
                             >
                               {pr.status}
                             </span>
-                          </div>
+                          </button>
                         ))}
                       </div>
                     )}
 
                     {prj.files.length > 0 && (
                       <div>
-                        <div className="mb-1 text-[10px] text-slate-400">
-                          {t.generatedFilesLabel}
+                        <div className="mb-1 flex items-center justify-between gap-2">
+                          <span className="text-[10px] text-slate-400">
+                            {t.generatedFilesLabel} ({prj.files.length})
+                          </span>
+                          {!isClientPortal && onOpenProjectModal && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onOpenProjectModal(prj.slug, { openRevision: true })
+                              }
+                              className="inline-flex shrink-0 items-center gap-1 rounded border border-fuchsia-500/45 bg-fuchsia-500/15 px-1.5 py-0.5 font-mono text-[9px] font-bold text-fuchsia-200 hover:bg-fuchsia-500/25 cursor-pointer whitespace-nowrap"
+                              title={t.continueDevTitle}
+                            >
+                              <Sparkles className="h-2.5 w-2.5" />
+                              {t.revisionBtn}
+                            </button>
+                          )}
                         </div>
                         <div className="flex flex-wrap gap-1">
-                          {prj.files.map((f) => (
+                          {visibleFiles.map((f) => (
                             <button
                               key={f.filename}
                               onClick={() =>
                                 onInspectProjectFile(prj.slug, f.filename)
                               }
-                              className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 font-mono text-[10px] text-cyan-300 hover:border-cyan-400 cursor-pointer"
+                              className="max-w-full truncate rounded border border-slate-700/80 bg-slate-900/90 px-1.5 py-0.5 font-mono text-[9px] leading-tight text-cyan-300 hover:border-cyan-400 cursor-pointer"
                             >
                               {f.filename}
                             </button>
                           ))}
+                          {hiddenFileCount > 0 && onOpenProjectModal && (
+                            <button
+                              type="button"
+                              onClick={() => onOpenProjectModal(prj.slug)}
+                              className="rounded border border-cyan-500/35 bg-cyan-500/10 px-1.5 py-0.5 font-mono text-[9px] leading-tight text-cyan-200 hover:bg-cyan-500/20 cursor-pointer"
+                            >
+                              +{hiddenFileCount} {language === 'id' ? 'lainnya' : 'more'}
+                            </button>
+                          )}
                         </div>
                       </div>
                     )}
 
                     {hasHtml && (
-                      <div className="space-y-1.5">
-                        <div className="flex gap-1.5">
+                      <div className="space-y-1">
+                        <div className="flex flex-wrap items-center gap-1">
                           <a
                             href={prj.previewUrl}
                             target="_blank"
                             rel="noreferrer"
-                            className="inline-flex flex-1 items-center justify-center gap-1.5 rounded bg-cyan-500 py-1.5 text-xs font-bold text-slate-950 hover:bg-cyan-400 transition"
+                            className="inline-flex items-center justify-center gap-1 rounded bg-cyan-500 px-2 py-1 text-[10px] leading-none font-bold text-slate-950 hover:bg-cyan-400 transition whitespace-nowrap"
                           >
-                            <ExternalLink className="h-3.5 w-3.5" />
+                            <ExternalLink className="h-3 w-3" />
                             {t.openLivePreview}
                           </a>
                           <a
-                            href={`/api/projects/${encodeURIComponent(prj.slug)}/export.zip`}
-                            className="inline-flex items-center justify-center gap-1 rounded border border-emerald-500/50 bg-emerald-500/15 px-2.5 py-1.5 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/25 transition"
+                            href={`/api/projects/${encodeURIComponent(prj.slug)}/export.zip${authToken ? `?token=${encodeURIComponent(authToken)}` : ''}`}
+                            className="inline-flex items-center justify-center gap-1 rounded border border-emerald-500/50 bg-emerald-500/15 px-2 py-1 text-[10px] leading-none font-semibold text-emerald-300 hover:bg-emerald-500/25 transition whitespace-nowrap"
                           >
-                            <Download className="h-3.5 w-3.5" />
+                            <Download className="h-3 w-3" />
                             {t.downloadZip}
                           </a>
+                          <a
+                            href={`/api/projects/${encodeURIComponent(prj.slug)}/invoice?currency=${currency}${authToken ? `&token=${encodeURIComponent(authToken)}` : ''}`}
+                            className="inline-flex items-center justify-center gap-1 rounded border border-amber-500/50 bg-amber-500/15 px-2 py-1 text-[10px] leading-none font-semibold text-amber-200 hover:bg-amber-500/25 transition whitespace-nowrap"
+                            title="Download Client Delivery Statement & Invoice"
+                          >
+                            <FileCode2 className="h-3 w-3" />
+                            {t.invoiceBtn}
+                          </a>
+                          {prj.latestInvoice?.status === 'paid' ? (
+                            <span className="inline-flex items-center rounded border border-emerald-400/50 bg-emerald-500/20 px-1.5 py-1 font-mono text-[9px] leading-none font-bold text-emerald-300 whitespace-nowrap">
+                              ✓ {t.invoicePaidLabel}
+                            </span>
+                          ) : prj.latestInvoice?.paymentUrl ? (
+                            <a
+                              href={prj.latestInvoice.paymentUrl}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-1 rounded border border-sky-400/50 bg-sky-500/20 px-2 py-1 font-mono text-[10px] leading-none font-bold text-sky-200 hover:bg-sky-500/30 transition whitespace-nowrap"
+                            >
+                              {t.payInvoiceBtn}
+                            </a>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => void onCreateCheckoutInvoice(prj.slug)}
+                              className="inline-flex items-center gap-1 rounded border border-sky-400/50 bg-sky-500/15 px-2 py-1 font-mono text-[10px] leading-none font-bold text-sky-200 hover:bg-sky-500/25 cursor-pointer whitespace-nowrap"
+                            >
+                              {t.payInvoiceBtn}
+                            </button>
+                          )}
                         </div>
 
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex flex-wrap items-center gap-1">
                           {prj.deployment?.status === 'running' && prj.deployment.liveUrl ? (
                             <>
                               <a
                                 href={prj.deployment.liveUrl}
                                 target="_blank"
                                 rel="noreferrer"
-                                className="inline-flex flex-1 items-center justify-center gap-1.5 rounded border border-sky-400/50 bg-sky-500/20 py-1 text-[11px] font-semibold text-sky-200 hover:bg-sky-500/30 transition"
+                                className="inline-flex flex-1 items-center justify-center gap-1 rounded border border-sky-400/50 bg-sky-500/20 px-2 py-1 text-[10px] leading-none font-semibold text-sky-200 hover:bg-sky-500/30 transition whitespace-nowrap"
                               >
-                                <Container className="h-3.5 w-3.5" />
+                                <Container className="h-3 w-3" />
                                 {t.openContainer} (:{prj.deployment.hostPort})
                               </a>
                               <button
-                                onClick={() => void onStopDocker(prj.slug)}
-                                className="inline-flex items-center gap-1 rounded border border-rose-500/50 bg-rose-500/15 px-2.5 py-1 text-[11px] font-semibold text-rose-300 hover:bg-rose-500/25 cursor-pointer"
+                                type="button"
+                                onClick={() => onInspectDockerLogs(prj.slug)}
+                                className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-900 px-1.5 py-1 text-[10px] leading-none font-mono text-slate-300 hover:border-sky-400 hover:text-sky-200 cursor-pointer whitespace-nowrap"
+                                title="Inspect container logs"
                               >
-                                <Square className="h-3 w-3" />
-                                {t.stopDocker}
+                                <Terminal className="h-2.5 w-2.5" />
+                                {t.viewLogsBtn}
                               </button>
+                              {!isClientPortal && (
+                                <button
+                                  onClick={() => void onStopDocker(prj.slug)}
+                                  className="inline-flex items-center gap-1 rounded border border-rose-500/50 bg-rose-500/15 px-2 py-1 text-[10px] leading-none font-semibold text-rose-300 hover:bg-rose-500/25 cursor-pointer whitespace-nowrap"
+                                >
+                                  <Square className="h-2.5 w-2.5" />
+                                  {t.stopDocker}
+                                </button>
+                              )}
                             </>
-                          ) : (
+                          ) : !isClientPortal ? (
                             <button
                               disabled={prj.deployment?.status === 'deploying'}
                               onClick={() => void onDeployDocker(prj.slug)}
-                              className="inline-flex w-full items-center justify-center gap-1.5 rounded border border-indigo-500/50 bg-indigo-500/15 py-1 text-[11px] font-semibold text-indigo-200 hover:bg-indigo-500/25 disabled:opacity-50 cursor-pointer"
+                              className="inline-flex w-full items-center justify-center gap-1 rounded border border-indigo-500/50 bg-indigo-500/15 px-2 py-1 text-[10px] leading-none font-semibold text-indigo-200 hover:bg-indigo-500/25 disabled:opacity-50 cursor-pointer whitespace-nowrap"
                             >
-                              <Container className="h-3.5 w-3.5" />
+                              <Container className="h-3 w-3" />
                               {prj.deployment?.status === 'deploying'
                                 ? t.deployingDocker
                                 : t.deployDocker}
                             </button>
-                          )}
+                          ) : null}
                         </div>
+                        {prj.deployment?.domainUrl && (
+                          <div className="font-mono text-[9px] text-cyan-300/90">
+                            SSL Proxy (Caddy/Nginx/Traefik): {prj.deployment.domainUrl}
+                          </div>
+                        )}
                         {prj.deployment?.lastError && (
                           <div className="text-[10px] text-rose-400 font-mono">
                             Docker: {prj.deployment.lastError}
@@ -795,7 +1108,7 @@ export function RightSidebar({
                       <div className="flex items-center gap-1.5 min-w-0 text-slate-300">
                         <AgentAvatarFace agent={assignee} size={20} />
                         <span className="truncate font-medium">
-                          {assignee?.title ?? task.assigneeId}
+                          {assignee ? formatAgentLabel(assignee) : task.assigneeId}
                         </span>
                       </div>
 
@@ -831,6 +1144,134 @@ export function RightSidebar({
               })}
               </div>
             )}
+          </div>
+        )}
+
+        {/* TAB: STAGED SDLC REVIEWS */}
+        {tab === 'sdlc' && (
+          <div className="space-y-2.5">
+            <div className="rounded-lg border border-violet-500/25 bg-violet-500/10 p-2.5 text-[10px] leading-relaxed text-violet-200">
+              {t.sdlcGateHint}
+            </div>
+            {projects.length === 0 && (
+              <div className="rounded-lg border border-slate-800 bg-slate-900/50 p-4 text-center text-xs text-slate-400">
+                {t.sdlcEmpty}
+              </div>
+            )}
+            {projects.map((prj) => {
+              const reviews = prj.reviews ?? [];
+              return (
+                <div
+                  key={prj.id}
+                  className="rounded-xl border border-slate-800/90 bg-slate-950/90 p-3 space-y-2.5 shadow-sm"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <span className="text-xs font-semibold leading-snug text-white">
+                      {prj.title}
+                    </span>
+                    <span className="shrink-0 rounded-full bg-violet-500/20 px-2 py-0.5 font-mono text-[9px] font-semibold uppercase text-violet-300">
+                      {prj.sdlcStage
+                        ? t.sdlcStageLabels[prj.sdlcStage] ?? prj.sdlcStage
+                        : t.sdlcPending}
+                    </span>
+                  </div>
+
+                  {prj.database && (
+                    <div className="rounded-md border border-sky-500/25 bg-sky-500/10 px-2 py-1 font-mono text-[10px] text-sky-300">
+                      {t.sdlcDatabase}: {prj.database.engine} · {prj.database.name} ·{' '}
+                      {prj.database.initFile}
+                    </div>
+                  )}
+
+                  <div className="space-y-1">
+                    <div className="font-mono text-[9px] uppercase tracking-wide text-slate-500">
+                      {t.sdlcServices}
+                    </div>
+                    <div className="flex flex-wrap gap-1">
+                      {(prj.services ?? []).map((service) => (
+                        <span
+                          key={service.name}
+                          className={`rounded border px-1.5 py-0.5 font-mono text-[9px] ${
+                            service.status === 'running'
+                              ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-300'
+                              : service.status === 'failed'
+                                ? 'border-red-500/35 bg-red-500/10 text-red-300'
+                                : 'border-slate-800 bg-slate-900/70 text-slate-400'
+                          }`}
+                        >
+                          {service.name} · {service.status}
+                          {service.hostPort ? ` :${service.hostPort}` : ''}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    {reviews.length === 0 && (
+                      <div className="rounded-md border border-slate-800 bg-slate-900/60 px-2 py-1.5 text-[10px] text-slate-400">
+                        {t.sdlcEmpty}
+                      </div>
+                    )}
+                    {reviews.map((review) => {
+                      const decisionLabel =
+                        review.decision === 'approved'
+                          ? t.sdlcApproved
+                          : review.decision === 'rejected'
+                            ? t.sdlcRejected
+                            : t.sdlcPending;
+                      const badgeClass =
+                        review.decision === 'approved'
+                          ? 'bg-emerald-500/20 text-emerald-300'
+                          : review.decision === 'rejected'
+                            ? 'bg-red-500/20 text-red-300'
+                            : 'bg-amber-500/20 text-amber-300';
+                      const dotClass =
+                        review.decision === 'approved'
+                          ? 'bg-emerald-400'
+                          : review.decision === 'rejected'
+                            ? 'bg-red-400'
+                            : 'bg-amber-400';
+                      return (
+                        <div
+                          key={review.id}
+                          className="rounded-md border border-slate-800 bg-slate-900/60 px-2 py-1.5"
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <span className="inline-flex items-start gap-1.5 text-[11px] font-semibold text-slate-200">
+                              <span
+                                className={`mt-1 h-1.5 w-1.5 shrink-0 rounded-full ${dotClass}`}
+                              />
+                              {review.title}
+                            </span>
+                            <span
+                              className={`shrink-0 rounded px-1.5 py-0.5 font-mono text-[9px] uppercase ${badgeClass}`}
+                            >
+                              {decisionLabel}
+                            </span>
+                          </div>
+                          <p className="mt-1 text-[10px] leading-relaxed text-slate-400">
+                            {review.notes}
+                          </p>
+                          <div className="mt-1 flex items-center justify-between font-mono text-[9px] text-slate-500">
+                            <span>
+                              {t.sdlcReviewer}: {review.reviewerName}
+                            </span>
+                            {review.decidedAt && (
+                              <span>
+                                {new Date(review.decidedAt).toLocaleTimeString(
+                                  language === 'id' ? 'id-ID' : 'en-US',
+                                  { hour: '2-digit', minute: '2-digit' }
+                                )}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })}
           </div>
         )}
 
@@ -1018,10 +1459,10 @@ export function RightSidebar({
                         <AgentAvatarFace agent={agent} size={28} />
                         <div>
                           <div className="text-xs font-semibold text-white">
-                            {agent.title}
+                            {formatAgentLabel(agent)}
                           </div>
                           <div className="text-[11px] text-slate-400">
-                            {agent.name} · {agent.gender === 'female' ? '♀' : '♂'}
+                            {agent.department.toUpperCase()} · {agent.gender === 'female' ? '♀' : '♂'}
                           </div>
                         </div>
                       </div>

@@ -29,11 +29,17 @@ export default defineConfig({
   build: {
     outDir: resolve(__dirname, '../dist/client'),
     emptyOutDir: true,
+    chunkSizeWarningLimit: 600,
     rollupOptions: {
       output: {
-        manualChunks: {
-          'three-vendor': ['three'],
-          'react-vendor': ['react', 'react-dom', 'lucide-react'],
+        manualChunks(id) {
+          if (id.includes('node_modules')) {
+            if (id.includes('three/examples')) return 'three-controls';
+            if (id.includes('three')) return 'three-core';
+            if (id.includes('lucide-react')) return 'icons-vendor';
+            if (id.includes('react')) return 'react-vendor';
+          }
+          if (id.includes('/three/OfficeScene3D')) return 'office-scene-3d';
         },
       },
     },

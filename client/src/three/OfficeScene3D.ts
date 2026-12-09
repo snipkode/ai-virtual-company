@@ -1,103 +1,173 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import {
   BOARDROOM_SEATS,
   CCTV_CAMERAS,
   OFFICE_BOUNDS,
-  OFFICE_WALLS,
   OFFICE_ZONES,
 } from '../../../shared/officeLayout';
-import { COMPANY_ROSTER } from '../../../shared/roster';
-import type { AgentActivityState, AgentRuntimeState, CctvCameraPreset } from '../../../shared/types';
+import type { AgentRuntimeState, CctvCameraPreset } from '../../../shared/types';
+import {
+  ACTIVITY_COLORS,
+  type CharacterRig,
+  type GhostObserverRig,
+  buildCharactersHD,
+  buildGhostObserverHD,
+} from './OfficeCharacterBuilder';
+import {
+  type AnimatedGateOrDoor,
+  buildDoorsAndSecurityGatesHD,
+} from './OfficeDoorGateBuilder';
+import { buildOfficeEnvironmentHD } from './OfficeEnvironmentBuilder';
+import { type SkyUniforms, buildOfficeExteriorHD } from './OfficeExteriorBuilder';
+import { type RoofMode, buildOfficeRoofAndFacadeHD } from './OfficeRoofBuilder';
+import { OfficeSpatialAudio } from './OfficeSpatialAudio';
+import {
+  ELEVATOR_BOUNDS,
+  FLOOR_ELEVATIONS,
+  FLOOR_HEIGHT,
+  NUM_FLOORS,
+  ROOFTOP_FLOOR_Y,
+  buildStairAndElevatorHD,
+  resolveStaircaseElevation,
+} from './OfficeStairElevatorBuilder';
+import { createSpeechTexture, drawAgentScreenCanvas } from './OfficeTextures';
+import { buildUpperFloorsHD } from './OfficeUpperFloorsBuilder';
 
-interface CharacterRig {
-  id: string;
-  title: string;
-  accentColor: string;
-  deskPos: { x: number; z: number };
-  deskFacing: number;
-  root: THREE.Group;
-  bodyGroup: THREE.Group;
-  torsoGroup: THREE.Group;
-  headGroup: THREE.Group;
-  leftLeg: THREE.Group;
-  rightLeg: THREE.Group;
-  leftKnee: THREE.Group;
-  rightKnee: THREE.Group;
-  leftArm: THREE.Group;
-  rightArm: THREE.Group;
-  leftElbow: THREE.Group;
-  rightElbow: THREE.Group;
-  coffeeCup: THREE.Group;
-  statusRing: THREE.Mesh;
-  monitorScreens: THREE.Mesh[];
-  screenCanvas: HTMLCanvasElement;
-  screenCtx: CanvasRenderingContext2D;
-  screenTexture: THREE.CanvasTexture;
-  lastScreenHash: string;
-  lastScreenDrawMs: number;
-  statusNote: string;
-  latestLog: string;
-  hasTask: boolean;
-  labelSprite: THREE.Sprite;
-  speechSprite: THREE.Sprite;
-  lastSpeechText: string | null;
-  targetPos: THREE.Vector3;
-  targetRotY: number;
-  activity: AgentActivityState;
+export type { RoofMode };
+export type AtmosphereMode = 'auto' | 'day' | 'sunset' | 'night';
+export type GhostCameraMode = 'chase' | 'first_person' | 'orbit';
+export type EmployeeFollowMode = 'off' | 'ptz' | 'chase' | 'first_person';
+
+interface RooftopBreakState {
+  phase: 'ground' | 'to_lift' | 'riding_up' | 'to_terrace' | 'at_terrace' | 'to_lift_down' | 'riding_down';
+  spotIndex: number;
   walkPhase: number;
 }
 
-interface GhostObserverRig {
-  root: THREE.Group;
-  bodyGroup: THREE.Group;
-  torsoGroup: THREE.Group;
-  headGroup: THREE.Group;
-  leftLeg: THREE.Group;
-  rightLeg: THREE.Group;
-  leftKnee: THREE.Group;
-  rightKnee: THREE.Group;
-  leftArm: THREE.Group;
-  rightArm: THREE.Group;
-  leftElbow: THREE.Group;
-  rightElbow: THREE.Group;
-  haloRing: THREE.Mesh;
-  walkPhase: number;
-  targetRotY: number;
+const ROOFTOP_BREAK_SPOTS: ReadonlyArray<{ x: number; z: number; rotY: number }> = [
+  { x: 11.2, z: 5.8, rotY: 0.4 },
+  { x: 11.2, z: 8.8, rotY: -0.4 },
+  { x: 15.2, z: 5.8, rotY: -0.4 },
+  { x: 15.2, z: 8.8, rotY: 0.4 },
+  { x: 16.0, z: 4.5, rotY: Math.PI / 2 },
+];
+
+const ROOFTOP_BREAK_ELIGIBLE = new Set([
+  'ceo',
+  'cto',
+  'cpo',
+  'cmo',
+  'uiux',
+  'frontend',
+  'fullstack',
+  'architect',
+  'qa',
+  'project_mgr',
+  'biz_analyst',
+]);
+
+function shortestAngleDiff(from: number, to: number): number {
+  let diff = to - from;
+  while (diff > Math.PI) diff -= Math.PI * 2;
+  while (diff < -Math.PI) diff += Math.PI * 2;
+  return diff;
 }
 
-const ACTIVITY_COLORS: Record<AgentActivityState, number> = {
-  idle: 0x64748b,
-  walking: 0x38bdf8,
-  working: 0x22c55e,
-  meeting: 0xf59e0b,
-  reviewing: 0xa855f7,
-  deploying: 0xef4444,
-  break: 0x10b981,
-};
+function dampFactor(lambda: number, dt: number): number {
+  return 1 - Math.exp(-lambda * dt);
+}
 
 export class OfficeScene3D {
   private readonly container: HTMLElement;
   private readonly scene = new THREE.Scene();
   private readonly renderer: THREE.WebGLRenderer;
+  private readonly composer: EffectComposer;
+  private readonly bloomPass: UnrealBloomPass;
+  private readonly envRenderTarget: THREE.WebGLRenderTarget;
   private readonly primaryCamera: THREE.PerspectiveCamera;
   private readonly quadCameras: THREE.PerspectiveCamera[] = [];
   private readonly controls: OrbitControls;
   private readonly raycaster = new THREE.Raycaster();
   private readonly pointer = new THREE.Vector2();
 
-  private readonly rigs = new Map<string, CharacterRig>();
+  private readonly rigs: Map<string, CharacterRig>;
   private readonly pickMeshes: THREE.Object3D[] = [];
-  private readonly serverLeds: THREE.Mesh[] = [];
-  private readonly cctvLeds: THREE.Mesh[] = [];
+  private readonly serverLeds: THREE.Mesh[];
+  private readonly cctvLeds: THREE.Mesh[];
+  private readonly hologramRings: THREE.Mesh[];
+  private readonly fanRotors: THREE.Group[];
+  private readonly heliGroup: THREE.Group;
+  private readonly heliMainRotor: THREE.Group;
+  private readonly heliTailRotor: THREE.Group;
+  private readonly holoGlobe: THREE.Mesh;
+  private readonly beaconLeds: THREE.Mesh[];
+  private readonly windsock: THREE.Group;
+  private readonly skyUniforms: SkyUniforms;
+  private readonly skylineMaterials: THREE.MeshStandardMaterial[];
+  private readonly groundMaterial: THREE.MeshStandardMaterial;
+  private hemiLight!: THREE.HemisphereLight;
+  private keyLight!: THREE.DirectionalLight;
+  private readonly spatialAudio = new OfficeSpatialAudio();
+  private readonly rooftopBreakStates = new Map<string, RooftopBreakState>();
+  private readonly cabGroup: THREE.Group;
+  private readonly cabFloorLed: THREE.Mesh;
+  private readonly cabFloorButtons: THREE.Mesh[];
+  private readonly cabDoorLeft: THREE.Mesh;
+  private readonly cabDoorRight: THREE.Mesh;
+  private readonly doorGateItems: Array<{ item: AnimatedGateOrDoor; openAmount: number; wasOpen: boolean }> = [];
+  private readonly setRoofModeFn: (mode: RoofMode) => void;
+  private readonly setUpperRoofModeFn: (mode: RoofMode) => void;
+  private readonly envTextures: THREE.Texture[];
   private readonly selectionRing: THREE.Mesh;
 
   private activeCameraId = 'cam-01';
   private quadMode = false;
+  private hdMode = true;
+  private roofMode: RoofMode = 'full';
+  private atmosphereMode: AtmosphereMode = 'night';
+  private simHourUtc = 22;
+  private heliHoverLift = 0;
+  private elevatorY = 0;
+  private elevatorTargetY = 0;
+  private elevatorDoorOpen = 1;
+  private ghostRidingElevator = false;
+  private justExitedElevator = false;
+  private elevatorDwellMs = 0;
+  private lastGhostOnRooftop = false;
+  private lastGhostFloor = 1;
+  private lastGhostRiding = false;
   private selectedAgentId: string | null = null;
-  private followSelected = false;
+  private followMode: EmployeeFollowMode = 'off';
   private ghostMode = false;
-  private ghostRig!: GhostObserverRig;
+  private ghostCameraMode: GhostCameraMode = 'chase';
+  private fpYaw = Math.PI;
+  private fpPitch = -0.05;
+  private targetFpYaw = Math.PI;
+  private targetFpPitch = -0.05;
+  private empFpYawOffset = 0;
+  private empFpPitch = -0.04;
+  private targetEmpFpYawOffset = 0;
+  private targetEmpFpPitch = -0.04;
+  private empSmoothedYaw = 0;
+  private empSmoothedEyeY = 1.54;
+  private ghostVelX = 0;
+  private ghostVelZ = 0;
+  private camGlide: {
+    pos: THREE.Vector3;
+    target: THREE.Vector3;
+    fov: number;
+  } | null = null;
+  private isPointerLooking = false;
+  private pointerDownPos = { x: 0, y: 0 };
+  private lastPointerPos = { x: 0, y: 0 };
+  private isUserOrbiting = false;
+  private ghostRig: GhostObserverRig;
   private lastGhostZone = '';
   private readonly pressedKeys = new Set<string>();
   private ghostVirtualInput = {
@@ -113,6 +183,8 @@ export class OfficeScene3D {
   private onSelectAgentCallback?: (agentId: string | null) => void;
   private onSelectCameraCallback?: (cameraId: string) => void;
   private onGhostZoneChangeCallback?: (zoneLabel: string) => void;
+  private onGhostFloorChangeCallback?: (onRooftop: boolean) => void;
+  private onGhostFloorLevelChangeCallback?: (floorNumber: number, riding: boolean) => void;
 
   constructor(
     container: HTMLElement,
@@ -120,37 +192,54 @@ export class OfficeScene3D {
       onSelectAgent?: (agentId: string | null) => void;
       onSelectCamera?: (cameraId: string) => void;
       onGhostZoneChange?: (zoneLabel: string) => void;
+      onGhostFloorChange?: (onRooftop: boolean) => void;
+      onGhostFloorLevelChange?: (floorNumber: number, riding: boolean) => void;
     }
   ) {
     this.container = container;
     this.onSelectAgentCallback = callbacks?.onSelectAgent;
     this.onSelectCameraCallback = callbacks?.onSelectCamera;
     this.onGhostZoneChangeCallback = callbacks?.onGhostZoneChange;
+    this.onGhostFloorChangeCallback = callbacks?.onGhostFloorChange;
+    this.onGhostFloorLevelChangeCallback = callbacks?.onGhostFloorLevelChange;
 
-    this.scene.background = new THREE.Color('#060b14');
-    this.scene.fog = new THREE.FogExp2('#060b14', 0.011);
+    this.scene.background = new THREE.Color('#050a14');
+    this.scene.fog = new THREE.FogExp2('#071022', 0.0052);
 
     const width = Math.max(1, container.clientWidth);
     const height = Math.max(1, container.clientHeight);
+    const dpr = Math.min(window.devicePixelRatio, 2);
 
     this.renderer = new THREE.WebGLRenderer({
       antialias: true,
       powerPreference: 'high-performance',
     });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(width, height);
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.15;
+    this.renderer.toneMappingExposure = 1.12;
     container.appendChild(this.renderer.domElement);
+
+    // Physically Based Image-Based Lighting (IBL) via RoomEnvironment
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    pmrem.compileEquirectangularShader();
+    const roomEnv = new RoomEnvironment();
+    this.envRenderTarget = pmrem.fromScene(roomEnv, 0.04);
+    this.scene.environment = this.envRenderTarget.texture;
+    this.scene.environmentIntensity = 0.52;
+    roomEnv.dispose();
+    pmrem.dispose();
+
+    const maxAnisotropy = Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
 
     const initialPreset = CCTV_CAMERAS[0];
     this.primaryCamera = new THREE.PerspectiveCamera(
       initialPreset.fov,
       width / height,
       0.1,
-      140
+      260
     );
     this.primaryCamera.position.set(
       initialPreset.position.x,
@@ -160,18 +249,39 @@ export class OfficeScene3D {
 
     // 4 dedicated cameras for Quad-Cam 2x2 CCTV matrix (CAM-02..CAM-05)
     for (const preset of CCTV_CAMERAS.slice(1, 5)) {
-      const cam = new THREE.PerspectiveCamera(preset.fov, width / height, 0.1, 140);
+      const cam = new THREE.PerspectiveCamera(preset.fov, width / height, 0.1, 260);
       cam.position.set(preset.position.x, preset.position.y, preset.position.z);
       cam.lookAt(preset.lookAt.x, preset.lookAt.y, preset.lookAt.z);
       this.quadCameras.push(cam);
     }
 
+    // HD Post-Processing Pipeline: MSAA RenderTarget + RenderPass + Subtle Bloom + ToneMapped OutputPass
+    const msaaTarget = new THREE.WebGLRenderTarget(width, height, {
+      type: THREE.HalfFloatType,
+      samples: 4,
+    });
+    this.composer = new EffectComposer(this.renderer, msaaTarget);
+    this.composer.setPixelRatio(dpr);
+    this.composer.setSize(width, height);
+    this.composer.addPass(new RenderPass(this.scene, this.primaryCamera));
+    this.bloomPass = new UnrealBloomPass(
+      new THREE.Vector2(width, height),
+      0.24, // gentle cinematic bloom strength
+      0.32, // radius
+      0.92 // high threshold so only true emissives glow
+    );
+    this.composer.addPass(this.bloomPass);
+    this.composer.addPass(new OutputPass());
+
     this.controls = new OrbitControls(this.primaryCamera, this.renderer.domElement);
     this.controls.enableDamping = true;
-    this.controls.dampingFactor = 0.08;
-    this.controls.maxPolarAngle = Math.PI * 0.46;
+    this.controls.dampingFactor = 0.055;
+    this.controls.rotateSpeed = 0.72;
+    this.controls.zoomSpeed = 0.85;
+    this.controls.panSpeed = 0.75;
+    this.controls.maxPolarAngle = Math.PI * 0.49;
     this.controls.minDistance = 4;
-    this.controls.maxDistance = 46;
+    this.controls.maxDistance = 90;
     this.controls.target.set(
       initialPreset.lookAt.x,
       initialPreset.lookAt.y,
@@ -180,25 +290,80 @@ export class OfficeScene3D {
     this.controls.update();
 
     this.selectionRing = new THREE.Mesh(
-      new THREE.RingGeometry(0.48, 0.62, 32),
+      new THREE.RingGeometry(0.48, 0.64, 40),
       new THREE.MeshBasicMaterial({
         color: 0x38bdf8,
         side: THREE.DoubleSide,
         transparent: true,
-        opacity: 0.9,
+        opacity: 0.92,
       })
     );
     this.selectionRing.rotation.x = -Math.PI / 2;
-    this.selectionRing.position.y = 0.03;
+    this.selectionRing.position.y = 0.032;
     this.selectionRing.visible = false;
     this.scene.add(this.selectionRing);
 
     this.setupLighting();
-    this.buildOfficeEnvironment();
-    this.buildCharacters();
-    this.buildGhostObserver();
+
+    const envResult = buildOfficeEnvironmentHD(this.scene, maxAnisotropy, this.pickMeshes);
+    this.serverLeds = envResult.serverLeds;
+    this.cctvLeds = envResult.cctvLeds;
+    this.hologramRings = envResult.hologramRings;
+    this.holoGlobe = envResult.holoGlobe;
+    this.envTextures = envResult.textures;
+
+    const roofResult = buildOfficeRoofAndFacadeHD(this.scene, maxAnisotropy);
+    this.fanRotors = roofResult.fanRotors;
+    this.heliGroup = roofResult.heliGroup;
+    this.heliMainRotor = roofResult.heliMainRotor;
+    this.heliTailRotor = roofResult.heliTailRotor;
+    this.beaconLeds = roofResult.beaconLeds;
+    this.windsock = roofResult.windsock;
+    this.setRoofModeFn = roofResult.setRoofMode;
+    this.envTextures.push(...roofResult.textures);
+
+    roofResult.roofGroup.position.y = ROOFTOP_FLOOR_Y - 3.92;
+
+    const upperFloors = buildUpperFloorsHD(this.scene, maxAnisotropy);
+    this.setUpperRoofModeFn = upperFloors.setUpperRoofMode;
+    this.envTextures.push(...upperFloors.textures);
+
+    const exteriorResult = buildOfficeExteriorHD(this.scene, maxAnisotropy);
+    this.skyUniforms = exteriorResult.skyUniforms;
+    this.skylineMaterials = exteriorResult.skylineMaterials;
+    this.groundMaterial = exteriorResult.groundMaterial;
+    this.envTextures.push(...exteriorResult.textures);
+
+    const stairElev = buildStairAndElevatorHD(this.scene, maxAnisotropy);
+    this.cabGroup = stairElev.cabGroup;
+    this.cabFloorLed = stairElev.cabFloorLed;
+    this.cabFloorButtons = stairElev.cabFloorButtons;
+    this.cabDoorLeft = stairElev.doorLeft;
+    this.cabDoorRight = stairElev.doorRight;
+    this.envTextures.push(...stairElev.textures);
+
+    const doorsResult = buildDoorsAndSecurityGatesHD(this.scene);
+    for (const item of doorsResult.items) {
+      this.doorGateItems.push({ item, openAmount: 0, wasOpen: false });
+    }
+    this.envTextures.push(...doorsResult.textures);
+
+    this.syncQuadCameraViews();
+
+    this.rigs = buildCharactersHD(
+      this.scene,
+      maxAnisotropy,
+      this.pickMeshes,
+      envResult.deskBuilder,
+      (rig) => this.renderAgentScreenTexture(rig, performance.now(), true)
+    );
+    this.ghostRig = buildGhostObserverHD(this.scene);
 
     this.renderer.domElement.addEventListener('pointerdown', this.handlePointerDown);
+    window.addEventListener('pointermove', this.handlePointerMove);
+    window.addEventListener('pointerup', this.handlePointerUp);
+    this.controls.addEventListener('start', this.handleOrbitStart);
+    this.controls.addEventListener('end', this.handleOrbitEnd);
     window.addEventListener('keydown', this.handleKeyDown);
     window.addEventListener('keyup', this.handleKeyUp);
     window.addEventListener('blur', this.handleWindowBlur);
@@ -210,1240 +375,170 @@ export class OfficeScene3D {
   }
 
   private setupLighting(): void {
-    const hemi = new THREE.HemisphereLight(0xdbeafe, 0x0f172a, 0.9);
-    this.scene.add(hemi);
+    this.hemiLight = new THREE.HemisphereLight(0xdbeafe, 0x0f172a, 0.72);
+    this.scene.add(this.hemiLight);
 
-    const keyLight = new THREE.DirectionalLight(0xf8fafc, 1.35);
-    keyLight.position.set(-14, 24, 16);
-    keyLight.castShadow = true;
-    keyLight.shadow.mapSize.width = 2048;
-    keyLight.shadow.mapSize.height = 2048;
-    keyLight.shadow.camera.near = 2;
-    keyLight.shadow.camera.far = 70;
-    keyLight.shadow.camera.left = -24;
-    keyLight.shadow.camera.right = 24;
-    keyLight.shadow.camera.top = 20;
-    keyLight.shadow.camera.bottom = -20;
-    keyLight.shadow.bias = -0.0005;
-    this.scene.add(keyLight);
+    this.keyLight = new THREE.DirectionalLight(0xf8fafc, 1.45);
+    this.keyLight.position.set(-16, 28, 18);
+    this.keyLight.castShadow = true;
+    this.keyLight.shadow.mapSize.width = 2048;
+    this.keyLight.shadow.mapSize.height = 2048;
+    this.keyLight.shadow.camera.near = 2;
+    this.keyLight.shadow.camera.far = 70;
+    this.keyLight.shadow.camera.left = -24;
+    this.keyLight.shadow.camera.right = 24;
+    this.keyLight.shadow.camera.top = 20;
+    this.keyLight.shadow.camera.bottom = -20;
+    this.keyLight.shadow.bias = -0.0004;
+    this.keyLight.shadow.normalBias = 0.02;
+    this.keyLight.shadow.radius = 2.5;
+    this.scene.add(this.keyLight);
 
-    // Architectural rim light for crisp 3D depth
-    const rimLight = new THREE.DirectionalLight(0x38bdf8, 0.45);
+    // Architectural rim light for crisp 3D depth & metallic edge highlights
+    const rimLight = new THREE.DirectionalLight(0x38bdf8, 0.55);
     rimLight.position.set(18, 12, -16);
     this.scene.add(rimLight);
 
-    // Subtle zone ceiling fill lights + warm lounge accent
+    // Warm/cool architectural zone accent lights
     const zoneLights: Array<[number, number, number, number, number]> = [
-      [-11, 5.2, -8, 0xfef3c7, 0.65],
-      [1.4, 5.2, -7.8, 0x93c5fd, 0.75],
-      [13, 5.2, -8, 0x22d3ee, 0.6],
-      [-9, 5.2, 7, 0x60a5fa, 0.7],
-      [8, 5.2, 7, 0x6ee7b7, 0.6],
-      [16.5, 3.8, 7.2, 0xfbbf24, 0.85],
+      [-11, 4.8, -8, 0xfef3c7, 0.75],
+      [1.4, 4.8, -7.8, 0x93c5fd, 0.85],
+      [13, 4.8, -8, 0x22d3ee, 0.72],
+      [-9, 4.8, 7, 0x60a5fa, 0.8],
+      [8, 4.8, 7, 0x6ee7b7, 0.7],
+      [16.8, 3.4, 6.2, 0xfbbf24, 0.95],
     ];
     for (const [x, y, z, color, intensity] of zoneLights) {
-      const pt = new THREE.PointLight(color, intensity, 20, 1.45);
+      const pt = new THREE.PointLight(color, intensity, 22, 1.4);
       pt.position.set(x, y, z);
       this.scene.add(pt);
     }
   }
 
-  private createCanvasTexture(
-    width: number,
-    height: number,
-    draw: (ctx: CanvasRenderingContext2D) => void
-  ): THREE.CanvasTexture {
-    const canvas = document.createElement('canvas');
-    canvas.width = width;
-    canvas.height = height;
-    const ctx = canvas.getContext('2d')!;
-    draw(ctx);
-    const tex = new THREE.CanvasTexture(canvas);
-    tex.wrapS = THREE.RepeatWrapping;
-    tex.wrapT = THREE.RepeatWrapping;
-    return tex;
-  }
-
-  private buildOfficeEnvironment(): void {
-    // Polished terrazzo/concrete corridor floor with procedural tile texture
-    const tileTex = this.createCanvasTexture(256, 256, (ctx) => {
-      ctx.fillStyle = '#0d1526';
-      ctx.fillRect(0, 0, 256, 256);
-      ctx.strokeStyle = '#18243d';
-      ctx.lineWidth = 3;
-      ctx.strokeRect(0, 0, 128, 128);
-      ctx.strokeRect(128, 0, 128, 128);
-      ctx.strokeRect(0, 128, 128, 128);
-      ctx.strokeRect(128, 128, 128, 128);
-    });
-    tileTex.repeat.set(14, 10);
-
-    const baseFloor = new THREE.Mesh(
-      new THREE.PlaneGeometry(46, 34),
-      new THREE.MeshStandardMaterial({
-        map: tileTex,
-        roughness: 0.42,
-        metalness: 0.18,
-      })
-    );
-    baseFloor.rotation.x = -Math.PI / 2;
-    baseFloor.receiveShadow = true;
-    this.scene.add(baseFloor);
-
-    // Acoustic textured carpets + glowing zone LED perimeter strips
-    const zoneAccentMap: Record<string, number> = {
-      executive_suite: 0xf59e0b,
-      boardroom: 0x6366f1,
-      server_room: 0x06b6d4,
-      engineering_bullpen: 0x3b82f6,
-      business_hub: 0x10b981,
-      lounge: 0xf59e0b,
-    };
-
-    const carpetTex = this.createCanvasTexture(128, 128, (ctx) => {
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(0, 0, 128, 128);
-      ctx.fillStyle = 'rgba(0,0,0,0.08)';
-      for (let y = 0; y < 128; y += 8) {
-        for (let x = (y % 16 === 0 ? 0 : 4); x < 128; x += 8) {
-          ctx.fillRect(x, y, 4, 4);
-        }
-      }
-    });
-    carpetTex.repeat.set(8, 6);
-
-    for (const zone of OFFICE_ZONES) {
-      const w = zone.x2 - zone.x1;
-      const d = zone.z2 - zone.z1;
-      const cx = (zone.x1 + zone.x2) / 2;
-      const cz = (zone.z1 + zone.z2) / 2;
-
-      const carpet = new THREE.Mesh(
-        new THREE.PlaneGeometry(w, d),
-        new THREE.MeshStandardMaterial({
-          color: zone.floorColor,
-          map: carpetTex,
-          roughness: 0.88,
-          metalness: 0.05,
-        })
-      );
-      carpet.rotation.x = -Math.PI / 2;
-      carpet.position.set(cx, 0.01, cz);
-      carpet.receiveShadow = true;
-      this.scene.add(carpet);
-
-      const accentHex = zoneAccentMap[zone.id] ?? 0x38bdf8;
-      const borderEdges = new THREE.EdgesGeometry(new THREE.BoxGeometry(w, 0.02, d));
-      const border = new THREE.LineSegments(
-        borderEdges,
-        new THREE.LineBasicMaterial({
-          color: accentHex,
-          transparent: true,
-          opacity: 0.55,
-        })
-      );
-      border.position.set(cx, 0.022, cz);
-      this.scene.add(border);
-
-      const labelMesh = this.createFloorTextMesh(zone.label, w * 0.75);
-      labelMesh.position.set(cx, 0.026, zone.z2 - 0.75);
-      this.scene.add(labelMesh);
+  private detectGhostZone(x: number, z: number, y = 0): string {
+    if (y >= 13.5) {
+      if (x >= 2.8 && x <= 6.6 && z >= -2.3 && z <= 1.6) return 'ROOFTOP PENTHOUSE';
+      if (x < -5.5 && z < 0) return 'ROOFTOP HELIPAD';
+      if (x < -4.5 && z >= 1.0) return 'ROOFTOP SOLAR FARM';
+      if (x > 7.5 && z < -1.0) return 'ROOFTOP HVAC YARD';
+      if (x > 7.5 && z >= 2.0) return 'ROOFTOP SKY GARDEN';
+      return 'ROOFTOP PROMENADE';
     }
-
-    // Architectural Walls, Baseboards & Glass Mullion Partitions
-    const solidWallMat = new THREE.MeshStandardMaterial({
-      color: '#182234',
-      roughness: 0.65,
-      metalness: 0.22,
-    });
-    const trimMat = new THREE.MeshStandardMaterial({
-      color: '#0f172a',
-      roughness: 0.4,
-      metalness: 0.55,
-    });
-    const glassWallMat = new THREE.MeshPhysicalMaterial({
-      color: '#7dd3fc',
-      transparent: true,
-      opacity: 0.18,
-      roughness: 0.08,
-      metalness: 0.15,
-      side: THREE.DoubleSide,
-    });
-    const frameMat = new THREE.MeshStandardMaterial({
-      color: '#334155',
-      roughness: 0.35,
-      metalness: 0.68,
-    });
-
-    for (const w of OFFICE_WALLS) {
-      const mesh = new THREE.Mesh(
-        new THREE.BoxGeometry(w.width, w.height, w.depth),
-        w.glass ? glassWallMat : solidWallMat
-      );
-      mesh.position.set(w.x, w.height / 2, w.z);
-      mesh.castShadow = !w.glass;
-      mesh.receiveShadow = true;
-      this.scene.add(mesh);
-
-      // Baseboard trim
-      const base = new THREE.Mesh(
-        new THREE.BoxGeometry(w.width + 0.02, 0.14, w.depth + 0.04),
-        trimMat
-      );
-      base.position.set(w.x, 0.07, w.z);
-      this.scene.add(base);
-
-      if (w.glass) {
-        const topRail = new THREE.Mesh(
-          new THREE.BoxGeometry(w.width, 0.09, w.depth + 0.06),
-          frameMat
-        );
-        topRail.position.set(w.x, w.height, w.z);
-        this.scene.add(topRail);
-
-        // Vertical aluminum mullions
-        const span = Math.max(w.width, w.depth);
-        const count = Math.max(2, Math.floor(span / 2.2));
-        for (let i = 0; i <= count; i++) {
-          const offset = -span / 2 + (span * i) / count;
-          const mullion = new THREE.Mesh(
-            new THREE.BoxGeometry(0.06, w.height, 0.08),
-            frameMat
-          );
-          mullion.position.set(
-            w.width >= w.depth ? w.x + offset : w.x,
-            w.height / 2,
-            w.width >= w.depth ? w.z : w.z + offset
-          );
-          this.scene.add(mullion);
-        }
-      }
+    if (y >= 9.5) {
+      return x < 0 ? '4F VIP PENTHOUSE LOUNGE' : '4F WELLNESS & SKY BISTRO';
     }
-
-    // Suspended Linear Ceiling Light Fixtures
-    const fixturePositions: Array<[number, number, number]> = [
-      [-12, -8.5, 8],
-      [1.4, -7.8, 5],
-      [-9, 6.6, 12],
-      [8.2, 6.6, 7],
-    ];
-    for (const [fx, fz, len] of fixturePositions) {
-      const fixture = new THREE.Mesh(
-        new THREE.BoxGeometry(len, 0.06, 0.22),
-        new THREE.MeshBasicMaterial({ color: '#e0f2fe' })
-      );
-      fixture.position.set(fx, 3.85, fz);
-      this.scene.add(fixture);
+    if (y >= 5.8) {
+      return x < 0 ? '3F BRIEFING THEATER' : '3F WAR ROOM & BROADCAST';
     }
-
-    // Boardroom Conference Table (Walnut + Glass Center Inlay + Speakerphone)
-    const tableTop = new THREE.Mesh(
-      new THREE.BoxGeometry(4.4, 0.1, 2.2),
-      new THREE.MeshStandardMaterial({ color: '#452c1e', roughness: 0.32, metalness: 0.15 })
-    );
-    tableTop.position.set(1.4, 0.78, -7.8);
-    tableTop.castShadow = true;
-    tableTop.receiveShadow = true;
-    this.scene.add(tableTop);
-
-    const glassInlay = new THREE.Mesh(
-      new THREE.BoxGeometry(3.5, 0.02, 0.9),
-      new THREE.MeshPhysicalMaterial({ color: '#0ea5e9', transparent: true, opacity: 0.4, roughness: 0.1 })
-    );
-    glassInlay.position.set(1.4, 0.835, -7.8);
-    this.scene.add(glassInlay);
-
-    const tableBase = new THREE.Mesh(
-      new THREE.BoxGeometry(2.6, 0.74, 0.85),
-      frameMat
-    );
-    tableBase.position.set(1.4, 0.37, -7.8);
-    this.scene.add(tableBase);
-
-    // Tabletop conference speakerphone & notebooks
-    const speakerphone = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.18, 0.22, 0.05, 16),
-      new THREE.MeshStandardMaterial({ color: '#0f172a', metalness: 0.7 })
-    );
-    speakerphone.position.set(1.4, 0.86, -7.8);
-    this.scene.add(speakerphone);
-
-    for (const seat of BOARDROOM_SEATS) {
-      const angle = Math.atan2(1.4 - seat.x, -7.8 - seat.z);
-      this.createChair(seat.x, seat.z, angle, '#1d4ed8');
+    if (y >= 2.2) {
+      return x < 0 ? '2F R&D INNOVATION LAB' : '2F MOTION & GPU STUDIO';
     }
-
-    // Boardroom Wall Presentation Display with Live Telemetry Texture
-    const screenFrame = new THREE.Mesh(
-      new THREE.BoxGeometry(4.0, 1.85, 0.12),
-      new THREE.MeshStandardMaterial({ color: '#020617', metalness: 0.75, roughness: 0.25 })
-    );
-    screenFrame.position.set(1.4, 2.05, -13.7);
-    this.scene.add(screenFrame);
-
-    const boardTex = this.createCanvasTexture(512, 256, (ctx) => {
-      ctx.fillStyle = '#061224';
-      ctx.fillRect(0, 0, 512, 256);
-      ctx.fillStyle = '#38bdf8';
-      ctx.font = 'bold 20px monospace';
-      ctx.fillText('AI VIRTUAL COMPANY // EXEC TELEMETRY', 24, 38);
-      const bars = [120, 155, 138, 178, 195, 225];
-      bars.forEach((h, idx) => {
-        ctx.fillStyle = idx === bars.length - 1 ? '#10b981' : '#0ea5e9';
-        ctx.fillRect(36 + idx * 72, 225 - h * 0.65, 42, h * 0.65);
-      });
-    });
-    const screenGlow = new THREE.Mesh(
-      new THREE.PlaneGeometry(3.75, 1.62),
-      new THREE.MeshBasicMaterial({ map: boardTex })
-    );
-    screenGlow.position.set(1.4, 2.05, -13.62);
-    this.scene.add(screenGlow);
-
-    // Engineering Sprint Kanban Whiteboard on West Wall
-    const wbFrame = new THREE.Mesh(
-      new THREE.BoxGeometry(0.1, 1.6, 3.4),
-      frameMat
-    );
-    wbFrame.position.set(-19.72, 1.9, 6.8);
-    this.scene.add(wbFrame);
-
-    const wbTex = this.createCanvasTexture(512, 256, (ctx) => {
-      ctx.fillStyle = '#f8fafc';
-      ctx.fillRect(0, 0, 512, 256);
-      ctx.fillStyle = '#0f172a';
-      ctx.font = 'bold 18px sans-serif';
-      ctx.fillText('SPRINT BOARD · ENGINEERING', 22, 30);
-      const cols = ['#38bdf8', '#a855f7', '#22c55e'];
-      for (let c = 0; c < 3; c++) {
-        ctx.strokeStyle = '#cbd5e1';
-        ctx.strokeRect(18 + c * 162, 46, 150, 194);
-        ctx.fillStyle = cols[c];
-        for (let r = 0; r < 3; r++) {
-          ctx.fillRect(28 + c * 162, 60 + r * 54, 130, 38);
-        }
-      }
-    });
-    const wbPlane = new THREE.Mesh(
-      new THREE.PlaneGeometry(3.2, 1.4),
-      new THREE.MeshBasicMaterial({ map: wbTex })
-    );
-    wbPlane.rotation.y = Math.PI / 2;
-    wbPlane.position.set(-19.65, 1.9, 6.8);
-    this.scene.add(wbPlane);
-
-    // Server Room Racks with Blade Units, Cable Trays & Blinking LEDs
-    const rackPositions: Array<[number, number]> = [
-      [10.5, -11.5],
-      [13.0, -11.5],
-      [15.5, -11.5],
-      [10.5, -6.5],
-      [15.5, -6.5],
-    ];
-    const rackMat = new THREE.MeshStandardMaterial({
-      color: '#090d16',
-      roughness: 0.45,
-      metalness: 0.7,
-    });
-    for (const [rx, rz] of rackPositions) {
-      const rack = new THREE.Mesh(new THREE.BoxGeometry(1.3, 2.55, 1.0), rackMat);
-      rack.position.set(rx, 1.275, rz);
-      rack.castShadow = true;
-      this.scene.add(rack);
-
-      // Horizontal server blades
-      for (let b = 0; b < 5; b++) {
-        const blade = new THREE.Mesh(
-          new THREE.BoxGeometry(1.1, 0.24, 0.04),
-          new THREE.MeshStandardMaterial({ color: '#1e293b', metalness: 0.6 })
-        );
-        blade.position.set(rx, 0.45 + b * 0.42, rz + 0.51);
-        this.scene.add(blade);
-      }
-
-      for (let i = 0; i < 4; i++) {
-        const led = new THREE.Mesh(
-          new THREE.BoxGeometry(0.14, 0.045, 0.05),
-          new THREE.MeshBasicMaterial({ color: i % 2 === 0 ? 0x22c55e : 0x38bdf8 })
-        );
-        led.position.set(rx - 0.35 + i * 0.22, 0.7 + i * 0.42, rz + 0.535);
-        this.scene.add(led);
-        this.serverLeds.push(led);
-      }
-    }
-
-    // Overhead Server Cable Tray
-    const cableTray = new THREE.Mesh(
-      new THREE.BoxGeometry(7.0, 0.1, 0.55),
-      new THREE.MeshStandardMaterial({ color: '#0284c7', metalness: 0.6, roughness: 0.4 })
-    );
-    cableTray.position.set(13.0, 2.75, -11.5);
-    this.scene.add(cableTray);
-
-    // Coffee Lounge: Wood-Slat Espresso Bar, Chrome Machine, Sofa + Pillows + Coffee Table
-    const counter = new THREE.Mesh(
-      new THREE.BoxGeometry(1.5, 1.02, 3.6),
-      new THREE.MeshStandardMaterial({ color: '#5c3a21', roughness: 0.5 })
-    );
-    counter.position.set(17.8, 0.51, 4.0);
-    counter.castShadow = true;
-    this.scene.add(counter);
-
-    const counterTop = new THREE.Mesh(
-      new THREE.BoxGeometry(1.6, 0.08, 3.7),
-      new THREE.MeshStandardMaterial({ color: '#e2e8f0', roughness: 0.25, metalness: 0.1 })
-    );
-    counterTop.position.set(17.8, 1.04, 4.0);
-    this.scene.add(counterTop);
-
-    const espresso = new THREE.Mesh(
-      new THREE.BoxGeometry(0.6, 0.55, 0.72),
-      new THREE.MeshStandardMaterial({ color: '#cbd5e1', metalness: 0.88, roughness: 0.2 })
-    );
-    espresso.position.set(17.8, 1.35, 3.6);
-    this.scene.add(espresso);
-
-    const brewGlow = new THREE.Mesh(
-      new THREE.BoxGeometry(0.06, 0.1, 0.22),
-      new THREE.MeshBasicMaterial({ color: '#f59e0b' })
-    );
-    brewGlow.position.set(17.48, 1.4, 3.6);
-    this.scene.add(brewGlow);
-
-    // Barstools along espresso bar
-    for (const sz of [3.0, 4.2, 5.2]) {
-      const stoolSeat = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.22, 0.22, 0.07, 14),
-        new THREE.MeshStandardMaterial({ color: '#1e293b', roughness: 0.6 })
-      );
-      stoolSeat.position.set(16.65, 0.68, sz);
-      this.scene.add(stoolSeat);
-
-      const stoolLeg = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.035, 0.18, 0.66, 10),
-        frameMat
-      );
-      stoolLeg.position.set(16.65, 0.33, sz);
-      this.scene.add(stoolLeg);
-    }
-
-    // Lounge Sofa + Accent Pillows + Glass Coffee Table
-    const sofaBase = new THREE.Mesh(
-      new THREE.BoxGeometry(2.4, 0.42, 1.15),
-      new THREE.MeshStandardMaterial({ color: '#0f766e', roughness: 0.82 })
-    );
-    sofaBase.position.set(16.5, 0.22, 10.5);
-    sofaBase.castShadow = true;
-    this.scene.add(sofaBase);
-
-    const sofaBack = new THREE.Mesh(
-      new THREE.BoxGeometry(2.4, 0.55, 0.24),
-      new THREE.MeshStandardMaterial({ color: '#115e59', roughness: 0.85 })
-    );
-    sofaBack.position.set(16.5, 0.55, 10.95);
-    this.scene.add(sofaBack);
-
-    for (const px of [15.75, 17.25]) {
-      const pillow = new THREE.Mesh(
-        new THREE.BoxGeometry(0.36, 0.3, 0.14),
-        new THREE.MeshStandardMaterial({ color: '#f59e0b', roughness: 0.8 })
-      );
-      pillow.position.set(px, 0.54, 10.72);
-      pillow.rotation.x = -0.22;
-      this.scene.add(pillow);
-    }
-
-    const loungeTable = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.55, 0.55, 0.05, 18),
-      new THREE.MeshPhysicalMaterial({ color: '#bae6fd', transparent: true, opacity: 0.45, roughness: 0.1 })
-    );
-    loungeTable.position.set(16.5, 0.42, 9.0);
-    this.scene.add(loungeTable);
-
-    // Decorative Multi-Leaf Indoor Office Plants
-    const plantSpots: Array<[number, number]> = [
-      [-18.8, -13.0],
-      [-4.6, -3.0],
-      [-18.8, 12.8],
-      [14.4, 2.2],
-      [18.8, 12.8],
-    ];
-    for (const [px, pz] of plantSpots) {
-      this.createOfficePlant(px, pz);
-    }
-
-    // Physical CCTV Camera Housing Domes in the 3D scene
-    for (const preset of CCTV_CAMERAS.slice(1)) {
-      const camGroup = new THREE.Group();
-      camGroup.position.set(preset.position.x * 0.96, 3.3, preset.position.z * 0.96);
-      camGroup.lookAt(preset.lookAt.x, preset.lookAt.y, preset.lookAt.z);
-
-      const housing = new THREE.Mesh(
-        new THREE.BoxGeometry(0.24, 0.2, 0.42),
-        new THREE.MeshStandardMaterial({ color: '#e2e8f0', metalness: 0.65, roughness: 0.28 })
-      );
-      camGroup.add(housing);
-
-      const led = new THREE.Mesh(
-        new THREE.SphereGeometry(0.04, 8, 8),
-        new THREE.MeshBasicMaterial({ color: 0xef4444 })
-      );
-      led.position.set(0.08, 0.08, 0.22);
-      camGroup.add(led);
-      this.cctvLeds.push(led);
-      this.scene.add(camGroup);
-    }
-  }
-
-  private createChair(x: number, z: number, facing: number, color: string): void {
-    const chair = new THREE.Group();
-    chair.position.set(x, 0, z);
-    chair.rotation.y = facing;
-
-    const cushionMat = new THREE.MeshStandardMaterial({ color, roughness: 0.68 });
-    const metalMat = new THREE.MeshStandardMaterial({ color: '#334155', metalness: 0.78, roughness: 0.25 });
-
-    const seat = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.075, 0.48), cushionMat);
-    seat.position.y = 0.46;
-    seat.castShadow = true;
-    chair.add(seat);
-
-    const back = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.54, 0.07), cushionMat);
-    back.position.set(0, 0.75, -0.22);
-    back.rotation.x = -0.08;
-    back.castShadow = true;
-    chair.add(back);
-
-    // Ergonomic Armrests
-    for (const side of [-1, 1]) {
-      const arm = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.04, 0.34), metalMat);
-      arm.position.set(side * 0.25, 0.64, -0.02);
-      chair.add(arm);
-    }
-
-    const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.04, 0.4, 8), metalMat);
-    stem.position.y = 0.23;
-    chair.add(stem);
-
-    // 5-star caster base
-    for (let i = 0; i < 5; i++) {
-      const spoke = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.03, 0.24), metalMat);
-      spoke.rotation.y = (Math.PI * 2 * i) / 5;
-      spoke.position.set(
-        Math.sin(spoke.rotation.y) * 0.12,
-        0.04,
-        Math.cos(spoke.rotation.y) * 0.12
-      );
-      chair.add(spoke);
-    }
-
-    this.scene.add(chair);
-  }
-
-  private createOfficePlant(x: number, z: number): void {
-    const group = new THREE.Group();
-    group.position.set(x, 0, z);
-
-    const pot = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.28, 0.2, 0.45, 14),
-      new THREE.MeshStandardMaterial({ color: '#d6d3d1', roughness: 0.5 })
-    );
-    pot.position.y = 0.225;
-    pot.castShadow = true;
-    group.add(pot);
-
-    const soil = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.25, 0.25, 0.03, 12),
-      new THREE.MeshStandardMaterial({ color: '#3f2e21', roughness: 0.95 })
-    );
-    soil.position.y = 0.44;
-    group.add(soil);
-
-    const leafMat = new THREE.MeshStandardMaterial({ color: '#16a34a', roughness: 0.75 });
-    for (let i = 0; i < 6; i++) {
-      const angle = (Math.PI * 2 * i) / 6;
-      const leaf = new THREE.Mesh(new THREE.SphereGeometry(0.22, 8, 8), leafMat);
-      leaf.scale.set(0.65, 1.35, 0.35);
-      leaf.position.set(
-        Math.cos(angle) * 0.16,
-        0.72 + (i % 2) * 0.16,
-        Math.sin(angle) * 0.16
-      );
-      leaf.rotation.z = -Math.cos(angle) * 0.45;
-      leaf.rotation.x = Math.sin(angle) * 0.45;
-      leaf.castShadow = true;
-      group.add(leaf);
-    }
-
-    this.scene.add(group);
-  }
-
-  private createDeskForAgent(
-    x: number,
-    z: number,
-    facing: number,
-    screenTexture: THREE.CanvasTexture,
-    agentId: string
-  ): THREE.Mesh[] {
-    const forwardX = Math.sin(facing);
-    const forwardZ = Math.cos(facing);
-
-    this.createChair(x, z, facing, '#1e293b');
-
-    const deskGroup = new THREE.Group();
-    deskGroup.position.set(x + forwardX * 0.85, 0, z + forwardZ * 0.85);
-    deskGroup.rotation.y = facing;
-
-    const registerDeskPick = (mesh: THREE.Object3D) => {
-      mesh.userData.agentId = agentId;
-      this.pickMeshes.push(mesh);
-    };
-
-    // Warm slate/oak top
-    const top = new THREE.Mesh(
-      new THREE.BoxGeometry(1.66, 0.07, 0.82),
-      new THREE.MeshStandardMaterial({ color: '#3b4252', roughness: 0.42, metalness: 0.18 })
-    );
-    top.position.y = 0.76;
-    top.castShadow = true;
-    top.receiveShadow = true;
-    deskGroup.add(top);
-
-    // Desk Mat + Wireless Mouse
-    const mat = new THREE.Mesh(
-      new THREE.BoxGeometry(0.96, 0.012, 0.44),
-      new THREE.MeshStandardMaterial({ color: '#0f172a', roughness: 0.9 })
-    );
-    mat.position.set(0, 0.8, -0.1);
-    deskGroup.add(mat);
-
-    const mouse = new THREE.Mesh(
-      new THREE.CapsuleGeometry(0.025, 0.04, 4, 8),
-      new THREE.MeshStandardMaterial({ color: '#475569', roughness: 0.4 })
-    );
-    mouse.rotation.x = Math.PI / 2;
-    mouse.position.set(0.32, 0.812, -0.14);
-    deskGroup.add(mouse);
-
-    // Physical 3D Virtual Laptop centered in front of the agent
-    const laptopChassisMat = new THREE.MeshStandardMaterial({
-      color: '#64748b',
-      metalness: 0.78,
-      roughness: 0.25,
-    });
-    const laptopBase = new THREE.Mesh(
-      new THREE.BoxGeometry(0.46, 0.016, 0.31),
-      laptopChassisMat
-    );
-    laptopBase.position.set(-0.03, 0.806, -0.15);
-    laptopBase.castShadow = true;
-    registerDeskPick(laptopBase);
-    deskGroup.add(laptopBase);
-
-    const keybed = new THREE.Mesh(
-      new THREE.BoxGeometry(0.4, 0.006, 0.14),
-      new THREE.MeshStandardMaterial({ color: '#090d16', roughness: 0.55 })
-    );
-    keybed.position.set(-0.03, 0.816, -0.12);
-    deskGroup.add(keybed);
-
-    const trackpad = new THREE.Mesh(
-      new THREE.BoxGeometry(0.14, 0.004, 0.085),
-      new THREE.MeshStandardMaterial({ color: '#1e293b', roughness: 0.3 })
-    );
-    trackpad.position.set(-0.03, 0.816, -0.24);
-    deskGroup.add(trackpad);
-
-    // Hinged laptop lid tilted open (~106°) so screen is visible from behind/above
-    const lidPivot = new THREE.Group();
-    lidPivot.position.set(-0.03, 0.814, 0.004);
-    lidPivot.rotation.x = -0.28;
-    deskGroup.add(lidPivot);
-
-    const lidCover = new THREE.Mesh(
-      new THREE.BoxGeometry(0.46, 0.29, 0.014),
-      laptopChassisMat
-    );
-    lidCover.position.set(0, 0.145, 0);
-    lidCover.castShadow = true;
-    registerDeskPick(lidCover);
-    lidPivot.add(lidCover);
-
-    const laptopScreenMat = new THREE.MeshBasicMaterial({ map: screenTexture });
-    const laptopScreen = new THREE.Mesh(
-      new THREE.PlaneGeometry(0.43, 0.255),
-      laptopScreenMat
-    );
-    laptopScreen.position.set(0, 0.145, -0.009);
-    laptopScreen.rotation.y = Math.PI;
-    registerDeskPick(laptopScreen);
-    lidPivot.add(laptopScreen);
-
-    // Steel legs
-    const legMat = new THREE.MeshStandardMaterial({ color: '#0f172a', metalness: 0.75 });
-    const legL = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.74, 0.68), legMat);
-    legL.position.set(-0.74, 0.37, 0);
-    const legR = legL.clone();
-    legR.position.set(0.74, 0.37, 0);
-    deskGroup.add(legL, legR);
-
-    // Dual Monitors + Stands sharing Live Virtual Screen CanvasTexture
-    const screens: THREE.Mesh[] = [laptopScreen];
-    for (const offsetX of [-0.39, 0.39]) {
-      const stand = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.025, 0.05, 0.25, 8),
-        legMat
-      );
-      stand.position.set(offsetX, 0.88, 0.24);
-      deskGroup.add(stand);
-
-      const bezel = new THREE.Mesh(
-        new THREE.BoxGeometry(0.58, 0.36, 0.036),
-        new THREE.MeshStandardMaterial({ color: '#020617', metalness: 0.55 })
-      );
-      bezel.position.set(offsetX, 1.12, 0.2);
-      bezel.rotation.y = offsetX < 0 ? 0.18 : -0.18;
-      registerDeskPick(bezel);
-      deskGroup.add(bezel);
-
-      const screenMat = new THREE.MeshBasicMaterial({ map: screenTexture });
-      const screen = new THREE.Mesh(new THREE.PlaneGeometry(0.53, 0.31), screenMat);
-      screen.position.set(0, 0, -0.022);
-      screen.rotation.y = Math.PI;
-      registerDeskPick(screen);
-      bezel.add(screen);
-      screens.push(screen);
-    }
-
-    this.scene.add(deskGroup);
-    return screens;
-  }
-
-  private buildCharacters(): void {
-    for (const bp of COMPANY_ROSTER) {
-      const isFemale = bp.gender === 'female';
-      const app = bp.appearance;
-
-      const screenCanvas = document.createElement('canvas');
-      screenCanvas.width = 320;
-      screenCanvas.height = 200;
-      const screenCtx = screenCanvas.getContext('2d')!;
-      const screenTexture = new THREE.CanvasTexture(screenCanvas);
-      screenTexture.colorSpace = THREE.SRGBColorSpace;
-
-      const monitorScreens = this.createDeskForAgent(
-        bp.deskPos.x,
-        bp.deskPos.z,
-        bp.deskFacing,
-        screenTexture,
-        bp.id
-      );
-
-      const root = new THREE.Group();
-      root.position.set(bp.deskPos.x, 0, bp.deskPos.z);
-      root.rotation.y = bp.deskFacing;
-
-      const statusRing = new THREE.Mesh(
-        new THREE.RingGeometry(0.32, 0.42, 28),
-        new THREE.MeshBasicMaterial({
-          color: ACTIVITY_COLORS.idle,
-          side: THREE.DoubleSide,
-          transparent: true,
-          opacity: 0.85,
-        })
-      );
-      statusRing.rotation.x = -Math.PI / 2;
-      statusRing.position.y = 0.02;
-      root.add(statusRing);
-
-      const bodyGroup = new THREE.Group();
-      root.add(bodyGroup);
-
-      const isHoodie = app.outfitStyle === 'tech_hoodie';
-      const pantsColor =
-        app.outfitStyle === 'tactical_vest'
-          ? '#18181b'
-          : isHoodie
-            ? '#1e293b'
-            : '#0f172a';
-      const pantsMat = new THREE.MeshStandardMaterial({
-        color: pantsColor,
-        roughness: 0.78,
-        metalness: 0.05,
-      });
-      const shoeMat = new THREE.MeshStandardMaterial({
-        color: isHoodie ? '#e2e8f0' : '#09090b',
-        roughness: isHoodie ? 0.55 : 0.3,
-        metalness: isHoodie ? 0.05 : 0.28,
-      });
-      const jacketMat = new THREE.MeshStandardMaterial({
-        color: bp.shirtColor,
-        roughness: isHoodie ? 0.85 : 0.65,
-        metalness: 0.06,
-      });
-      const innerShirtMat = new THREE.MeshStandardMaterial({
-        color: app.outfitStyle === 'creative_turtleneck' ? '#1e293b' : '#f8fafc',
-        roughness: 0.58,
-      });
-      const skinMat = new THREE.MeshStandardMaterial({
-        color: bp.skinColor,
-        roughness: 0.52,
-        metalness: 0.02,
-      });
-      const hairMat = new THREE.MeshStandardMaterial({
-        color: bp.hairColor,
-        roughness: 0.68,
-        metalness: 0.08,
-      });
-      const accentMat = new THREE.MeshStandardMaterial({
-        color: bp.accentColor,
-        emissive: bp.accentColor,
-        emissiveIntensity: 0.24,
-        roughness: 0.35,
-      });
-      const metalMat = new THREE.MeshStandardMaterial({
-        color: '#cbd5e1',
-        metalness: 0.88,
-        roughness: 0.18,
-      });
-
-      const registerPick = (mesh: THREE.Object3D) => {
-        mesh.userData.agentId = bp.id;
-        this.pickMeshes.push(mesh);
-      };
-
-      // Articulated Legs
-      const legSpread = isFemale ? 0.082 : 0.098;
-      const thighRadius = isFemale ? 0.066 : 0.074;
-      const makeLeg = (offsetX: number) => {
-        const hipPivot = new THREE.Group();
-        hipPivot.position.set(offsetX, 0.76, 0);
-
-        const thigh = new THREE.Mesh(
-          new THREE.CapsuleGeometry(thighRadius, 0.24, 6, 12),
-          pantsMat
-        );
-        thigh.position.y = -0.18;
-        thigh.castShadow = true;
-        registerPick(thigh);
-        hipPivot.add(thigh);
-
-        const kneePivot = new THREE.Group();
-        kneePivot.position.set(0, -0.37, 0);
-        hipPivot.add(kneePivot);
-
-        const calf = new THREE.Mesh(
-          new THREE.CapsuleGeometry(thighRadius * 0.8, 0.25, 6, 12),
-          pantsMat
-        );
-        calf.position.y = -0.17;
-        calf.castShadow = true;
-        registerPick(calf);
-        kneePivot.add(calf);
-
-        const shoe = new THREE.Mesh(
-          new THREE.CapsuleGeometry(0.05, 0.1, 6, 10),
-          shoeMat
-        );
-        shoe.rotation.x = Math.PI / 2;
-        shoe.position.set(0, -0.36, 0.045);
-        shoe.scale.set(isFemale ? 0.92 : 1.08, 1.0, 0.72);
-        shoe.castShadow = true;
-        kneePivot.add(shoe);
-
-        return { hipPivot, kneePivot };
-      };
-      const leftLegParts = makeLeg(-legSpread);
-      const rightLegParts = makeLeg(legSpread);
-      bodyGroup.add(leftLegParts.hipPivot, rightLegParts.hipPivot);
-
-      // Pelvis / Waistline
-      const pelvis = new THREE.Mesh(
-        new THREE.CylinderGeometry(
-          isFemale ? 0.145 : 0.165,
-          isFemale ? 0.17 : 0.16,
-          0.12,
-          16
-        ),
-        pantsMat
-      );
-      pelvis.position.y = 0.79;
-      pelvis.scale.set(1.12, 1, 0.76);
-      pelvis.castShadow = true;
-      registerPick(pelvis);
-      bodyGroup.add(pelvis);
-
-      const belt = new THREE.Mesh(
-        new THREE.CylinderGeometry(
-          isFemale ? 0.148 : 0.168,
-          isFemale ? 0.148 : 0.168,
-          0.032,
-          16
-        ),
-        new THREE.MeshStandardMaterial({ color: '#09090b', roughness: 0.35 })
-      );
-      belt.position.y = 0.84;
-      belt.scale.set(1.12, 1, 0.77);
-      bodyGroup.add(belt);
-
-      const buckle = new THREE.Mesh(
-        new THREE.BoxGeometry(0.05, 0.035, 0.02),
-        metalMat
-      );
-      buckle.position.set(0, 0.84, 0.128);
-      bodyGroup.add(buckle);
-
-      // Torso Group & Cool Stylish Outfit
-      const torsoGroup = new THREE.Group();
-      torsoGroup.position.set(0, 0.85, 0);
-      bodyGroup.add(torsoGroup);
-
-      this.buildOutfitTorso(
-        torsoGroup,
-        bp.gender,
-        app.outfitStyle,
-        app.accessory ?? 'none',
-        jacketMat,
-        innerShirtMat,
-        accentMat,
-        metalMat,
-        registerPick
-      );
-
-      // Articulated Arms
-      const shoulderX = isFemale ? 0.212 : 0.246;
-      const armRadius = isFemale ? 0.045 : 0.054;
-      const makeArm = (offsetX: number, addWatch: boolean) => {
-        const shoulderPivot = new THREE.Group();
-        shoulderPivot.position.set(offsetX, 0.46, 0);
-
-        const shoulderCap = new THREE.Mesh(
-          new THREE.SphereGeometry(armRadius * 1.28, 12, 10),
-          jacketMat
-        );
-        shoulderPivot.add(shoulderCap);
-
-        const upperArm = new THREE.Mesh(
-          new THREE.CapsuleGeometry(armRadius, 0.18, 6, 10),
-          jacketMat
-        );
-        upperArm.position.y = -0.13;
-        upperArm.castShadow = true;
-        registerPick(upperArm);
-        shoulderPivot.add(upperArm);
-
-        const elbowPivot = new THREE.Group();
-        elbowPivot.position.set(0, -0.25, 0);
-        shoulderPivot.add(elbowPivot);
-
-        const forearm = new THREE.Mesh(
-          new THREE.CapsuleGeometry(armRadius * 0.86, 0.17, 6, 10),
-          jacketMat
-        );
-        forearm.position.y = -0.11;
-        forearm.castShadow = true;
-        registerPick(forearm);
-        elbowPivot.add(forearm);
-
-        if (addWatch) {
-          const watch = new THREE.Mesh(
-            new THREE.CylinderGeometry(armRadius * 0.96, armRadius * 0.96, 0.025, 12),
-            metalMat
-          );
-          watch.position.y = -0.18;
-          elbowPivot.add(watch);
-        }
-
-        const hand = new THREE.Mesh(
-          new THREE.SphereGeometry(armRadius * 0.82, 10, 10),
-          skinMat
-        );
-        hand.position.y = -0.23;
-        hand.scale.set(0.9, 1.2, 0.75);
-        elbowPivot.add(hand);
-
-        return { shoulderPivot, elbowPivot };
-      };
-
-      const leftArmParts = makeArm(-shoulderX, app.accessory === 'watch');
-      const rightArmParts = makeArm(shoulderX, false);
-      torsoGroup.add(leftArmParts.shoulderPivot, rightArmParts.shoulderPivot);
-
-      // Coffee Cup attached to Right Hand
-      const coffeeCup = new THREE.Group();
-      coffeeCup.position.set(0, -0.24, 0.05);
-      const mug = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.036, 0.03, 0.075, 10),
-        new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.4 })
-      );
-      coffeeCup.add(mug);
-      coffeeCup.visible = false;
-      rightArmParts.elbowPivot.add(coffeeCup);
-
-      // Neck & Unique Sculpted Head
-      const neck = new THREE.Mesh(
-        new THREE.CylinderGeometry(
-          isFemale ? 0.044 : 0.054,
-          isFemale ? 0.052 : 0.062,
-          0.09,
-          12
-        ),
-        skinMat
-      );
-      neck.position.set(0, 0.52, 0);
-      torsoGroup.add(neck);
-
-      const headGroup = new THREE.Group();
-      headGroup.position.set(0, 0.66, 0);
-      torsoGroup.add(headGroup);
-
-      this.buildFacialDetails(
-        headGroup,
-        bp.gender,
-        app,
-        skinMat,
-        hairMat,
-        metalMat,
-        accentMat,
-        registerPick
-      );
-      this.buildHairStyle(headGroup, app.hairStyle, hairMat, accentMat);
-
-      // Role Label Sprite
-      const labelSprite = this.createBadgeSprite(bp.title, bp.accentColor);
-      labelSprite.position.set(0, 1.98, 0);
-      root.add(labelSprite);
-
-      // Speech Bubble Sprite (hidden until needed)
-      const speechSprite = new THREE.Sprite(
-        new THREE.SpriteMaterial({ transparent: true, depthTest: false })
-      );
-      speechSprite.position.set(0, 2.42, 0);
-      speechSprite.scale.set(2.8, 0.65, 1);
-      speechSprite.visible = false;
-      root.add(speechSprite);
-
-      this.scene.add(root);
-
-      const initialRig: CharacterRig = {
-        id: bp.id,
-        title: bp.title,
-        accentColor: bp.accentColor,
-        deskPos: { ...bp.deskPos },
-        deskFacing: bp.deskFacing,
-        root,
-        bodyGroup,
-        torsoGroup,
-        headGroup,
-        leftLeg: leftLegParts.hipPivot,
-        rightLeg: rightLegParts.hipPivot,
-        leftKnee: leftLegParts.kneePivot,
-        rightKnee: rightLegParts.kneePivot,
-        leftArm: leftArmParts.shoulderPivot,
-        rightArm: rightArmParts.shoulderPivot,
-        leftElbow: leftArmParts.elbowPivot,
-        rightElbow: rightArmParts.elbowPivot,
-        coffeeCup,
-        statusRing,
-        monitorScreens,
-        screenCanvas,
-        screenCtx,
-        screenTexture,
-        lastScreenHash: '',
-        lastScreenDrawMs: 0,
-        statusNote: 'Ready at workstation',
-        latestLog: '',
-        hasTask: false,
-        labelSprite,
-        speechSprite,
-        lastSpeechText: null,
-        targetPos: new THREE.Vector3(bp.deskPos.x, 0, bp.deskPos.z),
-        targetRotY: bp.deskFacing,
-        activity: 'idle',
-        walkPhase: 0,
-      };
-      this.renderAgentScreenTexture(initialRig, performance.now(), true);
-      this.rigs.set(bp.id, initialRig);
-    }
-  }
-
-  private buildGhostObserver(): void {
-    const root = new THREE.Group();
-    root.position.set(0, 0, 0.2);
-    root.visible = false;
-
-    const ghostBodyMat = new THREE.MeshStandardMaterial({
-      color: 0x38bdf8,
-      emissive: 0x0ea5e9,
-      emissiveIntensity: 0.72,
-      roughness: 0.22,
-      metalness: 0.15,
-      transparent: true,
-      opacity: 0.56,
-      depthWrite: false,
-    });
-    const ghostTrimMat = new THREE.MeshStandardMaterial({
-      color: 0xa5f3fc,
-      emissive: 0x22d3ee,
-      emissiveIntensity: 1.0,
-      roughness: 0.18,
-      transparent: true,
-      opacity: 0.85,
-      depthWrite: false,
-    });
-
-    const haloRing = new THREE.Mesh(
-      new THREE.RingGeometry(0.38, 0.52, 32),
-      new THREE.MeshBasicMaterial({
-        color: 0x22d3ee,
-        side: THREE.DoubleSide,
-        transparent: true,
-        opacity: 0.8,
-      })
-    );
-    haloRing.rotation.x = -Math.PI / 2;
-    haloRing.position.y = 0.03;
-    root.add(haloRing);
-
-    const bodyGroup = new THREE.Group();
-    root.add(bodyGroup);
-
-    const makeGhostLeg = (offsetX: number) => {
-      const hipPivot = new THREE.Group();
-      hipPivot.position.set(offsetX, 0.76, 0);
-
-      const thigh = new THREE.Mesh(
-        new THREE.CapsuleGeometry(0.068, 0.24, 6, 10),
-        ghostBodyMat
-      );
-      thigh.position.y = -0.18;
-      hipPivot.add(thigh);
-
-      const kneePivot = new THREE.Group();
-      kneePivot.position.set(0, -0.37, 0);
-      hipPivot.add(kneePivot);
-
-      const calf = new THREE.Mesh(
-        new THREE.CapsuleGeometry(0.056, 0.25, 6, 10),
-        ghostBodyMat
-      );
-      calf.position.y = -0.17;
-      kneePivot.add(calf);
-
-      return { hipPivot, kneePivot };
-    };
-    const leftLeg = makeGhostLeg(-0.095);
-    const rightLeg = makeGhostLeg(0.095);
-    bodyGroup.add(leftLeg.hipPivot, rightLeg.hipPivot);
-
-    const pelvis = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.16, 0.155, 0.12, 16),
-      ghostBodyMat
-    );
-    pelvis.position.y = 0.79;
-    pelvis.scale.set(1.12, 1, 0.76);
-    bodyGroup.add(pelvis);
-
-    const torsoGroup = new THREE.Group();
-    torsoGroup.position.set(0, 0.85, 0);
-    bodyGroup.add(torsoGroup);
-
-    const chest = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.205, 0.162, 0.48, 18),
-      ghostBodyMat
-    );
-    chest.position.y = 0.25;
-    chest.scale.set(1.08, 1, 0.68);
-    torsoGroup.add(chest);
-
-    const coreBeacon = new THREE.Mesh(
-      new THREE.OctahedronGeometry(0.065, 0),
-      ghostTrimMat
-    );
-    coreBeacon.position.set(0, 0.3, 0.14);
-    torsoGroup.add(coreBeacon);
-
-    const makeGhostArm = (offsetX: number) => {
-      const shoulderPivot = new THREE.Group();
-      shoulderPivot.position.set(offsetX, 0.46, 0);
-
-      const upperArm = new THREE.Mesh(
-        new THREE.CapsuleGeometry(0.05, 0.18, 6, 10),
-        ghostBodyMat
-      );
-      upperArm.position.y = -0.13;
-      shoulderPivot.add(upperArm);
-
-      const elbowPivot = new THREE.Group();
-      elbowPivot.position.set(0, -0.25, 0);
-      shoulderPivot.add(elbowPivot);
-
-      const forearm = new THREE.Mesh(
-        new THREE.CapsuleGeometry(0.044, 0.17, 6, 10),
-        ghostBodyMat
-      );
-      forearm.position.y = -0.11;
-      elbowPivot.add(forearm);
-
-      return { shoulderPivot, elbowPivot };
-    };
-    const leftArm = makeGhostArm(-0.245);
-    const rightArm = makeGhostArm(0.245);
-    torsoGroup.add(leftArm.shoulderPivot, rightArm.shoulderPivot);
-
-    const headGroup = new THREE.Group();
-    headGroup.position.set(0, 0.66, 0);
-    torsoGroup.add(headGroup);
-
-    const head = new THREE.Mesh(
-      new THREE.SphereGeometry(0.142, 18, 16),
-      ghostBodyMat
-    );
-    head.scale.set(0.95, 1.06, 1.0);
-    headGroup.add(head);
-
-    const visor = new THREE.Mesh(
-      new THREE.BoxGeometry(0.19, 0.055, 0.06),
-      ghostTrimMat
-    );
-    visor.position.set(0, 0.02, 0.118);
-    headGroup.add(visor);
-
-    const badge = this.createBadgeSprite('OBSERVER · GHOST', '#22d3ee');
-    badge.position.set(0, 2.02, 0);
-    root.add(badge);
-
-    this.scene.add(root);
-
-    this.ghostRig = {
-      root,
-      bodyGroup,
-      torsoGroup,
-      headGroup,
-      leftLeg: leftLeg.hipPivot,
-      rightLeg: rightLeg.hipPivot,
-      leftKnee: leftLeg.kneePivot,
-      rightKnee: rightLeg.kneePivot,
-      leftArm: leftArm.shoulderPivot,
-      rightArm: rightArm.shoulderPivot,
-      leftElbow: leftArm.elbowPivot,
-      rightElbow: rightArm.elbowPivot,
-      haloRing,
-      walkPhase: 0,
-      targetRotY: Math.PI,
-    };
-  }
-
-  private detectGhostZone(x: number, z: number): string {
+    if (z > 13.8) return 'MAIN LOBBY ENTRANCE';
     const found = OFFICE_ZONES.find(
       (zn) => x >= zn.x1 && x <= zn.x2 && z >= zn.z1 && z <= zn.z2
     );
     return found ? found.label : 'CENTRAL CORRIDOR';
   }
 
+  private getNearestFloorNumber(y: number): number {
+    const idx = Math.max(0, Math.min(NUM_FLOORS, Math.round(y / FLOOR_HEIGHT)));
+    return idx + 1;
+  }
+
+  private updateCabFloorButtons(targetFloorNumber: number): void {
+    this.cabFloorButtons.forEach((btn, idx) => {
+      const mat = btn.material as THREE.MeshBasicMaterial;
+      if (idx + 1 === targetFloorNumber) {
+        mat.color.setHex(this.ghostRidingElevator ? 0xf59e0b : 0x22d3ee);
+      } else {
+        mat.color.setHex(0x334155);
+      }
+    });
+  }
+
+  private syncGhostFloorNotifications(y: number, riding: boolean, force = false): void {
+    const floorNumber = this.getNearestFloorNumber(y);
+    const onRoof = y >= ROOFTOP_FLOOR_Y - 1.2;
+    if (force || onRoof !== this.lastGhostOnRooftop) {
+      this.lastGhostOnRooftop = onRoof;
+      this.onGhostFloorChangeCallback?.(onRoof);
+    }
+    if (force || floorNumber !== this.lastGhostFloor || riding !== this.lastGhostRiding) {
+      this.lastGhostFloor = floorNumber;
+      this.lastGhostRiding = riding;
+      this.updateCabFloorButtons(floorNumber);
+      this.onGhostFloorLevelChangeCallback?.(floorNumber, riding);
+    }
+  }
+
+  public selectGhostElevatorFloor(floorNumber: number): void {
+    if (!this.ghostMode) {
+      this.setGhostMode(true);
+    }
+    const clampedFloor = Math.max(1, Math.min(FLOOR_ELEVATIONS.length, Math.round(floorNumber)));
+    const gr = this.ghostRig;
+    const currentFloor = this.getNearestFloorNumber(gr.root.position.y);
+    const startY = FLOOR_ELEVATIONS[currentFloor - 1];
+    const targetY = FLOOR_ELEVATIONS[clampedFloor - 1];
+
+    const prevX = gr.root.position.x;
+    const prevY = gr.root.position.y;
+    const prevZ = gr.root.position.z;
+    const dx = ELEVATOR_BOUNDS.cx - prevX;
+    const dy = startY - prevY;
+    const dz = ELEVATOR_BOUNDS.cz - prevZ;
+
+    gr.root.position.set(ELEVATOR_BOUNDS.cx, startY, ELEVATOR_BOUNDS.cz);
+    gr.targetRotY = 0;
+    if (this.ghostCameraMode !== 'first_person') {
+      this.primaryCamera.position.x += dx;
+      this.primaryCamera.position.y += dy;
+      this.primaryCamera.position.z += dz;
+      this.controls.target.x += dx;
+      this.controls.target.y += dy;
+      this.controls.target.z += dz;
+    }
+
+    this.elevatorY = startY;
+    this.elevatorTargetY = targetY;
+    this.justExitedElevator = false;
+    this.elevatorDwellMs = 500;
+
+    if (Math.abs(targetY - startY) < 0.05) {
+      this.ghostRidingElevator = false;
+      this.syncGhostFloorNotifications(targetY, false, true);
+      this.updateCabFloorButtons(clampedFloor);
+      return;
+    }
+
+    this.ghostRidingElevator = true;
+    this.syncGhostFloorNotifications(startY, true, true);
+    this.updateCabFloorButtons(clampedFloor);
+  }
+
+  public triggerGhostElevator(floorNumber?: number): void {
+    if (typeof floorNumber === 'number') {
+      this.selectGhostElevatorFloor(floorNumber);
+      return;
+    }
+    const currentFloor = this.getNearestFloorNumber(this.ghostRig.root.position.y);
+    const nextFloor = currentFloor < FLOOR_ELEVATIONS.length ? currentFloor + 1 : 1;
+    this.selectGhostElevatorFloor(nextFloor);
+  }
+
   private handleKeyDown = (e: KeyboardEvent): void => {
     const tag = (e.target as HTMLElement | null)?.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+    if (e.code === 'KeyE' && this.ghostMode) {
+      e.preventDefault();
+      this.triggerGhostElevator();
+      return;
+    }
+    if (this.ghostMode && /^Digit[1-5]$/.test(e.code)) {
+      e.preventDefault();
+      this.selectGhostElevatorFloor(Number(e.code.slice(-1)));
+      return;
+    }
     if (
       e.code === 'KeyW' ||
       e.code === 'KeyA' ||
@@ -1488,33 +583,77 @@ export class OfficeScene3D {
     this.ghostVirtualInput = { ...this.ghostVirtualInput, ...patch };
   }
 
-  public setGhostMode(enabled: boolean): void {
-    this.ghostMode = enabled;
-    this.ghostRig.root.visible = enabled;
+  private handleOrbitStart = (): void => {
+    this.isUserOrbiting = true;
+    this.camGlide = null;
+  };
 
-    if (enabled) {
-      this.quadMode = false;
-      this.followSelected = false;
-      this.primaryCamera.fov = 60;
+  private handleOrbitEnd = (): void => {
+    this.isUserOrbiting = false;
+  };
+
+  private restoreAllAvatarVisibility(): void {
+    this.ghostRig.bodyGroup.visible = true;
+    this.ghostRig.orbitRing.visible = true;
+    for (const rig of this.rigs.values()) {
+      rig.bodyGroup.visible = true;
+      rig.labelSprite.visible = true;
+    }
+  }
+
+  public setGhostCameraMode(mode: GhostCameraMode): void {
+    this.ghostCameraMode = mode;
+    if (!this.ghostMode) return;
+
+    this.restoreAllAvatarVisibility();
+    const gp = this.ghostRig.root.position;
+
+    if (mode === 'first_person') {
+      this.controls.enabled = false;
+      this.camGlide = null;
+      this.fpYaw = this.ghostRig.root.rotation.y;
+      this.targetFpYaw = this.fpYaw;
+      this.fpPitch = -0.03;
+      this.targetFpPitch = -0.03;
+      this.ghostRig.bodyGroup.visible = false;
+      this.ghostRig.orbitRing.visible = false;
+      this.primaryCamera.fov = 62;
       this.primaryCamera.updateProjectionMatrix();
-
-      const gp = this.ghostRig.root.position;
+    } else {
+      this.controls.enabled = true;
       this.controls.minDistance = 2.2;
       this.controls.maxDistance = 10;
       this.controls.maxPolarAngle = Math.PI * 0.48;
-      this.controls.target.set(gp.x, 1.25, gp.z);
       const behindX = Math.sin(this.ghostRig.root.rotation.y) * 4.4;
       const behindZ = Math.cos(this.ghostRig.root.rotation.y) * 4.4;
-      this.primaryCamera.position.set(gp.x - behindX, 3.0, gp.z - behindZ);
-      this.controls.update();
+      this.camGlide = {
+        pos: new THREE.Vector3(gp.x - behindX, gp.y + 2.7, gp.z - behindZ),
+        target: new THREE.Vector3(gp.x, gp.y + 1.28, gp.z),
+        fov: 54,
+      };
+    }
+  }
 
-      const zone = this.detectGhostZone(gp.x, gp.z);
+  public setGhostMode(enabled: boolean): void {
+    this.ghostMode = enabled;
+    this.ghostRig.root.visible = enabled;
+    this.restoreAllAvatarVisibility();
+
+    if (enabled) {
+      this.quadMode = false;
+      this.followMode = 'off';
+      this.setGhostCameraMode(this.ghostCameraMode);
+
+      const gp = this.ghostRig.root.position;
+      const zone = this.detectGhostZone(gp.x, gp.z, gp.y);
       this.lastGhostZone = zone;
       this.onGhostZoneChangeCallback?.(zone);
+      this.syncGhostFloorNotifications(gp.y, this.ghostRidingElevator, true);
     } else {
+      this.controls.enabled = true;
       this.controls.minDistance = 4;
-      this.controls.maxDistance = 46;
-      this.controls.maxPolarAngle = Math.PI * 0.46;
+      this.controls.maxDistance = 54;
+      this.controls.maxPolarAngle = Math.PI * 0.49;
       const preset =
         CCTV_CAMERAS.find((c) => c.id === this.activeCameraId) ?? CCTV_CAMERAS[0];
       if (preset) {
@@ -1523,505 +662,94 @@ export class OfficeScene3D {
     }
   }
 
-  private buildOutfitTorso(
-    torsoGroup: THREE.Group,
-    gender: 'male' | 'female',
-    outfitStyle: NonNullable<typeof COMPANY_ROSTER[number]['appearance']['outfitStyle']>,
-    accessory: string,
-    jacketMat: THREE.Material,
-    innerShirtMat: THREE.Material,
-    accentMat: THREE.Material,
-    metalMat: THREE.Material,
-    registerPick: (mesh: THREE.Object3D) => void
-  ): void {
-    const isFemale = gender === 'female';
-    const topRadius = isFemale ? 0.175 : 0.205;
-    const waistRadius = isFemale ? 0.135 : 0.162;
-
-    const chest = new THREE.Mesh(
-      new THREE.CylinderGeometry(topRadius, waistRadius, 0.48, 18),
-      jacketMat
-    );
-    chest.position.y = 0.25;
-    chest.scale.set(1.08, 1, 0.68);
-    chest.castShadow = true;
-    registerPick(chest);
-    torsoGroup.add(chest);
-
-    if (outfitStyle === 'executive_suit' || outfitStyle === 'smart_blazer') {
-      // Inner Shirt + Lapels
-      const shirtInsert = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.08, 0.032, 0.26, 10),
-        innerShirtMat
-      );
-      shirtInsert.position.set(0, 0.36, 0.092);
-      shirtInsert.scale.set(1.05, 1, 0.45);
-      torsoGroup.add(shirtInsert);
-
-      for (const side of [-1, 1]) {
-        const lapel = new THREE.Mesh(
-          new THREE.BoxGeometry(0.04, 0.22, 0.025),
-          jacketMat
-        );
-        lapel.position.set(side * 0.06, 0.37, 0.115);
-        lapel.rotation.z = side * 0.22;
-        torsoGroup.add(lapel);
-      }
-
-      if (outfitStyle === 'executive_suit') {
-        if (!isFemale) {
-          const tie = new THREE.Mesh(
-            new THREE.ConeGeometry(0.03, 0.26, 4),
-            accentMat
-          );
-          tie.rotation.z = Math.PI;
-          tie.position.set(0, 0.3, 0.122);
-          tie.scale.set(1, 1, 0.4);
-          torsoGroup.add(tie);
-        }
-        // Pocket square
-        const pocketSq = new THREE.Mesh(
-          new THREE.BoxGeometry(0.045, 0.025, 0.015),
-          accentMat
-        );
-        pocketSq.position.set(-0.085, 0.36, 0.118);
-        torsoGroup.add(pocketSq);
-      }
-    } else if (outfitStyle === 'tech_hoodie') {
-      // Sculpted Back Hood + Zipper + Glowing Drawstrings
-      const hood = new THREE.Mesh(
-        new THREE.TorusGeometry(0.11, 0.042, 8, 16, Math.PI * 1.25),
-        jacketMat
-      );
-      hood.rotation.x = Math.PI * 0.38;
-      hood.rotation.z = -0.38;
-      hood.position.set(0, 0.47, -0.055);
-      torsoGroup.add(hood);
-
-      const zipper = new THREE.Mesh(
-        new THREE.BoxGeometry(0.014, 0.44, 0.015),
-        metalMat
-      );
-      zipper.position.set(0, 0.25, 0.126);
-      torsoGroup.add(zipper);
-
-      for (const side of [-1, 1]) {
-        const cord = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.006, 0.006, 0.15, 6),
-          accentMat
-        );
-        cord.position.set(side * 0.028, 0.39, 0.13);
-        torsoGroup.add(cord);
-      }
-    } else if (outfitStyle === 'creative_turtleneck') {
-      const collar = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.064, 0.07, 0.09, 14),
-        innerShirtMat
-      );
-      collar.position.set(0, 0.5, 0.005);
-      torsoGroup.add(collar);
-
-      // Minimalist chest panel
-      const vestPanel = new THREE.Mesh(
-        new THREE.BoxGeometry(0.11, 0.36, 0.03),
-        innerShirtMat
-      );
-      vestPanel.position.set(0, 0.29, 0.105);
-      torsoGroup.add(vestPanel);
-    } else if (outfitStyle === 'tactical_vest') {
-      const vestMat = new THREE.MeshStandardMaterial({
-        color: '#09090b',
-        roughness: 0.5,
-        metalness: 0.3,
-      });
-      const vestBody = new THREE.Mesh(
-        new THREE.CylinderGeometry(topRadius * 1.03, waistRadius * 1.04, 0.34, 16),
-        vestMat
-      );
-      vestBody.position.y = 0.27;
-      vestBody.scale.set(1.09, 1, 0.72);
-      torsoGroup.add(vestBody);
-
-      for (const side of [-1, 1]) {
-        const strap = new THREE.Mesh(
-          new THREE.BoxGeometry(0.05, 0.04, 0.12),
-          accentMat
-        );
-        strap.position.set(side * 0.11, 0.48, 0);
-        torsoGroup.add(strap);
+  private resolveCameraView(preset: CctvCameraPreset): {
+    x: number;
+    y: number;
+    z: number;
+    lx: number;
+    ly: number;
+    lz: number;
+    fov: number;
+  } {
+    // When full roof is closed, position indoor zone CCTV cameras beneath the ceiling (y = 3.22)
+    if (this.roofMode === 'full') {
+      switch (preset.id) {
+        case 'cam-02':
+          return { x: -18.8, y: 3.22, z: -2.8, lx: -8.5, ly: 1.0, lz: -9.2, fov: 66 };
+        case 'cam-03':
+          return { x: -18.8, y: 3.22, z: 13.0, lx: -7.5, ly: 0.9, lz: 6.2, fov: 68 };
+        case 'cam-04':
+          return { x: 18.8, y: 3.22, z: 13.0, lx: 9.2, ly: 0.9, lz: 6.2, fov: 68 };
+        case 'cam-05':
+          return { x: 18.8, y: 3.22, z: -12.8, lx: 11.5, ly: 1.0, lz: -7.8, fov: 66 };
       }
     }
-
-    // Silk scarf accessory
-    if (accessory === 'scarf') {
-      const scarfRing = new THREE.Mesh(
-        new THREE.TorusGeometry(0.072, 0.024, 8, 18),
-        accentMat
-      );
-      scarfRing.rotation.x = Math.PI / 2;
-      scarfRing.position.set(0, 0.49, 0.01);
-      torsoGroup.add(scarfRing);
-
-      const scarfTail = new THREE.Mesh(
-        new THREE.BoxGeometry(0.048, 0.18, 0.018),
-        accentMat
-      );
-      scarfTail.position.set(0.035, 0.38, 0.115);
-      scarfTail.rotation.z = -0.15;
-      torsoGroup.add(scarfTail);
-    }
-
-    // Corporate ID Badge
-    const idBadge = new THREE.Mesh(
-      new THREE.BoxGeometry(0.055, 0.075, 0.012),
-      new THREE.MeshBasicMaterial({ color: '#f8fafc' })
-    );
-    idBadge.position.set(0.095, 0.24, 0.124);
-    torsoGroup.add(idBadge);
+    return {
+      x: preset.position.x,
+      y: preset.position.y,
+      z: preset.position.z,
+      lx: preset.lookAt.x,
+      ly: preset.lookAt.y,
+      lz: preset.lookAt.z,
+      fov: preset.fov,
+    };
   }
 
-  private buildFacialDetails(
-    headGroup: THREE.Group,
-    gender: 'male' | 'female',
-    app: typeof COMPANY_ROSTER[number]['appearance'],
-    skinMat: THREE.Material,
-    hairMat: THREE.Material,
-    metalMat: THREE.Material,
-    accentMat: THREE.Material,
-    registerPick: (mesh: THREE.Object3D) => void
-  ): void {
-    const isFemale = gender === 'female';
-    const skull = new THREE.Mesh(
-      new THREE.SphereGeometry(0.138, 20, 18),
-      skinMat
-    );
-    skull.scale.set(isFemale ? 0.88 : 0.94, 1.07, 0.96);
-    skull.castShadow = true;
-    registerPick(skull);
-    headGroup.add(skull);
-
-    // Ears
-    for (const side of [-1, 1]) {
-      const ear = new THREE.Mesh(
-        new THREE.SphereGeometry(0.024, 8, 8),
-        skinMat
-      );
-      ear.position.set(side * (isFemale ? 0.118 : 0.126), -0.01, -0.005);
-      ear.scale.set(0.55, 1.08, 0.72);
-      headGroup.add(ear);
-
-      if (app.accessory === 'earrings') {
-        const stud = new THREE.Mesh(
-          new THREE.SphereGeometry(0.011, 8, 8),
-          accentMat
-        );
-        stud.position.set(side * 0.124, -0.032, 0.002);
-        headGroup.add(stud);
-      }
-    }
-
-    // Nose
-    const nose = new THREE.Mesh(
-      new THREE.ConeGeometry(isFemale ? 0.015 : 0.019, 0.044, 6),
-      skinMat
-    );
-    nose.rotation.x = Math.PI * 0.42;
-    nose.position.set(0, -0.015, 0.135);
-    headGroup.add(nose);
-
-    // Expressive Eyes + Colored Iris + Catchlight + Eyelashes/Brows
-    const eyeWhiteMat = new THREE.MeshBasicMaterial({ color: '#f8fafc' });
-    const irisMat = new THREE.MeshBasicMaterial({ color: app.eyeColor });
-    const pupilMat = new THREE.MeshBasicMaterial({ color: '#020617' });
-
-    for (const side of [-1, 1]) {
-      const eye = new THREE.Mesh(
-        new THREE.SphereGeometry(0.02, 10, 8),
-        eyeWhiteMat
-      );
-      eye.position.set(side * 0.043, 0.018, 0.117);
-      eye.scale.set(1.05, isFemale ? 0.95 : 0.82, 0.55);
-      headGroup.add(eye);
-
-      const iris = new THREE.Mesh(
-        new THREE.SphereGeometry(0.012, 8, 8),
-        irisMat
-      );
-      iris.position.set(side * 0.043, 0.018, 0.125);
-      headGroup.add(iris);
-
-      const pupil = new THREE.Mesh(
-        new THREE.SphereGeometry(0.007, 8, 8),
-        pupilMat
-      );
-      pupil.position.set(side * 0.043, 0.018, 0.128);
-      headGroup.add(pupil);
-
-      // Subtle glossy catchlight
-      const glint = new THREE.Mesh(
-        new THREE.SphereGeometry(0.003, 6, 6),
-        eyeWhiteMat
-      );
-      glint.position.set(side * 0.043 + 0.004, 0.022, 0.131);
-      headGroup.add(glint);
-
-      if (isFemale) {
-        const lash = new THREE.Mesh(
-          new THREE.BoxGeometry(0.036, 0.006, 0.008),
-          pupilMat
-        );
-        lash.position.set(side * 0.043, 0.032, 0.124);
-        headGroup.add(lash);
-      }
-
-      const brow = new THREE.Mesh(
-        new THREE.BoxGeometry(0.036, isFemale ? 0.006 : 0.009, 0.01),
-        hairMat
-      );
-      brow.position.set(side * 0.043, 0.047, 0.121);
-      brow.rotation.z = side * (isFemale ? -0.14 : -0.06);
-      headGroup.add(brow);
-    }
-
-    // Lips / Mouth
-    const lipMat = new THREE.MeshStandardMaterial({
-      color: app.lipColor,
-      roughness: isFemale ? 0.35 : 0.65,
-    });
-    const lips = new THREE.Mesh(
-      new THREE.CapsuleGeometry(0.007, 0.028, 4, 8),
-      lipMat
-    );
-    lips.rotation.z = Math.PI / 2;
-    lips.position.set(0, -0.056, 0.124);
-    headGroup.add(lips);
-
-    // Male Facial Hair Variations
-    if (!isFemale && app.facialHair && app.facialHair !== 'none') {
-      if (app.facialHair === 'beard') {
-        const beard = new THREE.Mesh(
-          new THREE.SphereGeometry(0.134, 16, 12, 0, Math.PI * 2, Math.PI * 0.55, Math.PI * 0.42),
-          hairMat
-        );
-        beard.scale.set(0.95, 1.08, 0.99);
-        beard.position.set(0, -0.012, 0.008);
-        headGroup.add(beard);
-      } else if (app.facialHair === 'goatee') {
-        const goatee = new THREE.Mesh(
-          new THREE.CapsuleGeometry(0.025, 0.035, 4, 8),
-          hairMat
-        );
-        goatee.position.set(0, -0.075, 0.112);
-        headGroup.add(goatee);
-      } else if (app.facialHair === 'stubble') {
-        const stubbleMat = new THREE.MeshStandardMaterial({
-          color: '#1e293b',
-          transparent: true,
-          opacity: 0.38,
-          roughness: 0.9,
-        });
-        const stubble = new THREE.Mesh(
-          new THREE.SphereGeometry(0.135, 14, 10, 0, Math.PI * 2, Math.PI * 0.6, Math.PI * 0.36),
-          stubbleMat
-        );
-        stubble.scale.set(0.95, 1.06, 0.98);
-        stubble.position.set(0, -0.01, 0.006);
-        headGroup.add(stubble);
-      }
-    }
-
-    // Glasses / Cyber Visor
-    if (app.glasses && app.glasses !== 'none') {
-      if (app.glasses === 'visor') {
-        const visorMat = new THREE.MeshPhysicalMaterial({
-          color: '#38bdf8',
-          transparent: true,
-          opacity: 0.68,
-          metalness: 0.4,
-          roughness: 0.1,
-        });
-        const visor = new THREE.Mesh(
-          new THREE.BoxGeometry(0.18, 0.042, 0.04),
-          visorMat
-        );
-        visor.position.set(0, 0.02, 0.132);
-        headGroup.add(visor);
-      } else {
-        const frameMat = new THREE.MeshStandardMaterial({
-          color: '#0f172a',
-          metalness: 0.85,
-          roughness: 0.2,
-        });
-        for (const side of [-1, 1]) {
-          const rim =
-            app.glasses === 'round'
-              ? new THREE.Mesh(new THREE.TorusGeometry(0.027, 0.004, 6, 16), frameMat)
-              : new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.036, 0.007), frameMat);
-          rim.position.set(side * 0.043, 0.018, 0.134);
-          if (app.glasses === 'rectangular') {
-            (rim as THREE.Mesh).material = new THREE.MeshStandardMaterial({
-              color: '#0f172a',
-              wireframe: true,
-            });
-          }
-          headGroup.add(rim);
-        }
-        const bridge = new THREE.Mesh(
-          new THREE.BoxGeometry(0.03, 0.005, 0.006),
-          frameMat
-        );
-        bridge.position.set(0, 0.02, 0.134);
-        headGroup.add(bridge);
-      }
-    }
-
-    // Support Headset Accessory
-    if (app.accessory === 'headset') {
-      const band = new THREE.Mesh(
-        new THREE.TorusGeometry(0.145, 0.009, 6, 18, Math.PI),
-        metalMat
-      );
-      band.position.set(0, 0.02, 0);
-      headGroup.add(band);
-
-      const earCup = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.032, 0.032, 0.022, 12),
-        metalMat
-      );
-      earCup.rotation.z = Math.PI / 2;
-      earCup.position.set(-0.138, 0, 0);
-      headGroup.add(earCup);
-
-      const micBoom = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.004, 0.004, 0.11, 6),
-        metalMat
-      );
-      micBoom.rotation.z = Math.PI * 0.36;
-      micBoom.rotation.y = 0.45;
-      micBoom.position.set(-0.085, -0.045, 0.095);
-      headGroup.add(micBoom);
+  private syncQuadCameraViews(): void {
+    const presets = CCTV_CAMERAS.slice(1, 5);
+    for (let i = 0; i < this.quadCameras.length; i++) {
+      const preset = presets[i];
+      if (!preset) continue;
+      const view = this.resolveCameraView(preset);
+      const cam = this.quadCameras[i];
+      cam.fov = view.fov;
+      cam.position.set(view.x, view.y, view.z);
+      cam.lookAt(view.lx, view.ly, view.lz);
+      cam.updateProjectionMatrix();
     }
   }
 
-  private buildHairStyle(
-    headGroup: THREE.Group,
-    style: typeof COMPANY_ROSTER[number]['appearance']['hairStyle'],
-    hairMat: THREE.Material,
-    accentMat: THREE.Material
-  ): void {
-    const baseCap = new THREE.Mesh(
-      new THREE.SphereGeometry(0.144, 18, 14, 0, Math.PI * 2, 0, Math.PI * 0.56),
-      hairMat
-    );
-    baseCap.scale.set(0.95, 1.05, 0.99);
-    baseCap.rotation.x = -0.18;
-    baseCap.position.y = 0.012;
-    headGroup.add(baseCap);
+  public setAtmosphereMode(mode: AtmosphereMode): void {
+    this.atmosphereMode = mode;
+  }
 
-    switch (style) {
-      case 'sleek_bun': {
-        const bun = new THREE.Mesh(new THREE.SphereGeometry(0.062, 12, 10), hairMat);
-        bun.position.set(0, 0.055, -0.145);
-        headGroup.add(bun);
-        break;
-      }
-      case 'high_ponytail': {
-        const tie = new THREE.Mesh(new THREE.TorusGeometry(0.032, 0.009, 6, 12), accentMat);
-        tie.position.set(0, 0.085, -0.13);
-        tie.rotation.x = 0.5;
-        headGroup.add(tie);
-        const tail = new THREE.Mesh(new THREE.CapsuleGeometry(0.042, 0.16, 6, 10), hairMat);
-        tail.position.set(0, -0.02, -0.165);
-        tail.rotation.x = 0.25;
-        headGroup.add(tail);
-        break;
-      }
-      case 'bob_cut':
-      case 'asym_bob': {
-        const backBob = new THREE.Mesh(new THREE.CapsuleGeometry(0.095, 0.12, 6, 12), hairMat);
-        backBob.position.set(0, -0.03, -0.065);
-        backBob.scale.set(1.28, 1, 0.78);
-        headGroup.add(backBob);
-        if (style === 'asym_bob') {
-          const sideBang = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.08, 0.06), hairMat);
-          sideBang.position.set(0.075, 0.065, 0.095);
-          sideBang.rotation.z = -0.35;
-          headGroup.add(sideBang);
-        }
-        break;
-      }
-      case 'wavy_long': {
-        const drape = new THREE.Mesh(new THREE.CapsuleGeometry(0.105, 0.22, 6, 12), hairMat);
-        drape.position.set(0, -0.08, -0.075);
-        drape.scale.set(1.3, 1, 0.72);
-        headGroup.add(drape);
-        break;
-      }
-      case 'pompadour': {
-        const pomp = new THREE.Mesh(new THREE.CapsuleGeometry(0.058, 0.1, 6, 10), hairMat);
-        pomp.rotation.x = Math.PI / 2;
-        pomp.position.set(0, 0.145, 0.035);
-        headGroup.add(pomp);
-        break;
-      }
-      case 'curly_fade': {
-        for (const [dx, dy, dz] of [
-          [0, 0.145, 0],
-          [-0.06, 0.13, 0.03],
-          [0.06, 0.13, 0.03],
-          [0, 0.125, -0.06],
-        ]) {
-          const curl = new THREE.Mesh(new THREE.SphereGeometry(0.055, 8, 8), hairMat);
-          curl.position.set(dx, dy, dz);
-          headGroup.add(curl);
-        }
-        break;
-      }
-      case 'exec_sweep': {
-        const sweep = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.04, 0.085), hairMat);
-        sweep.position.set(0.015, 0.128, 0.042);
-        sweep.rotation.z = -0.1;
-        headGroup.add(sweep);
-        break;
-      }
-      case 'slick_back': {
-        const ridge = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.032, 0.16), hairMat);
-        ridge.position.set(0, 0.135, -0.01);
-        headGroup.add(ridge);
-        break;
-      }
-      case 'short_crop':
-      default:
-        break;
+  public syncSimTime(simTimeIso: string): void {
+    const d = new Date(simTimeIso);
+    if (!Number.isNaN(d.getTime())) {
+      this.simHourUtc = d.getUTCHours() + d.getUTCMinutes() / 60;
     }
   }
 
-  private createBadgeSprite(title: string, accentColor: string): THREE.Sprite {
-    const canvas = document.createElement('canvas');
-    canvas.width = 256;
-    canvas.height = 56;
-    const ctx = canvas.getContext('2d')!;
+  public setAudioEnabled(enabled: boolean): void {
+    this.spatialAudio.setEnabled(enabled);
+  }
 
-    ctx.fillStyle = 'rgba(2, 6, 23, 0.84)';
-    ctx.strokeStyle = accentColor;
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.roundRect(6, 6, 244, 44, 12);
-    ctx.fill();
-    ctx.stroke();
+  public setRoofMode(mode: RoofMode): void {
+    this.roofMode = mode;
+    this.setRoofModeFn(mode);
+    this.setUpperRoofModeFn(mode);
+    this.syncQuadCameraViews();
 
-    ctx.fillStyle = '#f8fafc';
-    ctx.font = 'bold 20px Inter, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(title, 128, 29);
+    if (!this.ghostMode && !this.quadMode && this.followMode === 'off') {
+      const active = CCTV_CAMERAS.find((c) => c.id === this.activeCameraId);
+      if (active && ['cam-02', 'cam-03', 'cam-04', 'cam-05'].includes(active.id)) {
+        const view = this.resolveCameraView(active);
+        this.camGlide = {
+          pos: new THREE.Vector3(view.x, view.y, view.z),
+          target: new THREE.Vector3(view.lx, view.ly, view.lz),
+          fov: view.fov,
+        };
+      }
+    }
+  }
 
-    const texture = new THREE.CanvasTexture(canvas);
-    const sprite = new THREE.Sprite(
-      new THREE.SpriteMaterial({ map: texture, transparent: true, depthTest: false })
-    );
-    sprite.scale.set(1.75, 0.38, 1);
-    return sprite;
+  public setHdMode(enabled: boolean): void {
+    this.hdMode = enabled;
+    const dpr = enabled ? Math.min(window.devicePixelRatio, 2) : 1;
+    this.renderer.setPixelRatio(dpr);
+    this.composer.setPixelRatio(dpr);
+    this.scene.environmentIntensity = enabled ? 0.52 : 0.25;
+    this.handleResize();
   }
 
   private updateSpeechSprite(rig: CharacterRig, text: string | null): void {
@@ -2032,51 +760,11 @@ export class OfficeScene3D {
       return;
     }
 
-    const canvas = document.createElement('canvas');
-    canvas.width = 420;
-    canvas.height = 96;
-    const ctx = canvas.getContext('2d')!;
-
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.94)';
-    ctx.strokeStyle = '#38bdf8';
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.roundRect(8, 8, 404, 72, 16);
-    ctx.fill();
-    ctx.stroke();
-
-    ctx.fillStyle = '#e0f2fe';
-    ctx.font = '600 20px Inter, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    const trimmed = text.length > 34 ? text.slice(0, 33) + '…' : text;
-    ctx.fillText(trimmed, 210, 44);
-
     const oldMap = rig.speechSprite.material.map;
     if (oldMap) oldMap.dispose();
-    rig.speechSprite.material.map = new THREE.CanvasTexture(canvas);
+    rig.speechSprite.material.map = createSpeechTexture(text);
     rig.speechSprite.material.needsUpdate = true;
     rig.speechSprite.visible = true;
-  }
-
-  private createFloorTextMesh(text: string, width: number): THREE.Mesh {
-    const canvas = document.createElement('canvas');
-    canvas.width = 512;
-    canvas.height = 64;
-    const ctx = canvas.getContext('2d')!;
-    ctx.fillStyle = 'rgba(148, 163, 184, 0.42)';
-    ctx.font = 'bold 26px monospace';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(text, 256, 32);
-
-    const texture = new THREE.CanvasTexture(canvas);
-    const mesh = new THREE.Mesh(
-      new THREE.PlaneGeometry(Math.min(width, 9), 1.1),
-      new THREE.MeshBasicMaterial({ map: texture, transparent: true })
-    );
-    mesh.rotation.x = -Math.PI / 2;
-    return mesh;
   }
 
   private renderAgentScreenTexture(
@@ -2092,88 +780,7 @@ export class OfficeScene3D {
     rig.lastScreenHash = key;
     rig.lastScreenDrawMs = nowMs;
 
-    const ctx = rig.screenCtx;
-    const isWorking =
-      rig.activity === 'working' ||
-      rig.activity === 'reviewing' ||
-      rig.activity === 'deploying';
-
-    // Background IDE / Terminal canvas
-    ctx.fillStyle = isWorking ? '#06101e' : '#090e1a';
-    ctx.fillRect(0, 0, 320, 200);
-
-    // Top OS Window Header Bar
-    ctx.fillStyle = '#0f172a';
-    ctx.fillRect(0, 0, 320, 28);
-    ctx.fillStyle = '#ef4444';
-    ctx.beginPath();
-    ctx.arc(14, 14, 4, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#f59e0b';
-    ctx.beginPath();
-    ctx.arc(26, 14, 4, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#22c55e';
-    ctx.beginPath();
-    ctx.arc(38, 14, 4, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.fillStyle = '#94a3b8';
-    ctx.font = 'bold 11px monospace';
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(`${rig.id}@avc-os`, 52, 14);
-
-    // Status Pill
-    const badgeColor = isWorking
-      ? '#22c55e'
-      : rig.activity === 'meeting'
-        ? '#f59e0b'
-        : '#38bdf8';
-    ctx.fillStyle = badgeColor;
-    ctx.fillRect(236, 6, 74, 16);
-    ctx.fillStyle = '#020617';
-    ctx.font = 'bold 10px monospace';
-    ctx.textAlign = 'center';
-    ctx.fillText(rig.activity.toUpperCase().slice(0, 8), 273, 14);
-
-    // Focus Line + Accent Rule
-    ctx.textAlign = 'left';
-    ctx.fillStyle = rig.accentColor;
-    ctx.fillRect(10, 36, 4, 24);
-    ctx.fillStyle = '#e2e8f0';
-    ctx.font = 'bold 12px monospace';
-    const focus = rig.statusNote.slice(0, 30);
-    ctx.fillText(focus, 20, 48);
-
-    // Code / Terminal Streaming Lines
-    const lines = [
-      `$ avc-agent --role=${rig.id} --live`,
-      isWorking
-        ? `> exec: ${rig.latestLog || rig.statusNote}`
-        : `~ standby: ${rig.latestLog || 'awaiting next sprint dispatch'}`,
-      isWorking
-        ? 'const pipeline = await buildAndVerify(task);'
-        : 'status: workstation synced // telemetry ok',
-      isWorking ? 'tests: [PASS] lint: [OK] docker: [READY]' : 'idle: monitor energy saver active',
-    ];
-
-    lines.forEach((line, idx) => {
-      ctx.fillStyle = idx === 1 ? '#34d399' : idx === 2 ? '#7dd3fc' : '#94a3b8';
-      ctx.font = '11px monospace';
-      ctx.fillText(line.slice(0, 38), 12, 82 + idx * 24);
-    });
-
-    // Prompt + Blinking Cursor
-    ctx.fillStyle = '#38bdf8';
-    ctx.font = 'bold 11px monospace';
-    ctx.fillText(`> ${blinkFrame === 0 ? '_' : '█'}`, 12, 178);
-
-    // Accent Glow Border
-    ctx.strokeStyle = isWorking ? rig.accentColor : '#1e293b';
-    ctx.lineWidth = 2;
-    ctx.strokeRect(1, 1, 318, 198);
-
+    drawAgentScreenCanvas(rig.screenCtx, rig, blinkFrame);
     rig.screenTexture.needsUpdate = true;
   }
 
@@ -2189,7 +796,8 @@ export class OfficeScene3D {
       rig.walkPhase = agent.walkCyclePhase;
       rig.statusNote = agent.statusNote;
       rig.hasTask = Boolean(agent.currentTaskId);
-      const lastEntry = agent.logs && agent.logs.length > 0 ? agent.logs[agent.logs.length - 1] : null;
+      const lastEntry =
+        agent.logs && agent.logs.length > 0 ? agent.logs[agent.logs.length - 1] : null;
       rig.latestLog = lastEntry ? lastEntry.message : '';
 
       const ringMat = rig.statusRing.material as THREE.MeshBasicMaterial;
@@ -2204,10 +812,19 @@ export class OfficeScene3D {
     const rig = this.rigs.get(agentId);
     if (!rig) return;
 
+    this.restoreAllAvatarVisibility();
+    this.controls.enabled = true;
     this.selectedAgentId = agentId;
     this.selectionRing.visible = true;
     this.quadMode = false;
-    this.followSelected = false;
+    this.followMode = 'off';
+    if (this.ghostMode) {
+      this.ghostMode = false;
+      this.ghostRig.root.visible = false;
+    }
+    this.controls.minDistance = 1.2;
+    this.controls.maxDistance = 46;
+    this.controls.maxPolarAngle = Math.PI * 0.46;
 
     const fwdX = Math.sin(rig.deskFacing);
     const fwdZ = Math.cos(rig.deskFacing);
@@ -2217,63 +834,159 @@ export class OfficeScene3D {
     const deskX = rig.deskPos.x + fwdX * 0.8;
     const deskZ = rig.deskPos.z + fwdZ * 0.8;
 
-    this.primaryCamera.fov = 36;
-    this.primaryCamera.position.set(
-      deskX - fwdX * 1.15 + rightX * 0.56,
-      1.64,
-      deskZ - fwdZ * 1.15 + rightZ * 0.56
-    );
-    this.controls.target.set(deskX, 0.96, deskZ);
-    this.primaryCamera.updateProjectionMatrix();
-    this.controls.update();
+    this.camGlide = {
+      pos: new THREE.Vector3(
+        deskX - fwdX * 1.15 + rightX * 0.56,
+        1.64,
+        deskZ - fwdZ * 1.15 + rightZ * 0.56
+      ),
+      target: new THREE.Vector3(deskX, 0.96, deskZ),
+      fov: 36,
+    };
   }
 
   public setCameraPreset(preset: CctvCameraPreset): void {
+    this.restoreAllAvatarVisibility();
+    this.controls.enabled = true;
     this.activeCameraId = preset.id;
     this.quadMode = false;
-    this.followSelected = false;
+    this.followMode = 'off';
     if (this.ghostMode) {
       this.ghostMode = false;
       this.ghostRig.root.visible = false;
-      this.controls.minDistance = 4;
-      this.controls.maxDistance = 46;
-      this.controls.maxPolarAngle = Math.PI * 0.46;
     }
-    this.primaryCamera.fov = preset.fov;
-    this.primaryCamera.position.set(
-      preset.position.x,
-      preset.position.y,
-      preset.position.z
-    );
-    this.controls.target.set(preset.lookAt.x, preset.lookAt.y, preset.lookAt.z);
-    this.primaryCamera.updateProjectionMatrix();
-    this.controls.update();
+    this.controls.minDistance = 4;
+    this.controls.maxDistance = 54;
+    this.controls.maxPolarAngle = Math.PI * 0.49;
+    const view = this.resolveCameraView(preset);
+    this.camGlide = {
+      pos: new THREE.Vector3(view.x, view.y, view.z),
+      target: new THREE.Vector3(view.lx, view.ly, view.lz),
+      fov: view.fov,
+    };
   }
 
   public setQuadMode(enabled: boolean): void {
     this.quadMode = enabled;
-    if (enabled && this.ghostMode) {
-      this.ghostMode = false;
-      this.ghostRig.root.visible = false;
+    if (enabled) {
+      this.restoreAllAvatarVisibility();
+      this.controls.enabled = true;
+      this.followMode = 'off';
+      if (this.ghostMode) {
+        this.ghostMode = false;
+        this.ghostRig.root.visible = false;
+      }
     }
   }
 
   public setSelectedAgent(agentId: string | null): void {
+    const changed = this.selectedAgentId !== agentId;
     this.selectedAgentId = agentId;
     this.selectionRing.visible = Boolean(agentId);
+    if (!agentId) {
+      this.setFollowMode('off');
+    } else if (changed && this.followMode !== 'off') {
+      this.setFollowMode(this.followMode);
+    }
   }
 
-  public setFollowSelected(follow: boolean): void {
-    this.followSelected = follow;
+  public setFollowMode(mode: EmployeeFollowMode): void {
+    this.followMode = mode;
+    this.restoreAllAvatarVisibility();
+
+    if (mode === 'off') {
+      if (!this.ghostMode) {
+        this.controls.enabled = true;
+        this.controls.minDistance = 4;
+        this.controls.maxDistance = 46;
+        this.controls.maxPolarAngle = Math.PI * 0.46;
+        const preset =
+          CCTV_CAMERAS.find((c) => c.id === this.activeCameraId) ?? CCTV_CAMERAS[0];
+        if (preset) {
+          this.primaryCamera.fov = preset.fov;
+          this.primaryCamera.updateProjectionMatrix();
+        }
+      }
+      return;
+    }
+
+    if (this.ghostMode) {
+      this.ghostMode = false;
+      this.ghostRig.root.visible = false;
+    }
+    this.quadMode = false;
+
+    const sel = this.selectedAgentId ? this.rigs.get(this.selectedAgentId) : null;
+    if (!sel) return;
+
+    if (mode === 'first_person') {
+      this.controls.enabled = false;
+      this.camGlide = null;
+      this.empFpYawOffset = 0;
+      this.targetEmpFpYawOffset = 0;
+      this.empFpPitch = -0.05;
+      this.targetEmpFpPitch = -0.05;
+      this.empSmoothedYaw = sel.root.rotation.y;
+      const isSeated =
+        sel.activity === 'working' ||
+        sel.activity === 'reviewing' ||
+        sel.activity === 'meeting';
+      this.empSmoothedEyeY = isSeated ? 1.24 : 1.54;
+      sel.bodyGroup.visible = false;
+      sel.labelSprite.visible = false;
+      this.primaryCamera.fov = 62;
+      this.primaryCamera.updateProjectionMatrix();
+    } else if (mode === 'chase') {
+      this.controls.enabled = true;
+      this.controls.minDistance = 1.8;
+      this.controls.maxDistance = 10;
+      this.controls.maxPolarAngle = Math.PI * 0.48;
+
+      const yaw = sel.root.rotation.y;
+      const pos = sel.root.position;
+      this.camGlide = {
+        pos: new THREE.Vector3(
+          pos.x - Math.sin(yaw) * 3.1,
+          2.25,
+          pos.z - Math.cos(yaw) * 3.1
+        ),
+        target: new THREE.Vector3(pos.x, 1.22, pos.z),
+        fov: 54,
+      };
+    } else {
+      // 'ptz'
+      this.camGlide = null;
+      this.controls.enabled = true;
+      this.controls.minDistance = 4;
+      this.controls.maxDistance = 54;
+      this.controls.maxPolarAngle = Math.PI * 0.49;
+      const preset =
+        CCTV_CAMERAS.find((c) => c.id === this.activeCameraId) ?? CCTV_CAMERAS[0];
+      if (preset) {
+        this.primaryCamera.fov = preset.fov;
+        this.primaryCamera.updateProjectionMatrix();
+      }
+    }
+  }
+
+  private isFirstPersonActive(): boolean {
+    return (
+      (this.ghostMode && !this.quadMode && this.ghostCameraMode === 'first_person') ||
+      (!this.ghostMode &&
+        !this.quadMode &&
+        this.followMode === 'first_person' &&
+        Boolean(this.selectedAgentId))
+    );
   }
 
   private handlePointerDown = (event: PointerEvent): void => {
-    const rect = this.renderer.domElement.getBoundingClientRect();
-    const relX = (event.clientX - rect.left) / rect.width;
-    const relY = (event.clientY - rect.top) / rect.height;
+    this.pointerDownPos = { x: event.clientX, y: event.clientY };
+    this.lastPointerPos = { x: event.clientX, y: event.clientY };
 
     if (this.quadMode) {
-      // Clicking a quadrant switches directly to that CCTV camera
+      const rect = this.renderer.domElement.getBoundingClientRect();
+      const relX = (event.clientX - rect.left) / rect.width;
+      const relY = (event.clientY - rect.top) / rect.height;
       const col = relX < 0.5 ? 0 : 1;
       const row = relY < 0.5 ? 0 : 1;
       const idx = row * 2 + col;
@@ -2284,6 +997,58 @@ export class OfficeScene3D {
       }
       return;
     }
+
+    if (this.isFirstPersonActive()) {
+      this.isPointerLooking = true;
+    }
+  };
+
+  private handlePointerMove = (event: PointerEvent): void => {
+    if (!this.isPointerLooking) return;
+    const dx = event.clientX - this.lastPointerPos.x;
+    const dy = event.clientY - this.lastPointerPos.y;
+    this.lastPointerPos = { x: event.clientX, y: event.clientY };
+
+    if (this.ghostMode && this.ghostCameraMode === 'first_person') {
+      this.targetFpYaw -= dx * 0.0032;
+      this.targetFpPitch = Math.max(
+        -0.58,
+        Math.min(0.58, this.targetFpPitch - dy * 0.0026)
+      );
+    } else if (!this.ghostMode && this.followMode === 'first_person') {
+      this.targetEmpFpYawOffset = Math.max(
+        -1.25,
+        Math.min(1.25, this.targetEmpFpYawOffset - dx * 0.0032)
+      );
+      this.targetEmpFpPitch = Math.max(
+        -0.55,
+        Math.min(0.48, this.targetEmpFpPitch - dy * 0.0026)
+      );
+    }
+  };
+
+  private handlePointerUp = (event: PointerEvent): void => {
+    this.isPointerLooking = false;
+    if (this.quadMode) return;
+
+    const moveDist = Math.hypot(
+      event.clientX - this.pointerDownPos.x,
+      event.clientY - this.pointerDownPos.y
+    );
+    if (moveDist > 6) return;
+
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    if (
+      event.clientX < rect.left ||
+      event.clientX > rect.right ||
+      event.clientY < rect.top ||
+      event.clientY > rect.bottom
+    ) {
+      return;
+    }
+
+    const relX = (event.clientX - rect.left) / rect.width;
+    const relY = (event.clientY - rect.top) / rect.height;
 
     this.pointer.x = relX * 2 - 1;
     this.pointer.y = -(relY * 2 - 1);
@@ -2303,6 +1068,8 @@ export class OfficeScene3D {
     const w = Math.max(1, this.container.clientWidth);
     const h = Math.max(1, this.container.clientHeight);
     this.renderer.setSize(w, h);
+    this.composer.setSize(w, h);
+    this.bloomPass.resolution.set(w, h);
     this.primaryCamera.aspect = w / h;
     this.primaryCamera.updateProjectionMatrix();
   }
@@ -2321,10 +1088,160 @@ export class OfficeScene3D {
     for (const led of this.cctvLeds) {
       led.visible = blinkOn;
     }
+    for (const led of this.beaconLeds) {
+      led.visible = blinkOn;
+    }
+    for (let i = 0; i < this.fanRotors.length; i++) {
+      this.fanRotors[i].rotation.y += dt * (4.5 + (i % 2) * 1.4);
+    }
 
-    // Smooth character interpolation & procedural limb animation
+    // 4D Atmosphere Lighting & Sky Dome Blending (Night / Sunset / Day / Auto UTC)
+    let resolvedAtmos: 'day' | 'sunset' | 'night' = 'night';
+    if (this.atmosphereMode === 'auto') {
+      const h = this.simHourUtc;
+      if (h >= 7.5 && h < 16.5) resolvedAtmos = 'day';
+      else if ((h >= 5.5 && h < 7.5) || (h >= 16.5 && h < 19.0)) resolvedAtmos = 'sunset';
+      else resolvedAtmos = 'night';
+    } else {
+      resolvedAtmos = this.atmosphereMode;
+    }
+
+    const atmosDamp = dampFactor(2.4, dt);
+    const targetSkyTop =
+      resolvedAtmos === 'day'
+        ? new THREE.Color('#1d4ed8')
+        : resolvedAtmos === 'sunset'
+          ? new THREE.Color('#1e1b4b')
+          : new THREE.Color('#02050e');
+    const targetSkyMid =
+      resolvedAtmos === 'day'
+        ? new THREE.Color('#60a5fa')
+        : resolvedAtmos === 'sunset'
+          ? new THREE.Color('#9a3412')
+          : new THREE.Color('#09162e');
+    const targetSkyBot =
+      resolvedAtmos === 'day'
+        ? new THREE.Color('#bae6fd')
+        : resolvedAtmos === 'sunset'
+          ? new THREE.Color('#f59e0b')
+          : new THREE.Color('#162b4d');
+    const targetSunCol =
+      resolvedAtmos === 'day'
+        ? new THREE.Color('#fffbeb')
+        : resolvedAtmos === 'sunset'
+          ? new THREE.Color('#fb923c')
+          : new THREE.Color('#93c5fd');
+    const targetSunDir =
+      resolvedAtmos === 'day'
+        ? new THREE.Vector3(-0.35, 0.85, 0.4).normalize()
+        : resolvedAtmos === 'sunset'
+          ? new THREE.Vector3(-0.75, 0.22, 0.55).normalize()
+          : new THREE.Vector3(-0.4, 0.55, 0.5).normalize();
+
+    this.skyUniforms.uTopColor.value.lerp(targetSkyTop, atmosDamp);
+    this.skyUniforms.uMidColor.value.lerp(targetSkyMid, atmosDamp);
+    this.skyUniforms.uBottomColor.value.lerp(targetSkyBot, atmosDamp);
+    this.skyUniforms.uSunColor.value.lerp(targetSunCol, atmosDamp);
+    this.skyUniforms.uSunDir.value.lerp(targetSunDir, atmosDamp).normalize();
+    const targetStars = resolvedAtmos === 'night' ? 1.0 : resolvedAtmos === 'sunset' ? 0.25 : 0.0;
+    this.skyUniforms.uStarIntensity.value +=
+      (targetStars - this.skyUniforms.uStarIntensity.value) * atmosDamp;
+
+    if (this.scene.fog instanceof THREE.FogExp2) {
+      const targetFogCol =
+        resolvedAtmos === 'day'
+          ? new THREE.Color('#7db4e0')
+          : resolvedAtmos === 'sunset'
+            ? new THREE.Color('#3b2232')
+            : new THREE.Color('#071022');
+      const targetFogDens =
+        resolvedAtmos === 'day' ? 0.0028 : resolvedAtmos === 'sunset' ? 0.0042 : 0.0052;
+      this.scene.fog.color.lerp(targetFogCol, atmosDamp);
+      this.scene.fog.density += (targetFogDens - this.scene.fog.density) * atmosDamp;
+    }
+
+    const targetHemiSky =
+      resolvedAtmos === 'day'
+        ? new THREE.Color('#f0f9ff')
+        : resolvedAtmos === 'sunset'
+          ? new THREE.Color('#fed7aa')
+          : new THREE.Color('#dbeafe');
+    const targetHemiInt = resolvedAtmos === 'day' ? 1.25 : resolvedAtmos === 'sunset' ? 0.92 : 0.72;
+    this.hemiLight.color.lerp(targetHemiSky, atmosDamp);
+    this.hemiLight.intensity += (targetHemiInt - this.hemiLight.intensity) * atmosDamp;
+
+    const targetKeyCol =
+      resolvedAtmos === 'day'
+        ? new THREE.Color('#fffbeb')
+        : resolvedAtmos === 'sunset'
+          ? new THREE.Color('#fdba74')
+          : new THREE.Color('#f8fafc');
+    const targetKeyInt = resolvedAtmos === 'day' ? 2.25 : resolvedAtmos === 'sunset' ? 1.95 : 1.45;
+    const targetKeyPos =
+      resolvedAtmos === 'day'
+        ? new THREE.Vector3(-14, 34, 18)
+        : resolvedAtmos === 'sunset'
+          ? new THREE.Vector3(-28, 13, 20)
+          : new THREE.Vector3(-16, 28, 18);
+    this.keyLight.color.lerp(targetKeyCol, atmosDamp);
+    this.keyLight.intensity += (targetKeyInt - this.keyLight.intensity) * atmosDamp;
+    this.keyLight.position.lerp(targetKeyPos, atmosDamp);
+
+    const targetEnvInt =
+      !this.hdMode
+        ? 0.25
+        : resolvedAtmos === 'day'
+          ? 0.85
+          : resolvedAtmos === 'sunset'
+            ? 0.68
+            : 0.52;
+    this.scene.environmentIntensity +=
+      (targetEnvInt - this.scene.environmentIntensity) * atmosDamp;
+
+    const targetBloom = resolvedAtmos === 'day' ? 0.12 : resolvedAtmos === 'sunset' ? 0.21 : 0.24;
+    this.bloomPass.strength += (targetBloom - this.bloomPass.strength) * atmosDamp;
+
+    const targetSkylineEmissive =
+      resolvedAtmos === 'day' ? 0.16 : resolvedAtmos === 'sunset' ? 0.68 : 0.95;
+    for (const mat of this.skylineMaterials) {
+      mat.emissiveIntensity += (targetSkylineEmissive - mat.emissiveIntensity) * atmosDamp;
+    }
+    const targetGround =
+      resolvedAtmos === 'day'
+        ? new THREE.Color('#1e293b')
+        : resolvedAtmos === 'sunset'
+          ? new THREE.Color('#181929')
+          : new THREE.Color('#09101d');
+    this.groundMaterial.color.lerp(targetGround, atmosDamp);
+
+    // Helicopter Event Hover Patrol when any AI agent is deploying
+    let anyDeploying = false;
     for (const rig of this.rigs.values()) {
-      // Refresh selected / active virtual laptop screen animation smoothly
+      if (rig.activity === 'deploying') {
+        anyDeploying = true;
+        break;
+      }
+    }
+    const targetLift = anyDeploying ? 1.45 : 0;
+    this.heliHoverLift += (targetLift - this.heliHoverLift) * dampFactor(1.8, dt);
+    const heliSpeedScale = 1 + this.heliHoverLift * 5.5;
+    this.heliMainRotor.rotation.y += dt * (1.6 * heliSpeedScale);
+    this.heliTailRotor.rotation.x += dt * (5.2 * heliSpeedScale);
+    this.heliGroup.position.y =
+      4.1 +
+      this.heliHoverLift +
+      (this.heliHoverLift > 0.1 ? Math.sin(now * 0.0022) * 0.16 : 0);
+    this.heliGroup.rotation.y =
+      0.48 + (this.heliHoverLift > 0.1 ? Math.sin(now * 0.0009) * 0.18 : 0);
+
+    this.holoGlobe.rotation.y += dt * 0.75;
+    this.windsock.rotation.y = Math.sin(now * 0.0018) * 0.28 + 0.35;
+    for (const ring of this.hologramRings) {
+      ring.scale.setScalar(1 + Math.sin(now * 0.003) * 0.06);
+    }
+
+    // Smooth character interpolation, Rooftop Sky Garden breaks & limb animation
+    for (const rig of this.rigs.values()) {
       if (
         rig.id === this.selectedAgentId ||
         rig.activity === 'working' ||
@@ -2333,31 +1250,113 @@ export class OfficeScene3D {
         this.renderAgentScreenTexture(rig, now);
       }
 
-      // Compute visual target (if standing idle right at desk chair, step cleanly beside chair instead of clipping seat)
-      const distDesk = Math.hypot(
-        rig.targetPos.x - rig.deskPos.x,
-        rig.targetPos.z - rig.deskPos.z
-      );
-      const isAtBoardSeat = BOARDROOM_SEATS.some(
-        (s) => Math.hypot(rig.targetPos.x - s.x, rig.targetPos.z - s.z) < 0.45
-      );
-      const isSeatedPose =
-        rig.activity === 'working' ||
-        rig.activity === 'reviewing' ||
-        (rig.activity === 'meeting' && isAtBoardSeat);
-
-      let desiredX = rig.targetPos.x;
-      let desiredZ = rig.targetPos.z;
-      if (rig.activity === 'idle' && distDesk < 0.35) {
-        const rightX = Math.cos(rig.deskFacing);
-        const rightZ = -Math.sin(rig.deskFacing);
-        desiredX -= rightX * 0.48;
-        desiredZ -= rightZ * 0.48;
+      let rb = this.rooftopBreakStates.get(rig.id);
+      if (!rb) {
+        const spotIdx = Math.abs(rig.id.charCodeAt(0) + rig.id.length) % ROOFTOP_BREAK_SPOTS.length;
+        rb = { phase: 'ground', spotIndex: spotIdx, walkPhase: 0 };
+        this.rooftopBreakStates.set(rig.id, rb);
       }
 
-      rig.root.position.lerp(new THREE.Vector3(desiredX, 0, desiredZ), Math.min(1, dt * 12));
+      const eligibleForRoof = ROOFTOP_BREAK_ELIGIBLE.has(rig.id);
+      if (rig.activity === 'break' && eligibleForRoof && rb.phase === 'ground') {
+        rb.phase = 'to_lift';
+      } else if (
+        rig.activity !== 'break' &&
+        (rb.phase === 'to_terrace' || rb.phase === 'at_terrace' || rb.phase === 'riding_up')
+      ) {
+        rb.phase = 'to_lift_down';
+      } else if (rig.activity !== 'break' && rb.phase === 'to_lift') {
+        rb.phase = 'ground';
+      }
 
-      // Shortest angle interpolation
+      let visualWalkOverride = false;
+      if (rb.phase !== 'ground') {
+        const curPos = rig.root.position;
+        const moveToward = (tx: number, ty: number, tz: number, speed: number): boolean => {
+          const dx = tx - curPos.x;
+          const dz = tz - curPos.z;
+          const distXZ = Math.hypot(dx, dz);
+          const dy = ty - curPos.y;
+          if (distXZ > 0.05) {
+            rig.targetRotY = Math.atan2(dx, dz);
+            const step = Math.min(distXZ, speed * dt);
+            curPos.x += (dx / distXZ) * step;
+            curPos.z += (dz / distXZ) * step;
+            rb!.walkPhase += dt * 9;
+            visualWalkOverride = true;
+          }
+          if (Math.abs(dy) > 0.02) {
+            const stepY = Math.min(Math.abs(dy), 1.9 * dt) * Math.sign(dy);
+            curPos.y += stepY;
+          }
+          return distXZ <= 0.1 && Math.abs(dy) <= 0.05;
+        };
+
+        if (rb.phase === 'to_lift') {
+          if (moveToward(ELEVATOR_BOUNDS.cx, 0, ELEVATOR_BOUNDS.cz, 2.7)) {
+            rb.phase = 'riding_up';
+          }
+        } else if (rb.phase === 'riding_up') {
+          rig.targetRotY = 0;
+          if (moveToward(ELEVATOR_BOUNDS.cx, ROOFTOP_FLOOR_Y, ELEVATOR_BOUNDS.cz, 1.5)) {
+            rb.phase = 'to_terrace';
+          }
+        } else if (rb.phase === 'to_terrace') {
+          const spot = ROOFTOP_BREAK_SPOTS[rb.spotIndex];
+          const waypointX = curPos.x < 7.6 ? 7.8 : spot.x;
+          const waypointZ = curPos.z < 2.2 ? 2.4 : spot.z;
+          if (
+            curPos.x < 7.6 || curPos.z < 2.2
+              ? moveToward(waypointX, ROOFTOP_FLOOR_Y, waypointZ, 2.4)
+              : moveToward(spot.x, ROOFTOP_FLOOR_Y, spot.z, 2.4)
+          ) {
+            rb.phase = 'at_terrace';
+          }
+        } else if (rb.phase === 'at_terrace') {
+          const spot = ROOFTOP_BREAK_SPOTS[rb.spotIndex];
+          rig.targetRotY = spot.rotY;
+          curPos.y = ROOFTOP_FLOOR_Y;
+        } else if (rb.phase === 'to_lift_down') {
+          if (
+            curPos.x > 6.8 || curPos.z > 2.2
+              ? moveToward(5.65, ROOFTOP_FLOOR_Y, 1.8, 2.6)
+              : moveToward(ELEVATOR_BOUNDS.cx, ROOFTOP_FLOOR_Y, ELEVATOR_BOUNDS.cz, 2.6)
+          ) {
+            rb.phase = 'riding_down';
+          }
+        } else if (rb.phase === 'riding_down') {
+          rig.targetRotY = 0;
+          if (moveToward(ELEVATOR_BOUNDS.cx, 0, ELEVATOR_BOUNDS.cz, 1.5)) {
+            rb.phase = 'ground';
+          }
+        }
+      } else {
+        const distDesk = Math.hypot(
+          rig.targetPos.x - rig.deskPos.x,
+          rig.targetPos.z - rig.deskPos.z
+        );
+        let desiredX = rig.targetPos.x;
+        let desiredZ = rig.targetPos.z;
+        if (rig.activity === 'idle' && distDesk < 0.35) {
+          const rightX = Math.cos(rig.deskFacing);
+          const rightZ = -Math.sin(rig.deskFacing);
+          desiredX -= rightX * 0.48;
+          desiredZ -= rightZ * 0.48;
+        }
+        rig.root.position.lerp(new THREE.Vector3(desiredX, 0, desiredZ), Math.min(1, dt * 12));
+      }
+
+      const isAtBoardSeat =
+        rb.phase === 'ground' &&
+        BOARDROOM_SEATS.some(
+          (s) => Math.hypot(rig.targetPos.x - s.x, rig.targetPos.z - s.z) < 0.45
+        );
+      const isSeatedPose =
+        rb.phase === 'ground' &&
+        (rig.activity === 'working' ||
+          rig.activity === 'reviewing' ||
+          (rig.activity === 'meeting' && isAtBoardSeat));
+
       let diff = rig.targetRotY - rig.root.rotation.y;
       while (diff > Math.PI) diff -= Math.PI * 2;
       while (diff < -Math.PI) diff += Math.PI * 2;
@@ -2365,80 +1364,217 @@ export class OfficeScene3D {
 
       rig.coffeeCup.visible = rig.activity === 'break';
 
-      if (rig.activity === 'walking') {
-        const swing = Math.sin(rig.walkPhase) * 0.56;
+      // Natural desynchronized blinking, breathing, gaze saccades & 6D micro-expressions
+      const tSec = now * 0.001 + rig.animSeed;
+      const blinkCycle = tSec % 4.3;
+      const blinkAmt =
+        blinkCycle > 4.12 ? Math.sin(((blinkCycle - 4.12) / 0.18) * Math.PI) : 0;
+      const lidScaleY = 0.22 + blinkAmt * 0.85;
+      rig.leftEyelid.scale.y = lidScaleY;
+      rig.rightEyelid.scale.y = lidScaleY;
+      const breath = Math.sin(tSec * 2.1);
+      const isTalking = rig.speechSprite.visible;
+
+      // Expressive lip-sync jaw articulation when talking
+      const lipOpen = isTalking
+        ? Math.max(0, Math.sin(tSec * 16.5) * 0.55 + Math.sin(tSec * 23.0) * 0.45)
+        : 0;
+      rig.mouthJaw.position.y = -0.058 - lipOpen * 0.0065;
+      rig.mouthJaw.rotation.x = lipOpen * 0.18;
+
+      // Saccadic eye gaze tracking & eyebrow expression
+      const gazeStep = Math.floor(tSec * 1.45);
+      const gazeX =
+        Math.sin(gazeStep * 2.31) * (rig.activity === 'working' ? 0.0042 : 0.003);
+      const gazeY =
+        Math.cos(gazeStep * 1.73) * (rig.activity === 'working' ? 0.0018 : 0.0022);
+      rig.leftIris.position.x = -0.042 + gazeX;
+      rig.rightIris.position.x = 0.042 + gazeX;
+      rig.leftIris.position.y = 0.018 + gazeY;
+      rig.rightIris.position.y = 0.018 + gazeY;
+
+      const browOffset = isTalking
+        ? 0.0028 + Math.sin(tSec * 3.8) * 0.0015
+        : rig.activity === 'working' || rig.activity === 'reviewing'
+          ? -0.0015
+          : breath * 0.0008;
+      rig.leftBrow.position.y = 0.048 + browOffset;
+      rig.rightBrow.position.y = 0.048 + browOffset;
+
+      if (rig.activity === 'walking' || visualWalkOverride) {
+        const wp = visualWalkOverride ? rb.walkPhase : rig.walkPhase;
+        const swing = Math.sin(wp) * 0.56;
         rig.leftLeg.rotation.x = swing;
         rig.rightLeg.rotation.x = -swing;
-        rig.leftKnee.rotation.x = Math.max(0, -Math.cos(rig.walkPhase) * 0.55);
-        rig.rightKnee.rotation.x = Math.max(0, Math.cos(rig.walkPhase) * 0.55);
+        rig.leftKnee.rotation.x = Math.max(0, -Math.cos(wp) * 0.55);
+        rig.rightKnee.rotation.x = Math.max(0, Math.cos(wp) * 0.55);
+        rig.leftAnkle.rotation.x = Math.cos(wp) * 0.24;
+        rig.rightAnkle.rotation.x = -Math.cos(wp) * 0.24;
 
         rig.leftArm.rotation.x = -swing * 0.65;
         rig.rightArm.rotation.x = swing * 0.65;
-        rig.leftElbow.rotation.x = -0.28;
-        rig.rightElbow.rotation.x = -0.28;
+        rig.leftElbow.rotation.x = -0.28 + Math.sin(wp) * 0.08;
+        rig.rightElbow.rotation.x = -0.28 - Math.sin(wp) * 0.08;
+        rig.leftWrist.rotation.x = Math.sin(wp) * 0.1;
+        rig.rightWrist.rotation.x = -Math.sin(wp) * 0.1;
+        rig.leftWrist.rotation.z = 0.06;
+        rig.rightWrist.rotation.z = -0.06;
 
-        rig.torsoGroup.rotation.y = Math.sin(rig.walkPhase) * 0.08;
+        rig.waistPivot.rotation.y = Math.sin(wp) * 0.07;
+        rig.waistPivot.rotation.z = Math.cos(wp) * 0.035;
+        rig.leftClavicle.rotation.y = -Math.sin(wp) * 0.06;
+        rig.rightClavicle.rotation.y = -Math.sin(wp) * 0.06;
+        rig.leftClavicle.rotation.z = 0;
+        rig.rightClavicle.rotation.z = 0;
+
+        rig.torsoGroup.rotation.y = Math.sin(wp) * 0.06;
         rig.torsoGroup.rotation.x = 0.05;
-        rig.headGroup.rotation.y = -rig.torsoGroup.rotation.y * 0.6;
-        rig.bodyGroup.position.y = Math.abs(Math.cos(rig.walkPhase)) * 0.045;
+        rig.neckPivot.rotation.y = -rig.torsoGroup.rotation.y * 0.45;
+        rig.headGroup.rotation.y = -rig.waistPivot.rotation.y * 0.45;
+        rig.headGroup.rotation.x = Math.abs(Math.cos(wp)) * 0.03;
+        rig.headGroup.rotation.z = -rig.waistPivot.rotation.z * 0.5;
+        rig.hairFlowPivot.rotation.x = 0.08 + Math.abs(Math.cos(wp)) * 0.09;
+        rig.hairFlowPivot.rotation.z = Math.sin(wp) * 0.06;
+        rig.bodyGroup.position.y = Math.abs(Math.cos(wp)) * 0.045;
       } else if (isSeatedPose) {
-        // Seated ergonomic posture (typing at laptop or discussing in boardroom chair)
         rig.leftLeg.rotation.x = -1.32;
         rig.rightLeg.rotation.x = -1.32;
         rig.leftKnee.rotation.x = 1.32;
         rig.rightKnee.rotation.x = 1.32;
+        rig.leftAnkle.rotation.x = 0.04;
+        rig.rightAnkle.rotation.x = 0.04;
+        rig.waistPivot.rotation.z = 0;
 
         if (rig.activity === 'meeting') {
           rig.leftArm.rotation.x = -0.28;
-          rig.rightArm.rotation.x = -0.42;
+          rig.rightArm.rotation.x = isTalking ? -0.52 : -0.42;
           rig.leftElbow.rotation.x = -0.55;
-          rig.rightElbow.rotation.x = -0.65 + Math.sin(now * 0.004) * 0.16;
-          rig.torsoGroup.rotation.x = 0.02;
-          rig.headGroup.rotation.y = Math.sin(now * 0.0018) * 0.22;
+          rig.rightElbow.rotation.x =
+            -0.65 + Math.sin(tSec * (isTalking ? 5.8 : 3.2)) * (isTalking ? 0.24 : 0.12);
+          rig.leftWrist.rotation.x = 0.08;
+          rig.rightWrist.rotation.x = isTalking ? Math.sin(tSec * 6.4) * 0.22 : 0.05;
+          rig.leftWrist.rotation.z = 0;
+          rig.rightWrist.rotation.z = isTalking ? Math.cos(tSec * 4.5) * 0.14 : 0;
+
+          rig.waistPivot.rotation.y = Math.sin(tSec * 0.8) * 0.04;
+          rig.leftClavicle.rotation.z = -breath * 0.02;
+          rig.rightClavicle.rotation.z = breath * 0.02 + (isTalking ? 0.03 : 0);
+          rig.leftClavicle.rotation.y = 0;
+          rig.rightClavicle.rotation.y = 0;
+
+          rig.torsoGroup.rotation.x = 0.02 + breath * 0.015;
+          rig.neckPivot.rotation.y = Math.sin(tSec * 0.9) * 0.08;
+          rig.headGroup.rotation.y = Math.sin(tSec * 1.4) * 0.18;
+          rig.headGroup.rotation.x = isTalking ? Math.sin(tSec * 4.2) * 0.06 : 0;
+          rig.headGroup.rotation.z = Math.sin(tSec * 1.1) * 0.03;
         } else {
+          // Natural asynchronous typing cadence + wrist keystrokes + dual-monitor glance
+          const typeBurst = Math.max(0.25, 0.7 + 0.3 * Math.sin(tSec * 1.1));
           rig.leftArm.rotation.x = -0.38;
           rig.rightArm.rotation.x = -0.38;
-          rig.leftElbow.rotation.x = -0.94 + Math.sin(now * 0.015) * 0.07;
-          rig.rightElbow.rotation.x = -0.94 + Math.cos(now * 0.015) * 0.07;
-          rig.torsoGroup.rotation.x = 0.06;
-          rig.headGroup.rotation.y = Math.sin(now * 0.0014) * 0.14;
+          rig.leftElbow.rotation.x = -0.94 + Math.sin(tSec * 14.5) * 0.055 * typeBurst;
+          rig.rightElbow.rotation.x = -0.94 + Math.cos(tSec * 15.3) * 0.055 * typeBurst;
+          rig.leftWrist.rotation.x = Math.sin(tSec * 18.2) * 0.14 * typeBurst;
+          rig.rightWrist.rotation.x = Math.cos(tSec * 17.4) * 0.14 * typeBurst;
+          rig.leftWrist.rotation.z = Math.sin(tSec * 3.1) * 0.05;
+          rig.rightWrist.rotation.z = Math.cos(tSec * 2.6) * 0.08;
+
+          rig.waistPivot.rotation.y = Math.sin(tSec * 0.55) * 0.03;
+          rig.leftClavicle.rotation.z = -0.025 - breath * 0.018;
+          rig.rightClavicle.rotation.z = 0.025 + breath * 0.018;
+          rig.leftClavicle.rotation.y = 0.04;
+          rig.rightClavicle.rotation.y = -0.04;
+
+          rig.torsoGroup.rotation.x = 0.055 + breath * 0.012;
+          rig.neckPivot.rotation.y = Math.sin(tSec * 0.7) * 0.07;
+          rig.headGroup.rotation.y =
+            Math.sin(tSec * 0.9) * 0.14 + Math.sin(tSec * 2.3) * 0.04;
+          rig.headGroup.rotation.x = 0.08 + Math.sin(tSec * 1.3) * 0.03;
+          rig.headGroup.rotation.z = Math.sin(tSec * 0.8) * 0.025;
         }
+        rig.hairFlowPivot.rotation.x = breath * 0.015;
+        rig.hairFlowPivot.rotation.z = 0;
         rig.torsoGroup.rotation.y = 0;
-        rig.bodyGroup.position.y = -0.26;
+        rig.bodyGroup.position.y = -0.255;
       } else if (rig.activity === 'break') {
         rig.leftLeg.rotation.x = 0;
         rig.rightLeg.rotation.x = 0;
         rig.leftKnee.rotation.x = 0;
         rig.rightKnee.rotation.x = 0;
+        rig.leftAnkle.rotation.x = 0;
+        rig.rightAnkle.rotation.x = 0;
         rig.leftArm.rotation.x = 0.05;
         rig.leftElbow.rotation.x = -0.15;
-        rig.rightArm.rotation.x = -0.45;
-        rig.rightElbow.rotation.x = -0.85 + Math.sin(now * 0.0025) * 0.08;
-        rig.torsoGroup.rotation.y = Math.sin(now * 0.0015) * 0.06;
-        rig.torsoGroup.rotation.x = 0;
-        rig.headGroup.rotation.y = Math.sin(now * 0.002) * 0.12;
-        rig.bodyGroup.position.y = Math.sin(now * 0.003) * 0.012;
+        rig.leftWrist.rotation.x = 0.06;
+        rig.leftWrist.rotation.z = 0;
+
+        // Subtle coffee cup sip gesture
+        const sipWave = Math.max(0, Math.sin(tSec * 0.9));
+        rig.rightArm.rotation.x = -0.45 - sipWave * 0.18;
+        rig.rightElbow.rotation.x = -0.85 - sipWave * 0.25 + Math.sin(tSec * 2.4) * 0.06;
+        rig.rightWrist.rotation.x = sipWave * 0.24;
+        rig.rightWrist.rotation.z = 0;
+
+        rig.waistPivot.rotation.y = Math.sin(tSec * 0.9) * 0.04;
+        rig.waistPivot.rotation.z = Math.sin(tSec * 0.6) * 0.018;
+        rig.leftClavicle.rotation.z = -breath * 0.02;
+        rig.rightClavicle.rotation.z = breath * 0.02;
+        rig.leftClavicle.rotation.y = 0;
+        rig.rightClavicle.rotation.y = 0;
+
+        rig.torsoGroup.rotation.y = Math.sin(tSec * 1.2) * 0.05;
+        rig.torsoGroup.rotation.x = breath * 0.012;
+        rig.neckPivot.rotation.y = Math.sin(tSec * 1.1) * 0.06;
+        rig.headGroup.rotation.y = Math.sin(tSec * 1.6) * 0.12;
+        rig.headGroup.rotation.x = Math.sin(tSec * 2.4) * 0.04 - sipWave * 0.06;
+        rig.headGroup.rotation.z = Math.sin(tSec * 0.7) * 0.025;
+        rig.hairFlowPivot.rotation.x = breath * 0.02;
+        rig.hairFlowPivot.rotation.z = 0;
+        rig.bodyGroup.position.y = breath * 0.01;
       } else {
-        // Standing beside desk / standing huddle / deploying at server rack
         rig.leftLeg.rotation.x = 0;
         rig.rightLeg.rotation.x = 0;
         rig.leftKnee.rotation.x = 0;
         rig.rightKnee.rotation.x = 0;
-        rig.leftArm.rotation.x = Math.sin(now * 0.002) * 0.05;
-        rig.rightArm.rotation.x = -Math.sin(now * 0.002) * 0.05;
+        rig.leftAnkle.rotation.x = 0;
+        rig.rightAnkle.rotation.x = 0;
+
+        rig.leftArm.rotation.x = Math.sin(tSec * 1.6) * 0.04;
+        rig.rightArm.rotation.x = isTalking
+          ? -0.35 + Math.sin(tSec * 4.5) * 0.12
+          : -Math.sin(tSec * 1.6) * 0.04;
         rig.leftElbow.rotation.x = -0.14;
         rig.rightElbow.rotation.x =
           rig.activity === 'deploying'
-            ? -0.45 + Math.sin(now * 0.006) * 0.1
-            : -0.14;
-        rig.torsoGroup.rotation.y = Math.sin(now * 0.0012) * 0.05;
-        rig.torsoGroup.rotation.x = 0;
-        rig.headGroup.rotation.y = Math.sin(now * 0.0015) * 0.14;
-        rig.bodyGroup.position.y = Math.sin(now * 0.003) * 0.015;
+            ? -0.45 + Math.sin(tSec * 5.2) * 0.1
+            : isTalking
+              ? -0.62 + Math.sin(tSec * 5.8) * 0.18
+              : -0.14;
+        rig.leftWrist.rotation.x = Math.sin(tSec * 1.3) * 0.05;
+        rig.rightWrist.rotation.x = isTalking ? Math.sin(tSec * 7.2) * 0.22 : -Math.sin(tSec * 1.3) * 0.05;
+        rig.leftWrist.rotation.z = 0;
+        rig.rightWrist.rotation.z = isTalking ? Math.cos(tSec * 5.0) * 0.15 : 0;
+
+        rig.waistPivot.rotation.y = Math.sin(tSec * 0.8) * 0.035;
+        rig.waistPivot.rotation.z = Math.sin(tSec * 0.5) * 0.015;
+        rig.leftClavicle.rotation.z = -breath * 0.022;
+        rig.rightClavicle.rotation.z = breath * 0.022;
+        rig.leftClavicle.rotation.y = 0;
+        rig.rightClavicle.rotation.y = 0;
+
+        rig.torsoGroup.rotation.y = Math.sin(tSec * 1.1) * 0.04;
+        rig.torsoGroup.rotation.x = breath * 0.012;
+        rig.neckPivot.rotation.y = Math.sin(tSec * 0.9) * 0.05;
+        rig.headGroup.rotation.y = Math.sin(tSec * 1.3) * 0.14;
+        rig.headGroup.rotation.x = isTalking ? Math.sin(tSec * 4.0) * 0.05 : 0;
+        rig.headGroup.rotation.z = Math.sin(tSec * 0.75) * 0.025;
+        rig.hairFlowPivot.rotation.x = breath * 0.015;
+        rig.hairFlowPivot.rotation.z = 0;
+        rig.bodyGroup.position.y = breath * 0.01;
       }
     }
 
-    // GTA-style Ghost Observer Roam Mode update
+    // Ghost Observer Roam Mode update (3rd-Person Chase / 1st-Person POV / Free Orbit)
     if (this.ghostMode && !this.quadMode) {
       const fwd =
         (this.pressedKeys.has('KeyW') ||
@@ -2468,12 +1604,103 @@ export class OfficeScene3D {
         this.ghostVirtualInput.sprint;
 
       const gr = this.ghostRig;
-      if (fwd !== 0 || strafe !== 0) {
+      const gx = gr.root.position.x;
+      const gy = gr.root.position.y;
+      const gz = gr.root.position.z;
+
+      // Elevator proximity & floor-selection vertical ride logic
+      const inElevatorCabXZ =
+        Math.abs(gx - ELEVATOR_BOUNDS.cx) < 0.56 &&
+        Math.abs(gz - ELEVATOR_BOUNDS.cz) < 0.6;
+      const nearElevator =
+        Math.hypot(gx - ELEVATOR_BOUNDS.cx, gz - (ELEVATOR_BOUNDS.cz + 0.7)) < 2.2 &&
+        Math.abs(this.elevatorY - gy) < 0.6;
+
+      if (!inElevatorCabXZ) {
+        this.justExitedElevator = false;
+        this.elevatorDwellMs = 0;
+      }
+
+      // Animate Elevator Doors & Cab Position
+      const targetDoorOpen = this.ghostRidingElevator
+        ? 0
+        : nearElevator || inElevatorCabXZ
+          ? 1
+          : 0.35;
+      this.elevatorDoorOpen +=
+        (targetDoorOpen - this.elevatorDoorOpen) * dampFactor(8, dt);
+      const doorSlide = this.elevatorDoorOpen * 0.32;
+      this.cabDoorLeft.position.x = -ELEVATOR_BOUNDS.halfW * 0.44 - doorSlide;
+      this.cabDoorRight.position.x = ELEVATOR_BOUNDS.halfW * 0.44 + doorSlide;
+
+      const ledMat = this.cabFloorLed.material as THREE.MeshBasicMaterial;
+      if (this.ghostRidingElevator) {
+        ledMat.color.setHex(0xf59e0b);
+        if (this.elevatorDoorOpen < 0.12) {
+          const prevElevY = this.elevatorY;
+          const dir = Math.sign(this.elevatorTargetY - this.elevatorY);
+          const distRem = Math.abs(this.elevatorTargetY - this.elevatorY);
+          const stepY = Math.min(distRem, Math.max(0.45, Math.min(2.4, distRem * 2.5)) * dt);
+          this.elevatorY += dir * stepY;
+
+          const dy = this.elevatorY - prevElevY;
+          gr.root.position.y = this.elevatorY;
+          if (this.ghostCameraMode !== 'first_person' && !this.camGlide) {
+            this.primaryCamera.position.y += dy;
+            this.controls.target.y += dy;
+          }
+
+          this.syncGhostFloorNotifications(this.elevatorY, true);
+
+          if (Math.abs(this.elevatorTargetY - this.elevatorY) < 0.015) {
+            const snapDy = this.elevatorTargetY - this.elevatorY;
+            this.elevatorY = this.elevatorTargetY;
+            gr.root.position.y = this.elevatorY;
+            if (this.ghostCameraMode !== 'first_person' && !this.camGlide) {
+              this.primaryCamera.position.y += snapDy;
+              this.controls.target.y += snapDy;
+            }
+            this.ghostRidingElevator = false;
+            this.justExitedElevator = true;
+            this.elevatorDwellMs = 0;
+            this.spatialAudio.playElevatorChime();
+
+            const zone = this.detectGhostZone(gx, gz, this.elevatorY);
+            if (zone !== this.lastGhostZone) {
+              this.lastGhostZone = zone;
+              this.onGhostZoneChangeCallback?.(zone);
+            }
+            this.syncGhostFloorNotifications(this.elevatorY, false, true);
+          }
+        }
+      } else {
+        ledMat.color.setHex(0x22c55e);
+        // Summon elevator smoothly if Ghost approaches elevator from a different floor
+        if (nearElevator && Math.abs(this.elevatorY - gy) > 0.5) {
+          const callTarget = FLOOR_ELEVATIONS[this.getNearestFloorNumber(gy) - 1];
+          this.elevatorY += (callTarget - this.elevatorY) * dampFactor(3.5, dt);
+        }
+      }
+      this.cabGroup.position.y = this.elevatorY + 0.02;
+
+      const isInputMoving = !this.ghostRidingElevator && (fwd !== 0 || strafe !== 0);
+      if (isInputMoving) {
+        this.camGlide = null;
+      }
+
+      // Smooth velocity inertia so start/stop walking never jerks the camera
+      let targetVx = 0;
+      let targetVz = 0;
+      if (isInputMoving) {
         const camDir = new THREE.Vector3();
-        camDir.subVectors(this.controls.target, this.primaryCamera.position);
-        camDir.y = 0;
-        if (camDir.lengthSq() < 0.0001) camDir.set(0, 0, -1);
-        camDir.normalize();
+        if (this.ghostCameraMode === 'first_person') {
+          camDir.set(Math.sin(this.fpYaw), 0, Math.cos(this.fpYaw));
+        } else {
+          camDir.subVectors(this.controls.target, this.primaryCamera.position);
+          camDir.y = 0;
+          if (camDir.lengthSq() < 0.0001) camDir.set(0, 0, -1);
+          camDir.normalize();
+        }
 
         const camRight = new THREE.Vector3(-camDir.z, 0, camDir.x);
         const moveVec = new THREE.Vector3()
@@ -2481,80 +1708,329 @@ export class OfficeScene3D {
           .addScaledVector(camRight, strafe)
           .normalize();
 
-        const speed = sprinting ? 6.4 : 3.6;
+        const speed = sprinting ? 5.6 : 3.2;
+        targetVx = moveVec.x * speed;
+        targetVz = moveVec.z * speed;
+
+        gr.targetRotY =
+          this.ghostCameraMode === 'first_person'
+            ? this.targetFpYaw
+            : Math.atan2(moveVec.x, moveVec.z);
+      } else if (this.ghostCameraMode === 'first_person') {
+        gr.targetRotY = this.targetFpYaw;
+      }
+
+      const velDamp = dampFactor(9.5, dt);
+      this.ghostVelX += (targetVx - this.ghostVelX) * velDamp;
+      this.ghostVelZ += (targetVz - this.ghostVelZ) * velDamp;
+      const actualSpeed = Math.hypot(this.ghostVelX, this.ghostVelZ);
+      const isActuallyMoving = !this.ghostRidingElevator && actualSpeed > 0.08;
+
+      if (isActuallyMoving) {
         const prevX = gr.root.position.x;
+        const prevY = gr.root.position.y;
         const prevZ = gr.root.position.z;
-        const nextX = Math.max(
+        const candX = Math.max(
           OFFICE_BOUNDS.minX + 0.7,
-          Math.min(OFFICE_BOUNDS.maxX - 0.7, prevX + moveVec.x * speed * dt)
+          Math.min(OFFICE_BOUNDS.maxX - 0.7, prevX + this.ghostVelX * dt)
         );
-        const nextZ = Math.max(
+        const maxZAllow =
+          prevY < 1.0 && Math.abs(candX) < 1.75
+            ? OFFICE_BOUNDS.maxZ + 1.25
+            : OFFICE_BOUNDS.maxZ - 0.7;
+        const candZ = Math.max(
           OFFICE_BOUNDS.minZ + 0.7,
-          Math.min(OFFICE_BOUNDS.maxZ - 0.7, prevZ + moveVec.z * speed * dt)
+          Math.min(maxZAllow, prevZ + this.ghostVelZ * dt)
         );
 
+        const canWalkPoint = (tx: number, tz: number): { ok: boolean; y: number } => {
+          if (prevY >= 2.9) {
+            // Prevent falling into Boardroom Skylight Atrium on Rooftop
+            if (tx >= -3.95 && tx <= 6.55 && tz >= -12.65 && tz <= -2.35) {
+              return { ok: false, y: prevY };
+            }
+          }
+          const stair = resolveStaircaseElevation(tx, tz, prevY);
+          return { ok: stair.allowed, y: stair.y };
+        };
+
+        let nextX = prevX;
+        let nextZ = prevZ;
+        let targetY = prevY;
+        const fullCheck = canWalkPoint(candX, candZ);
+        if (fullCheck.ok) {
+          nextX = candX;
+          nextZ = candZ;
+          targetY = fullCheck.y;
+        } else {
+          const slideX = canWalkPoint(candX, prevZ);
+          if (slideX.ok) {
+            nextX = candX;
+            targetY = slideX.y;
+          } else {
+            const slideZ = canWalkPoint(prevX, candZ);
+            if (slideZ.ok) {
+              nextZ = candZ;
+              targetY = slideZ.y;
+            }
+          }
+        }
+
+        const nextY = prevY + (targetY - prevY) * dampFactor(18, dt);
         const dx = nextX - prevX;
+        const dy = nextY - prevY;
         const dz = nextZ - prevZ;
-        gr.root.position.set(nextX, 0, nextZ);
-        this.primaryCamera.position.x += dx;
-        this.primaryCamera.position.z += dz;
-        this.controls.target.x += dx;
-        this.controls.target.z += dz;
+        gr.root.position.set(nextX, nextY, nextZ);
 
-        gr.targetRotY = Math.atan2(moveVec.x, moveVec.z);
-        gr.walkPhase += dt * (sprinting ? 13 : 9);
+        if (this.ghostCameraMode !== 'first_person' && !this.camGlide) {
+          this.primaryCamera.position.x += dx;
+          this.primaryCamera.position.y += dy;
+          this.primaryCamera.position.z += dz;
+          this.controls.target.x += dx;
+          this.controls.target.y += dy;
+          this.controls.target.z += dz;
+        }
 
-        const swing = Math.sin(gr.walkPhase) * 0.56;
+        gr.walkPhase += dt * Math.max(4, actualSpeed * 2.2);
+
+        const swing = Math.sin(gr.walkPhase) * 0.52;
         gr.leftLeg.rotation.x = swing;
         gr.rightLeg.rotation.x = -swing;
-        gr.leftKnee.rotation.x = Math.max(0, -Math.cos(gr.walkPhase) * 0.52);
-        gr.rightKnee.rotation.x = Math.max(0, Math.cos(gr.walkPhase) * 0.52);
-        gr.leftArm.rotation.x = -swing * 0.65;
-        gr.rightArm.rotation.x = swing * 0.65;
+        gr.leftKnee.rotation.x = Math.max(0, -Math.cos(gr.walkPhase) * 0.48);
+        gr.rightKnee.rotation.x = Math.max(0, Math.cos(gr.walkPhase) * 0.48);
+        gr.leftArm.rotation.x = -swing * 0.6;
+        gr.rightArm.rotation.x = swing * 0.6;
         gr.leftElbow.rotation.x = -0.3;
         gr.rightElbow.rotation.x = -0.3;
-        gr.bodyGroup.position.y = 0.06 + Math.abs(Math.cos(gr.walkPhase)) * 0.04;
+        gr.bodyGroup.position.y = 0.06 + Math.abs(Math.cos(gr.walkPhase)) * 0.035;
 
-        const zone = this.detectGhostZone(nextX, nextZ);
+        const zone = this.detectGhostZone(nextX, nextZ, nextY);
         if (zone !== this.lastGhostZone) {
           this.lastGhostZone = zone;
           this.onGhostZoneChangeCallback?.(zone);
         }
+        this.syncGhostFloorNotifications(nextY, false);
       } else {
-        gr.leftLeg.rotation.x *= 0.85;
-        gr.rightLeg.rotation.x *= 0.85;
-        gr.leftKnee.rotation.x *= 0.85;
-        gr.rightKnee.rotation.x *= 0.85;
-        gr.leftArm.rotation.x *= 0.85;
-        gr.rightArm.rotation.x *= 0.85;
-        gr.bodyGroup.position.y = 0.07 + Math.sin(now * 0.0032) * 0.03;
+        gr.leftLeg.rotation.x *= 0.86;
+        gr.rightLeg.rotation.x *= 0.86;
+        gr.leftKnee.rotation.x *= 0.86;
+        gr.rightKnee.rotation.x *= 0.86;
+        gr.leftArm.rotation.x *= 0.86;
+        gr.rightArm.rotation.x *= 0.86;
+        gr.bodyGroup.position.y = 0.07 + Math.sin(now * 0.0028) * 0.025;
       }
 
-      let gDiff = gr.targetRotY - gr.root.rotation.y;
-      while (gDiff > Math.PI) gDiff -= Math.PI * 2;
-      while (gDiff < -Math.PI) gDiff += Math.PI * 2;
-      gr.root.rotation.y += gDiff * Math.min(1, dt * 12);
-      gr.haloRing.scale.setScalar(1 + Math.sin(now * 0.005) * 0.08);
+      if (this.ghostCameraMode === 'first_person') {
+        // Silky damped mouse-look & rock-steady horizon (zero head-bob to prevent dizziness)
+        const lookDamp = dampFactor(14, dt);
+        this.fpYaw += shortestAngleDiff(this.fpYaw, this.targetFpYaw) * lookDamp;
+        this.fpPitch += (this.targetFpPitch - this.fpPitch) * lookDamp;
+
+        gr.root.rotation.y = this.fpYaw;
+        const eyeY = gr.root.position.y + 1.54;
+        const cosPitch = Math.cos(this.fpPitch);
+        const curGx = gr.root.position.x;
+        const curGz = gr.root.position.z;
+        const desiredEye = new THREE.Vector3(curGx, eyeY, curGz);
+        this.primaryCamera.position.lerp(desiredEye, dampFactor(18, dt));
+        this.primaryCamera.lookAt(
+          this.primaryCamera.position.x + Math.sin(this.fpYaw) * cosPitch * 6,
+          this.primaryCamera.position.y + Math.sin(this.fpPitch) * 6,
+          this.primaryCamera.position.z + Math.cos(this.fpYaw) * cosPitch * 6
+        );
+      } else {
+        const gDiff = shortestAngleDiff(gr.root.rotation.y, gr.targetRotY);
+        gr.root.rotation.y += gDiff * dampFactor(10, dt);
+
+        if (
+          this.ghostCameraMode === 'chase' &&
+          !this.camGlide &&
+          !this.isUserOrbiting &&
+          isInputMoving &&
+          (fwd > 0 || strafe !== 0)
+        ) {
+          // Gentle, stabilized behind-shoulder chase follow
+          const targetCenter = new THREE.Vector3(
+            gr.root.position.x,
+            gr.root.position.y + 1.28,
+            gr.root.position.z
+          );
+          this.controls.target.lerp(targetCenter, dampFactor(7.5, dt));
+
+          const offsetX = this.primaryCamera.position.x - this.controls.target.x;
+          const offsetZ = this.primaryCamera.position.z - this.controls.target.z;
+          const horizDist = Math.max(2.0, Math.hypot(offsetX, offsetZ));
+          const curAngle = Math.atan2(offsetX, offsetZ);
+          const behindAngle = Math.atan2(
+            -Math.sin(gr.root.rotation.y),
+            -Math.cos(gr.root.rotation.y)
+          );
+          const chaseRate = fwd > 0 ? 2.1 : 1.35;
+          const nextAngle =
+            curAngle +
+            shortestAngleDiff(curAngle, behindAngle) * dampFactor(chaseRate, dt);
+          this.primaryCamera.position.x =
+            this.controls.target.x + Math.sin(nextAngle) * horizDist;
+          this.primaryCamera.position.z =
+            this.controls.target.z + Math.cos(nextAngle) * horizDist;
+        }
+      }
+
+      gr.haloRing.scale.setScalar(1 + Math.sin(now * 0.004) * 0.06);
+      gr.orbitRing.rotation.z = now * 0.0012;
     }
 
-    // Selection ring & PTZ auto-tracking
+    // Selection ring & Employee tracking (PTZ / 3rd Chase / 1st POV)
     if (this.selectedAgentId) {
       const sel = this.rigs.get(this.selectedAgentId);
       if (sel) {
         this.selectionRing.position.x = sel.root.position.x;
         this.selectionRing.position.z = sel.root.position.z;
-        this.selectionRing.scale.setScalar(1 + Math.sin(now * 0.006) * 0.08);
+        this.selectionRing.scale.setScalar(1 + Math.sin(now * 0.005) * 0.06);
 
-        if (this.followSelected && !this.quadMode && !this.ghostMode) {
-          const desiredTarget = new THREE.Vector3(
-            sel.root.position.x,
-            1.1,
-            sel.root.position.z
-          );
-          this.controls.target.lerp(desiredTarget, Math.min(1, dt * 5));
+        if (this.followMode !== 'off' && !this.quadMode && !this.ghostMode) {
+          if (this.followMode === 'first_person') {
+            const isSeated =
+              sel.activity === 'working' ||
+              sel.activity === 'reviewing' ||
+              sel.activity === 'meeting';
+            const targetEyeY = sel.root.position.y + (isSeated ? 1.24 : 1.54);
+            this.empSmoothedEyeY +=
+              (targetEyeY - this.empSmoothedEyeY) * dampFactor(4.5, dt);
+
+            if (sel.activity === 'walking' && !this.isPointerLooking) {
+              this.targetEmpFpYawOffset +=
+                (0 - this.targetEmpFpYawOffset) * dampFactor(2.4, dt);
+            }
+
+            const lookDamp = dampFactor(12, dt);
+            this.empFpYawOffset +=
+              (this.targetEmpFpYawOffset - this.empFpYawOffset) * lookDamp;
+            this.empFpPitch += (this.targetEmpFpPitch - this.empFpPitch) * lookDamp;
+
+            // Smoothly follow body heading only (ignore idle head bob/sway to prevent dizziness)
+            this.empSmoothedYaw +=
+              shortestAngleDiff(this.empSmoothedYaw, sel.root.rotation.y) *
+              dampFactor(4.0, dt);
+            const gazeYaw = this.empSmoothedYaw + this.empFpYawOffset;
+            const cosPitch = Math.cos(this.empFpPitch);
+            const desiredEye = new THREE.Vector3(
+              sel.root.position.x + Math.sin(this.empSmoothedYaw) * 0.08,
+              this.empSmoothedEyeY,
+              sel.root.position.z + Math.cos(this.empSmoothedYaw) * 0.08
+            );
+
+            this.primaryCamera.position.lerp(desiredEye, dampFactor(10, dt));
+            this.primaryCamera.lookAt(
+              this.primaryCamera.position.x + Math.sin(gazeYaw) * cosPitch * 6,
+              this.primaryCamera.position.y + Math.sin(this.empFpPitch) * 6,
+              this.primaryCamera.position.z + Math.cos(gazeYaw) * cosPitch * 6
+            );
+          } else if (this.followMode === 'chase' && !this.camGlide) {
+            const desiredTarget = new THREE.Vector3(
+              sel.root.position.x,
+              sel.root.position.y + 1.2,
+              sel.root.position.z
+            );
+            this.controls.target.lerp(desiredTarget, dampFactor(6.5, dt));
+
+            if (!this.isUserOrbiting) {
+              const offsetX = this.primaryCamera.position.x - this.controls.target.x;
+              const offsetZ = this.primaryCamera.position.z - this.controls.target.z;
+              const horizDist = Math.max(
+                2.2,
+                Math.min(5.5, Math.hypot(offsetX, offsetZ))
+              );
+              const curAngle = Math.atan2(offsetX, offsetZ);
+              const behindAngle = Math.atan2(
+                -Math.sin(sel.root.rotation.y),
+                -Math.cos(sel.root.rotation.y)
+              );
+              const nextAngle =
+                curAngle +
+                shortestAngleDiff(curAngle, behindAngle) * dampFactor(2.4, dt);
+              this.primaryCamera.position.x =
+                this.controls.target.x + Math.sin(nextAngle) * horizDist;
+              this.primaryCamera.position.z =
+                this.controls.target.z + Math.cos(nextAngle) * horizDist;
+              this.primaryCamera.position.y +=
+                (sel.root.position.y + 2.25 - this.primaryCamera.position.y) *
+                dampFactor(3.5, dt);
+            }
+          } else if (this.followMode === 'ptz') {
+            const desiredTarget = new THREE.Vector3(
+              sel.root.position.x,
+              sel.root.position.y + 1.1,
+              sel.root.position.z
+            );
+            this.controls.target.lerp(desiredTarget, dampFactor(4.5, dt));
+          }
         }
       }
     }
+
+    // Smooth camera glide transitions between CCTV presets / modes
+    if (this.camGlide && !this.quadMode && this.controls.enabled) {
+      const glideAlpha = dampFactor(7.2, dt);
+      this.primaryCamera.position.lerp(this.camGlide.pos, glideAlpha);
+      this.controls.target.lerp(this.camGlide.target, glideAlpha);
+      if (Math.abs(this.primaryCamera.fov - this.camGlide.fov) > 0.05) {
+        this.primaryCamera.fov +=
+          (this.camGlide.fov - this.primaryCamera.fov) * glideAlpha;
+        this.primaryCamera.updateProjectionMatrix();
+      }
+      if (
+        this.primaryCamera.position.distanceTo(this.camGlide.pos) < 0.04 &&
+        this.controls.target.distanceTo(this.camGlide.target) < 0.04
+      ) {
+        this.primaryCamera.position.copy(this.camGlide.pos);
+        this.controls.target.copy(this.camGlide.target);
+        this.primaryCamera.fov = this.camGlide.fov;
+        this.primaryCamera.updateProjectionMatrix();
+        this.camGlide = null;
+      }
+    }
+
+    // Proximity auto-open/close for all Doors & Security Turnstile Gates (1F & Rooftop)
+    const doorDamp = dampFactor(9, dt);
+    const gxDoor = this.ghostRig.root.position.x;
+    const gyDoor = this.ghostRig.root.position.y;
+    const gzDoor = this.ghostRig.root.position.z;
+    for (const entry of this.doorGateItems) {
+      const { item } = entry;
+      let shouldOpen = false;
+      if (
+        this.ghostMode &&
+        Math.abs(gyDoor - item.y) < 1.2 &&
+        Math.hypot(gxDoor - item.x, gzDoor - item.z) < item.triggerRadius
+      ) {
+        shouldOpen = true;
+      } else {
+        for (const rig of this.rigs.values()) {
+          if (
+            Math.abs(rig.root.position.y - item.y) < 1.2 &&
+            Math.hypot(rig.root.position.x - item.x, rig.root.position.z - item.z) <
+              item.triggerRadius
+          ) {
+            shouldOpen = true;
+            break;
+          }
+        }
+      }
+      if (shouldOpen && !entry.wasOpen) {
+        const camDist = Math.hypot(
+          this.primaryCamera.position.x - item.x,
+          this.primaryCamera.position.y - item.y,
+          this.primaryCamera.position.z - item.z
+        );
+        this.spatialAudio.playDoorWhoosh(camDist);
+      }
+      entry.wasOpen = shouldOpen;
+      entry.openAmount += ((shouldOpen ? 1 : 0) - entry.openAmount) * doorDamp;
+      item.update(entry.openAmount, shouldOpen);
+    }
+
+    this.spatialAudio.updateListener(this.primaryCamera.position);
 
     const w = this.container.clientWidth;
     const h = this.container.clientHeight;
@@ -2581,9 +2057,15 @@ export class OfficeScene3D {
       }
       this.renderer.setScissorTest(false);
     } else {
-      this.controls.update();
+      if (this.controls.enabled) {
+        this.controls.update();
+      }
       this.renderer.setViewport(0, 0, w, h);
-      this.renderer.render(this.scene, this.primaryCamera);
+      if (this.hdMode) {
+        this.composer.render();
+      } else {
+        this.renderer.render(this.scene, this.primaryCamera);
+      }
     }
   };
 
@@ -2595,12 +2077,24 @@ export class OfficeScene3D {
     cancelAnimationFrame(this.rafId);
     this.resizeObserver.disconnect();
     this.renderer.domElement.removeEventListener('pointerdown', this.handlePointerDown);
+    window.removeEventListener('pointermove', this.handlePointerMove);
+    window.removeEventListener('pointerup', this.handlePointerUp);
+    this.controls.removeEventListener('start', this.handleOrbitStart);
+    this.controls.removeEventListener('end', this.handleOrbitEnd);
     window.removeEventListener('keydown', this.handleKeyDown);
     window.removeEventListener('keyup', this.handleKeyUp);
     window.removeEventListener('blur', this.handleWindowBlur);
+    for (const tex of this.envTextures) {
+      tex.dispose();
+    }
     for (const rig of this.rigs.values()) {
       rig.screenTexture.dispose();
+      rig.labelSprite.material.map?.dispose();
+      rig.speechSprite.material.map?.dispose();
     }
+    this.spatialAudio.dispose();
+    this.envRenderTarget.dispose();
+    this.composer.dispose();
     this.controls.dispose();
     this.renderer.dispose();
     if (this.renderer.domElement.parentNode === this.container) {

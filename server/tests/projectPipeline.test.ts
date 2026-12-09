@@ -99,12 +99,24 @@ test('Board Directive Software Factory builds multi-file app, runs real node --t
     assert.equal(finalPrj.gitRepo?.initialized, true);
     assert.ok((finalPrj.gitRepo?.pullRequests.length ?? 0) >= 1);
 
+    // Verify real Git commit diff endpoint works for PR inspection
+    const firstPrRef =
+      finalPrj.gitRepo?.pullRequests[0]?.branch || finalPrj.gitRepo?.latestCommitSha || 'HEAD';
+    const prDiffRes = await fetch(
+      `${baseUrl}/api/projects/${encodeURIComponent(slug)}/prs/${encodeURIComponent(firstPrRef)}`
+    );
+    assert.equal(prDiffRes.status, 200);
+    const prDiffJson = (await prDiffRes.json()) as { diff: string };
+    assert.ok(prDiffJson.diff.length > 10);
+
     // Verify two-way peer agent messages took place during pipeline execution
     const snapMessages = srv.simulation.getSnapshot().messages;
     assert.ok(snapMessages.some((m) => m.fromAgentId !== 'ceo' && m.toAgentId !== 'all'));
 
     const fileNames = verifiedProject.files.map((f) => f.filename);
+    assert.ok((finalPrj as { buildLogs?: string[] }).buildLogs?.length);
     for (const expected of [
+      '.github/workflows/ci.yml',
       'package.json',
       'schema.sql',
       'src/domain.mjs',
@@ -119,17 +131,71 @@ test('Board Directive Software Factory builds multi-file app, runs real node --t
       assert.ok(fileNames.includes(expected), `Expected ${expected} in project files`);
     }
 
-    // Verify nested file inspection endpoint
+    // Verify nested file inspection endpoint & entity-aware backend/schema/tests
     const nestedFileRes = await fetch(`${baseUrl}/api/projects/${slug}/files/src/server.mjs`);
     assert.equal(nestedFileRes.status, 200);
     const nestedJson = (await nestedFileRes.json()) as { content: string };
     assert.match(nestedJson.content, /createProductServer/);
+    assert.match(nestedJson.content, /"key":"appointments"/);
 
-    // Verify generated HTML reflects the dynamic directive title & is served live
+    const schemaJson = (await (
+      await fetch(`${baseUrl}/api/projects/${slug}/files/schema.sql`)
+    ).json()) as { content: string };
+    assert.match(schemaJson.content, /CREATE TABLE IF NOT EXISTS appointments/);
+    assert.match(schemaJson.content, /patient TEXT NOT NULL/);
+    assert.match(schemaJson.content, /schedule TEXT NOT NULL/);
+
+    const initSqlJson = (await (
+      await fetch(`${baseUrl}/api/projects/${slug}/files/db/init.sql`)
+    ).json()) as { content: string };
+    assert.match(initSqlJson.content, /CREATE TABLE IF NOT EXISTS appointments/);
+    assert.match(initSqlJson.content, /INSERT INTO appointments \(patient, schedule, status\)/);
+
+    const domainJson = (await (
+      await fetch(`${baseUrl}/api/projects/${slug}/files/src/domain.mjs`)
+    ).json()) as { content: string };
+    assert.match(domainJson.content, /"key": "appointments"/);
+
+    // Verify generated HTML reflects the dynamic directive title & entity-bound form/labels
     const htmlRes = await fetch(`${baseUrl}${previewUrl}`);
     assert.equal(htmlRes.status, 200);
     const htmlText = await htmlRes.text();
     assert.match(htmlText, /Klinik Gigi Modern Portal/);
+    assert.match(htmlText, /Patient Name/);
+    assert.match(htmlText, /Schedule/);
+    assert.match(htmlText, /id="field-patient"/);
+    assert.match(htmlText, /id="field-schedule"/);
+
+    // Verify Revision / Continue Development endpoint updates files, merges PR, and re-verifies
+    const reviseRes = await fetch(`${baseUrl}/api/projects/${slug}/revise`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        instructions: 'Tambahkan banner jam operasional klinik 08:00 - 20:00 WIB',
+        filename: 'index.html',
+      }),
+    });
+    assert.equal(reviseRes.status, 200);
+    const revisedBody = (await reviseRes.json()) as {
+      ok: boolean;
+      project: {
+        buildPassed: boolean;
+        qaPassed: boolean;
+        securityPassed: boolean;
+        gitRepo?: { pullRequests: Array<{ branch: string }> };
+      };
+    };
+    assert.equal(revisedBody.ok, true);
+    assert.equal(revisedBody.project.buildPassed, true);
+    assert.equal(revisedBody.project.qaPassed, true);
+    assert.equal(revisedBody.project.securityPassed, true);
+    assert.ok(
+      revisedBody.project.gitRepo?.pullRequests.some((pr) =>
+        pr.branch.startsWith('rev/')
+      )
+    );
+    const revisedHtml = await (await fetch(`${baseUrl}${previewUrl}`)).text();
+    assert.match(revisedHtml, /jam operasional klinik 08:00 - 20:00 WIB/);
 
     // Verify SQLite CRM lead submission & retrieval API
     const leadRes = await fetch(`${baseUrl}/api/projects/${slug}/leads`, {
@@ -193,6 +259,9 @@ test('Board Directive Software Factory builds multi-file app, runs real node --t
     const posHtmlRes = await fetch(`${baseUrl}${posData.project.previewUrl}`);
     const posHtml = await posHtmlRes.text();
     assert.match(posHtml, /Keranjang & Pembayaran/);
+    assert.match(posHtml, /Daftar Products/);
+    assert.match(posHtml, /Product Name/);
+    assert.match(posHtml, /id="field-price"/);
     assert.ok(!posHtml.includes('Interactive Team Savings Calculator'));
 
     // Verify Chatbot MVP directive builds a Python 3.12 container & passes python unittest
@@ -236,6 +305,75 @@ test('Board Directive Software Factory builds multi-file app, runs real node --t
 
     const chatHtml = await (await fetch(`${baseUrl}${chatData.project.previewUrl}`)).text();
     assert.match(chatHtml, /PYTHON CHATBOT MVP/);
+
+    // Verify Herbal Store Landing Page builds domain-matched landing UI (not POS/SaaS) and revises cleanly
+    const herbalRes = await fetch(`${baseUrl}/api/directives`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        title: 'Landing Page Unik Toko Obat Herbal',
+        description:
+          'Buatkan landing page unik untuk toko obat herbal dan jamu alami bersertifikat BPOM.',
+        priority: 'high',
+        budgetUsd: 5500,
+        createRealOutput: true,
+        language: 'id',
+      }),
+    });
+    assert.equal(herbalRes.status, 201);
+    const herbalData = (await herbalRes.json()) as {
+      project: { slug: string; previewUrl: string };
+    };
+
+    const herbalVerify = await fetch(
+      `${baseUrl}/api/projects/${herbalData.project.slug}/verify`,
+      { method: 'POST' }
+    );
+    assert.equal(herbalVerify.status, 200);
+    const herbalVerified = (await herbalVerify.json()) as {
+      buildPassed: boolean;
+      qaPassed: boolean;
+      securityPassed: boolean;
+    };
+    assert.equal(herbalVerified.buildPassed, true);
+    assert.equal(herbalVerified.qaPassed, true);
+    assert.equal(herbalVerified.securityPassed, true);
+
+    const herbalHtml = await (await fetch(`${baseUrl}${herbalData.project.previewUrl}`)).text();
+    assert.match(herbalHtml, /herbal|jamu|bpom|botanical/i);
+    assert.ok(!herbalHtml.includes('Interactive Team Savings Calculator'));
+    assert.ok(!herbalHtml.includes('Keranjang & Pembayaran'));
+
+    const herbalRevise = await fetch(
+      `${baseUrl}/api/projects/${herbalData.project.slug}/revise`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          instructions: 'Tambahkan promo paket imunitas diskon 20% dan badge Halal BPOM',
+          filename: 'index.html',
+        }),
+      }
+    );
+    assert.equal(herbalRevise.status, 200);
+    const herbalRevised = (await herbalRevise.json()) as {
+      ok: boolean;
+      project: {
+        buildPassed: boolean;
+        qaPassed: boolean;
+        securityPassed: boolean;
+        gitRepo?: { pullRequests: Array<{ branch: string; status: string }> };
+      };
+    };
+    assert.equal(herbalRevised.ok, true);
+    assert.equal(herbalRevised.project.buildPassed, true);
+    assert.equal(herbalRevised.project.qaPassed, true);
+    assert.equal(herbalRevised.project.securityPassed, true);
+    assert.ok(
+      herbalRevised.project.gitRepo?.pullRequests.some(
+        (pr) => pr.branch.startsWith('rev/') && pr.status === 'merged'
+      )
+    );
   } finally {
     await srv.close();
     rmSync(tmpWorkspace, { recursive: true, force: true });

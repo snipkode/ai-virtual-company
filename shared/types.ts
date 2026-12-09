@@ -246,6 +246,16 @@ export interface CctvCameraPreset {
 
 export type LanguageCode = 'en' | 'id';
 
+export type PortalRole = 'board_admin' | 'client_viewer';
+
+export interface AuthStatusResponse {
+  required: boolean;
+  clientPortalEnabled: boolean;
+  authenticated: boolean;
+  role: PortalRole;
+  allowedSlugs: string[] | null;
+}
+
 export type CurrencyCode = 'IDR' | 'USD';
 
 export const USD_TO_IDR_RATE = 16_000;
@@ -267,6 +277,7 @@ export function formatMoneyValue(
 export type LlmBrainMode =
   | 'ollama_q4'
   | 'claude_api'
+  | 'opencode_ai'
   | 'live_llm'
   | 'offline_autopilot';
 
@@ -280,6 +291,7 @@ export interface LlmConfigStatus {
 
 export interface SimulationConfig {
   paused: boolean;
+  halted: boolean;
   speed: 1 | 2 | 4;
   requireHumanBoardApproval: boolean;
   autopilotEnabled: boolean;
@@ -313,10 +325,24 @@ export interface ProjectDeploymentInfo {
   imageTag: string | null;
   hostPort: number | null;
   liveUrl: string | null;
+  domainUrl?: string | null;
   lastError: string | null;
   gitBranch?: string | null;
   gitCommitSha?: string | null;
   updatedAt: number | null;
+}
+
+export interface ProjectInvoiceRecord {
+  id: string;
+  projectSlug: string;
+  projectTitle: string;
+  amountUsd: number;
+  currency: CurrencyCode;
+  status: 'unpaid' | 'paid';
+  provider: 'midtrans' | 'xendit' | 'stripe' | 'manual';
+  paymentUrl: string;
+  createdAt: number;
+  paidAt: number | null;
 }
 
 export interface ProjectPullRequest {
@@ -342,7 +368,60 @@ export interface ProjectGitRepoInfo {
   defaultBranch: string;
   currentBranch: string;
   latestCommitSha: string | null;
+  remoteUrl?: string | null;
+  lastPushedAt?: number | null;
   pullRequests: ProjectPullRequest[];
+}
+
+export type SdlcStageId =
+  | 'board_approval'
+  | 'architecture'
+  | 'planning'
+  | 'implementation'
+  | 'code_review'
+  | 'qa_security'
+  | 'release'
+  | 'deployment';
+
+export type SdlcDecision = 'pending' | 'approved' | 'rejected';
+
+export interface SdlcReview {
+  id: string;
+  stage: SdlcStageId;
+  title: string;
+  reviewerAgentId: string;
+  reviewerName: string;
+  reviewerRole: 'board' | 'executive' | 'lead' | 'qa' | 'operations';
+  decision: SdlcDecision;
+  notes: string;
+  decidedBy: string | null;
+  decidedAt: number | null;
+  createdAt: number;
+}
+
+export interface ProjectServiceSpec {
+  name: string;
+  kind: 'app' | 'database' | 'cache';
+  image: string | null;
+  status: 'planned' | 'running' | 'stopped' | 'failed';
+  internalPort: number | null;
+  hostPort: number | null;
+  healthcheck: string | null;
+}
+
+export interface ProjectDatabaseSpec {
+  engine: 'postgres';
+  name: string;
+  user: string;
+  initFile: string;
+}
+
+export interface ProjectBuildStreamEvent {
+  slug: string;
+  stage: 'codegen' | 'verify' | 'git_pr' | 'docker_build' | 'docker_run';
+  stream: 'stdout' | 'stderr' | 'info';
+  line: string;
+  timestamp: number;
 }
 
 export interface RealProjectState {
@@ -352,9 +431,14 @@ export interface RealProjectState {
   title: string;
   template: 'landing_page' | 'digital_product' | 'fullstack_app';
   techStack?: 'nodejs' | 'python';
-  codegenStatus?: 'generating' | 'ai_ready' | 'scaffold_ready';
+  codegenStatus?: 'generating' | 'ai_ready' | 'scaffold_ready' | 'halted';
   stage: 'planning' | 'design_copy' | 'building' | 'verifying' | 'pending_deploy' | 'live';
-  generationSource?: 'claude_api' | 'ollama_q4' | 'live_llm' | 'offline_scaffold';
+  generationSource?:
+    | 'claude_api'
+    | 'ollama_q4'
+    | 'opencode_ai'
+    | 'live_llm'
+    | 'offline_scaffold';
   previewUrl: string;
   files: ProjectGeneratedFile[];
   leadsCaptured: number;
@@ -362,8 +446,14 @@ export interface RealProjectState {
   qaPassed: boolean;
   securityPassed: boolean;
   testSummary: string | null;
+  buildLogs?: string[];
+  latestInvoice?: ProjectInvoiceRecord | null;
   gitRepo?: ProjectGitRepoInfo;
   deployment?: ProjectDeploymentInfo;
+  sdlcStage?: SdlcStageId;
+  reviews?: SdlcReview[];
+  services?: ProjectServiceSpec[];
+  database?: ProjectDatabaseSpec;
   deployedAt: number | null;
 }
 
@@ -417,5 +507,6 @@ export type WsServerEvent =
   | { type: 'approval_upsert'; payload: ApprovalRequest }
   | { type: 'ticket_upsert'; payload: SupportTicket }
   | { type: 'project_upsert'; payload: RealProjectState }
+  | { type: 'project_build_log'; payload: ProjectBuildStreamEvent }
   | { type: 'agent_log'; payload: AgentWorkLogEntry }
   | { type: 'llm_status'; payload: LlmConfigStatus };

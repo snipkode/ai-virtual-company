@@ -184,11 +184,23 @@ ${findings.map((f) => `- Flagged: \`${f}\``).join('\n')}
     if (!existsSync(dir)) return [];
     const out: string[] = [];
     for (const entry of readdirSync(dir)) {
+      if (
+        entry === '.git' ||
+        entry === 'node_modules' ||
+        entry === '.venv' ||
+        entry === '__pycache__'
+      ) {
+        continue;
+      }
       const full = join(dir, entry);
       const rel = prefix ? `${prefix}/${entry}` : entry;
-      const st = statSync(full);
+      let st;
+      try {
+        st = statSync(full);
+      } catch {
+        continue;
+      }
       if (st.isDirectory()) {
-        if (entry === '__pycache__') continue;
         out.push(...this.collectFiles(full, rel));
       } else {
         out.push(rel);

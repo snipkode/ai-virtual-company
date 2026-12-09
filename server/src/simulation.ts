@@ -20,8 +20,12 @@ import {
   type DeliverableArtifact,
   type FinancialSnapshot,
   type LanguageCode,
+  type ProjectInvoiceRecord,
   type ProjectLeadRecord,
+  type ProjectServiceSpec,
   type RealProjectState,
+  type SdlcReview,
+  type SdlcStageId,
   type SimulationConfig,
   type SupportTicket,
   type TaskDomain,
@@ -35,7 +39,7 @@ import type { HybridAiBrain } from './llmProvider.js';
 import { DockerDeployer } from './dockerDeployer.js';
 import { GitWorkspaceManager } from './gitManager.js';
 import { OfficePathfinder } from './pathfinding.js';
-import { RealProjectWorkspace } from './projectBuilder.js';
+import { RealProjectWorkspace, type ProjectEntitySpec } from './projectBuilder.js';
 import { ProjectSandboxVerifier } from './projectVerifier.js';
 
 const AUTONOMOUS_INITIATIVES = [
@@ -62,6 +66,71 @@ const AUTONOMOUS_INITIATIVES = [
   },
 ];
 
+const SDLC_STAGE_META: Array<{
+  stage: SdlcStageId;
+  reviewerAgentId: string;
+  reviewerRole: SdlcReview['reviewerRole'];
+  titleEn: string;
+  titleId: string;
+}> = [
+  {
+    stage: 'board_approval',
+    reviewerAgentId: 'ceo',
+    reviewerRole: 'board',
+    titleEn: 'Board Directive Approval',
+    titleId: 'Persetujuan Direktif Dewan',
+  },
+  {
+    stage: 'architecture',
+    reviewerAgentId: 'cto',
+    reviewerRole: 'executive',
+    titleEn: 'CTO Architecture & Database Review',
+    titleId: 'Review Arsitektur & Database oleh CTO',
+  },
+  {
+    stage: 'planning',
+    reviewerAgentId: 'cpo',
+    reviewerRole: 'executive',
+    titleEn: 'CPO Delivery Plan Review',
+    titleId: 'Review Rencana Pengiriman oleh CPO',
+  },
+  {
+    stage: 'implementation',
+    reviewerAgentId: 'code_reviewer',
+    reviewerRole: 'lead',
+    titleEn: 'Tech Lead Implementation Review',
+    titleId: 'Review Implementasi oleh Tech Lead',
+  },
+  {
+    stage: 'code_review',
+    reviewerAgentId: 'code_reviewer',
+    reviewerRole: 'lead',
+    titleEn: 'Code Review Sign-off',
+    titleId: 'Persetujuan Code Review',
+  },
+  {
+    stage: 'qa_security',
+    reviewerAgentId: 'qa',
+    reviewerRole: 'qa',
+    titleEn: 'QA & Security Sign-off',
+    titleId: 'Persetujuan QA & Keamanan',
+  },
+  {
+    stage: 'release',
+    reviewerAgentId: 'cto',
+    reviewerRole: 'executive',
+    titleEn: 'CTO Release Approval',
+    titleId: 'Persetujuan Rilis oleh CTO',
+  },
+  {
+    stage: 'deployment',
+    reviewerAgentId: 'devops',
+    reviewerRole: 'operations',
+    titleEn: 'DevOps Deployment Verification',
+    titleId: 'Verifikasi Deploy oleh DevOps',
+  },
+];
+
 const CUSTOMER_TICKET_TEMPLATES = [
   { customer: 'Acme Corp', subject: 'SSO SAML metadata refresh timeout', severity: 'high' as const },
   { customer: 'Vertex Labs', subject: 'Webhook retry backoff inquiry', severity: 'low' as const },
@@ -82,7 +151,21 @@ export class CompanySimulation {
   public readonly docker: DockerDeployer;
   public readonly gitManager = new GitWorkspaceManager();
   private readonly verifier = new ProjectSandboxVerifier();
-  private readonly inFlightDialogues = new Set<string>();
+  private readonly dialogueQueue: Array<{
+    key: string;
+    initiatorId: string;
+    responderId: string;
+    channel: AgentMessage['channel'];
+    topic: string;
+    taskId?: string;
+  }> = [];
+  private readonly queuedDialogueKeys = new Set<string>();
+  private activeDialogueKey: string | null = null;
+  private dialoguePumpTimer: NodeJS.Timeout | null = null;
+  private workEpoch = 0;
+  private readonly inFlightDeploys = new Map<string, Promise<RealProjectState | null>>();
+  private readonly repairAttempted = new Set<string>();
+  private readonly proxyBaseDomain: string | null;
   private nextDialogueAllowedTick = 4;
   private disposed = false;
 
@@ -109,11 +192,12 @@ export class CompanySimulation {
     defaultRequireApproval = true,
     workspaceDir?: string,
     defaultAutopilot = false,
-    dockerOptions?: { mcpUrl?: string; mcpToken?: string; publicHost?: string }
+    dockerOptions?: { mcpUrl?: string; mcpToken?: string; publicHost?: string; proxyBaseDomain?: string }
   ) {
     this.db = db;
     this.brain = brain;
     this.broadcast = broadcast;
+    this.proxyBaseDomain = dockerOptions?.proxyBaseDomain?.trim() || null;
     this.workspace = new RealProjectWorkspace(workspaceDir);
     this.docker = new DockerDeployer(dockerOptions);
 
@@ -122,6 +206,8 @@ export class CompanySimulation {
       const savedAgentMap = new Map(saved.agents.map((a) => [a.id, a]));
       this.config = {
         ...saved.config,
+        paused: saved.config.paused ?? false,
+        halted: saved.config.halted ?? false,
         language: saved.config.language ?? 'en',
         currency: saved.config.currency ?? 'IDR',
       };
@@ -175,9 +261,11 @@ export class CompanySimulation {
       this.tickets = saved.tickets;
       this.kpis = saved.kpis;
       this.projects = saved.projects ?? [];
+      this.reconcileDockerDeploymentsAsync();
     } else {
       this.config = {
         paused: false,
+        halted: false,
         speed: 1,
         requireHumanBoardApproval: defaultRequireApproval,
         autopilotEnabled: defaultAutopilot,
@@ -225,6 +313,252 @@ export class CompanySimulation {
 
   private txt(en: string, id: string): string {
     return this.config.language === 'id' ? id : en;
+  }
+
+  private initializeProjectSdlc(project: RealProjectState): void {
+    if (!project.reviews || project.reviews.length === 0) {
+      project.reviews = SDLC_STAGE_META.map((meta) => ({
+        id: `sdlc-${randomUUID().slice(0, 8)}`,
+        stage: meta.stage,
+        title: this.txt(meta.titleEn, meta.titleId),
+        reviewerAgentId: meta.reviewerAgentId,
+        reviewerName:
+          this.agents.find((a) => a.id === meta.reviewerAgentId)?.name ??
+          meta.reviewerAgentId,
+        reviewerRole: meta.reviewerRole,
+        decision: 'pending' as const,
+        notes: this.txt('Queued for review', 'Menunggu review'),
+        decidedBy: null,
+        decidedAt: null,
+        createdAt: Date.now(),
+      }));
+    }
+    if (!project.services || project.services.length === 0) {
+      project.services = [
+        {
+          name: 'app',
+          kind: 'app',
+          image: `avc-client-${project.slug}:latest`,
+          status: 'planned',
+          internalPort: 3000,
+          hostPort: null,
+          healthcheck: '/api/health',
+        },
+        {
+          name: 'db',
+          kind: 'database',
+          image: 'postgres:16-alpine',
+          status: 'planned',
+          internalPort: 5432,
+          hostPort: null,
+          healthcheck: 'pg_isready',
+        },
+        {
+          name: 'cache',
+          kind: 'cache',
+          image: 'redis:7-alpine',
+          status: 'planned',
+          internalPort: 6379,
+          hostPort: null,
+          healthcheck: 'redis-cli ping',
+        },
+      ];
+    }
+    project.database ??= {
+      engine: 'postgres',
+      name: 'app',
+      user: 'avc',
+      initFile: 'db/init.sql',
+    };
+    this.ensureProjectInfrastructure(project);
+
+    if (!project.reviews.some((r) => r.decision !== 'pending')) {
+      this.recordSdlcReview(
+        project,
+        'board_approval',
+        'approved',
+        this.txt(
+          'Board authorized directive scope, budget, and delivery mandate.',
+          'Dewan menyetujui lingkup direktif, anggaran, dan mandat pengiriman.'
+        ),
+        'ceo'
+      );
+      this.recordSdlcReview(
+        project,
+        'architecture',
+        'approved',
+        this.txt(
+          'CTO approved the technology stack, PostgreSQL schema, and Docker service topology.',
+          'CTO menyetujui stack teknologi, skema PostgreSQL, dan topologi layanan Docker.'
+        ),
+        'cto'
+      );
+    }
+  }
+
+  private getProjectEntity(project: RealProjectState): ProjectEntitySpec {
+    const dir = this.directives.find((d) => d.id === project.directiveId);
+    return this.workspace.describeProjectEntity(
+      project.title,
+      dir?.description || project.title
+    );
+  }
+
+  private ensureProjectInfrastructure(project: RealProjectState): void {
+    const slug = project.slug;
+    const entity = this.getProjectEntity(project);
+    const compose = this.workspace.readProjectFile(slug, 'docker-compose.yml');
+    if (!compose || !compose.includes('avc-services')) {
+      this.workspace.writeProjectFile(
+        project,
+        'docker-compose.yml',
+        this.workspace.generateProjectCompose(slug),
+        'devops',
+        'Docker Compose Services'
+      );
+    }
+    if (!this.workspace.readProjectFile(slug, 'db/init.sql')) {
+      this.workspace.writeProjectFile(
+        project,
+        'db/init.sql',
+        this.workspace.generatePostgresInitSql(slug, entity),
+        'db_engineer',
+        'PostgreSQL Dummy Schema & Seed'
+      );
+    }
+    if (!this.workspace.readProjectFile(slug, '.env.example')) {
+      this.workspace.writeProjectFile(
+        project,
+        '.env.example',
+        this.workspace.generateProjectEnvExample(),
+        'devops',
+        'Docker Environment Template'
+      );
+    }
+    if (!this.workspace.readProjectFile(slug, '.gitignore')) {
+      this.workspace.writeProjectFile(
+        project,
+        '.gitignore',
+        this.workspace.generateProjectGitignore(),
+        'devops',
+        'Git Ignore'
+      );
+    }
+    const existingEnv = this.workspace.readProjectFile(slug, '.env');
+    if (!existingEnv) {
+      const password = randomUUID().replace(/-/g, '').slice(0, 20);
+      this.workspace.writeRawProjectFile(
+        slug,
+        '.env',
+        this.workspace.generateProjectEnv(password)
+      );
+    }
+
+    if (!project.services || project.services.length === 0) {
+      project.services = [
+        {
+          name: 'app',
+          kind: 'app',
+          image: `avc-client-${slug}:latest`,
+          status: 'planned',
+          internalPort: 3000,
+          hostPort: null,
+          healthcheck: '/api/health',
+        },
+        {
+          name: 'db',
+          kind: 'database',
+          image: 'postgres:16-alpine',
+          status: 'planned',
+          internalPort: 5432,
+          hostPort: null,
+          healthcheck: 'pg_isready',
+        },
+        {
+          name: 'cache',
+          kind: 'cache',
+          image: 'redis:7-alpine',
+          status: 'planned',
+          internalPort: 6379,
+          hostPort: null,
+          healthcheck: 'redis-cli ping',
+        },
+      ];
+    }
+    project.database ??= {
+      engine: 'postgres',
+      name: 'app',
+      user: 'avc',
+      initFile: 'db/init.sql',
+    };
+  }
+
+  private recordSdlcReview(
+    project: RealProjectState,
+    stage: SdlcStageId,
+    decision: SdlcReview['decision'],
+    notes: string,
+    decidedBy: string | null = null
+  ): void {
+    const meta = SDLC_STAGE_META.find((m) => m.stage === stage);
+    if (!meta) return;
+    if (!project.reviews) project.reviews = [];
+    let review = project.reviews.find((r) => r.stage === stage);
+    if (!review) {
+      review = {
+        id: `sdlc-${randomUUID().slice(0, 8)}`,
+        stage,
+        title: this.txt(meta.titleEn, meta.titleId),
+        reviewerAgentId: meta.reviewerAgentId,
+        reviewerName:
+          this.agents.find((a) => a.id === meta.reviewerAgentId)?.name ??
+          meta.reviewerAgentId,
+        reviewerRole: meta.reviewerRole,
+        decision: 'pending',
+        notes: this.txt('Queued for review', 'Menunggu review'),
+        decidedBy: null,
+        decidedAt: null,
+        createdAt: Date.now(),
+      };
+      project.reviews.push(review);
+    }
+    review.decision = decision;
+    review.notes = notes;
+    if (decision !== 'pending') {
+      review.decidedBy = decidedBy ?? review.reviewerName;
+      review.decidedAt = Date.now();
+    } else {
+      review.decidedBy = null;
+      review.decidedAt = null;
+    }
+
+    const stageIndex = SDLC_STAGE_META.findIndex((m) => m.stage === stage);
+    const currentIndex = project.sdlcStage
+      ? SDLC_STAGE_META.findIndex((m) => m.stage === project.sdlcStage)
+      : -1;
+    if (decision === 'rejected' || stageIndex >= currentIndex) {
+      project.sdlcStage = stage;
+    }
+
+    this.db.appendAudit(
+      'sdlc',
+      `${project.slug} ${stage} -> ${decision}${review.decidedBy ? ` by ${review.decidedBy}` : ''}: ${notes}`
+    );
+    this.broadcast({ type: 'project_upsert', payload: project });
+  }
+
+  private syncProjectServiceStatus(
+    project: RealProjectState,
+    status: ProjectServiceSpec['status'],
+    hostPort: number | null = null
+  ): void {
+    if (!project.services) return;
+    for (const service of project.services) {
+      service.status = status;
+      if (service.kind === 'app') {
+        service.hostPort = status === 'running' ? hostPort ?? service.hostPort : null;
+      }
+    }
   }
 
   private initializeFreshCompany(): void {
@@ -303,6 +637,7 @@ export class CompanySimulation {
 
   public updateControl(patch: {
     paused?: boolean;
+    halted?: boolean;
     speed?: 1 | 2 | 4;
     requireHumanBoardApproval?: boolean;
     autopilotEnabled?: boolean;
@@ -314,6 +649,7 @@ export class CompanySimulation {
       this.db.resetState();
       this.config = {
         paused: false,
+        halted: false,
         speed: 1,
         requireHumanBoardApproval: patch.requireHumanBoardApproval ?? true,
         autopilotEnabled: patch.autopilotEnabled ?? false,
@@ -366,6 +702,58 @@ export class CompanySimulation {
           this.txt(
             'Communication language switched to English across all departments.',
             'Bahasa komunikasi seluruh departemen kini beralih ke Bahasa Indonesia sesuai arahan Dewan Pengawas.'
+          )
+        );
+      }
+    }
+    if (typeof patch.halted === 'boolean' && patch.halted !== this.config.halted) {
+      this.config.halted = patch.halted;
+      this.workEpoch += 1;
+      this.dialogueQueue.length = 0;
+      this.queuedDialogueKeys.clear();
+      this.activeDialogueKey = null;
+      if (this.dialoguePumpTimer) {
+        clearTimeout(this.dialoguePumpTimer);
+        this.dialoguePumpTimer = null;
+      }
+      if (patch.halted) {
+        for (const project of this.projects) {
+          if (project.codegenStatus === 'generating') {
+            project.codegenStatus = 'halted';
+            this.appendProjectBuildLog(
+              project,
+              'codegen',
+              'stderr',
+              'Board issued STOP — active generation cancelled.'
+            );
+            this.broadcast({ type: 'project_upsert', payload: project });
+          }
+        }
+        this.postMessage(
+          'coo',
+          'all',
+          'executive',
+          this.txt(
+            'Board issued STOP. Scheduled work and agent communication are halted until resumed.',
+            'Dewan mengeluarkan STOP. Pekerjaan terjadwal dan komunikasi agen dihentikan sampai dilanjutkan.'
+          )
+        );
+      } else {
+        for (const project of this.projects.slice()) {
+          if (project.codegenStatus !== 'halted') continue;
+          const directive = this.directives.find((d) => d.id === project.directiveId);
+          if (!directive) continue;
+          project.codegenStatus = 'generating';
+          this.startProjectCodegen(project, directive);
+          this.broadcast({ type: 'project_upsert', payload: project });
+        }
+        this.postMessage(
+          'coo',
+          'all',
+          'executive',
+          this.txt(
+            'Board lifted STOP. Work and agent communication resume in SDLC order.',
+            'Dewan mencabut STOP. Pekerjaan dan komunikasi agen dilanjutkan sesuai urutan SDLC.'
           )
         );
       }
@@ -478,6 +866,7 @@ export class CompanySimulation {
       qaPassed: false,
       securityPassed: false,
       testSummary: null,
+      buildLogs: [],
       gitRepo: {
         initialized: false,
         repoPath: this.workspace.getProjectDir(slug),
@@ -489,14 +878,28 @@ export class CompanySimulation {
       deployedAt: null,
     };
     this.projects.unshift(project);
+    this.initializeProjectSdlc(project);
 
-    // Ensure .dockerignore and local Git repository (`main`) exist from project creation
+    // Ensure .dockerignore, GitHub Actions CI, and local Git repository (`main`) exist
     this.workspace.writeProjectFile(
       project,
       '.dockerignore',
       this.workspace.generateProjectDockerignore(),
       'devops',
       'Docker Ignore'
+    );
+    this.workspace.writeProjectFile(
+      project,
+      '.github/workflows/ci.yml',
+      this.workspace.generateCiWorkflowYaml(slug, project.techStack ?? 'nodejs'),
+      'devops',
+      'GitHub Actions CI'
+    );
+    this.appendProjectBuildLog(
+      project,
+      'codegen',
+      'info',
+      `Initialized workspace (${(project.techStack ?? 'nodejs').toUpperCase()}) + GitHub Actions CI workflow`
     );
     const dirPath = this.workspace.getProjectDir(slug);
     const gitInitJob = this.gitManager
@@ -512,29 +915,52 @@ export class CompanySimulation {
 
     this.broadcast({ type: 'project_upsert', payload: project });
 
-    // Kick off AI copy + full multi-file code generation asynchronously using active LLM (Claude / Ollama / OpenAI)
-    const copyJob = this.brain
-      .generateProjectCopy(
-        directive.title,
-        directive.description,
-        this.config.language
-      )
-      .then((copy) => {
-        if (this.disposed) return;
-        this.workspace.writeProjectFile(
-          project,
-          '02-marketing-copy.json',
-          JSON.stringify(copy, null, 2),
-          'cmo',
-          'Dynamic AI Copy'
-        );
-        this.broadcast({ type: 'project_upsert', payload: project });
-      })
-      .finally(() => {
-        this.pendingPromises.delete(copyJob);
-      });
-    this.pendingPromises.add(copyJob);
+    if (this.config.halted) {
+      project.codegenStatus = 'halted';
+      this.appendProjectBuildLog(
+        project,
+        'codegen',
+        'stderr',
+        'Board STOP is active — generation queued until work resumes.'
+      );
+      this.broadcast({ type: 'project_upsert', payload: project });
+      return project;
+    }
 
+    // Prioritize full project codegen on local Ollama before auxiliary copy so interactive codegen isn't delayed.
+    this.startProjectCodegen(project, directive);
+
+    if (brainMode !== 'ollama_q4') {
+      const codegenEpoch = this.workEpoch;
+      const copyJob = this.brain
+        .generateProjectCopy(
+          directive.title,
+          directive.description,
+          this.config.language
+        )
+        .then((copy) => {
+          if (this.disposed || this.config.halted || codegenEpoch !== this.workEpoch) return;
+          this.workspace.writeProjectFile(
+            project,
+            '02-marketing-copy.json',
+            JSON.stringify(copy, null, 2),
+            'cmo',
+            'Dynamic AI Copy'
+          );
+          this.broadcast({ type: 'project_upsert', payload: project });
+        })
+        .finally(() => {
+          this.pendingPromises.delete(copyJob);
+        });
+      this.pendingPromises.add(copyJob);
+    }
+
+    return project;
+  }
+
+  private startProjectCodegen(project: RealProjectState, directive: CompanyDirective): void {
+    const slug = project.slug;
+    const epoch = this.workEpoch;
     const codegenJob = this.brain
       .generateFullProjectBundle(
         slug,
@@ -543,11 +969,21 @@ export class CompanySimulation {
         this.config.language
       )
       .then(async (bundle) => {
-        if (this.disposed) return;
+        if (this.disposed || this.config.halted || epoch !== this.workEpoch) return;
         const projectDir = this.workspace.getProjectDir(slug);
         await this.gitManager.runExclusive(projectDir, async () => {
-          if (this.disposed) return;
+          if (this.disposed || this.config.halted || epoch !== this.workEpoch) return;
           if (!bundle) {
+            const status = this.brain.getStatus();
+            const liveConfigured = status.mode !== 'offline_autopilot';
+            this.appendProjectBuildLog(
+              project,
+              'codegen',
+              liveConfigured ? 'stderr' : 'info',
+              liveConfigured
+                ? `Live AI (${status.mode}) did not return a project bundle — using offline scaffold fallback. Check API key/model settings.`
+                : `Offline scaffold selected (${project.techStack ?? 'nodejs'}) — generating multi-file bundle`
+            );
             project.generationSource = 'offline_scaffold';
             project.codegenStatus = 'scaffold_ready';
             this.ensureFullstackProjectFiles(project, true);
@@ -555,13 +991,27 @@ export class CompanySimulation {
               projectDir,
               slug
             );
-            if (!this.disposed) this.applyVerificationResult(project, fallbackRes);
+            if (!this.disposed && !this.config.halted && epoch === this.workEpoch) {
+              this.appendProjectBuildLog(
+                project,
+                'verify',
+                fallbackRes.qaPassed ? 'stdout' : 'stderr',
+                `Verification complete: ${fallbackRes.testSummary}`
+              );
+              this.applyVerificationResult(project, fallbackRes);
+            }
             return;
           }
 
           project.generationSource = bundle.source;
           project.techStack = bundle.techStack;
           project.codegenStatus = 'ai_ready';
+          this.appendProjectBuildLog(
+            project,
+            'codegen',
+            'stdout',
+            `AI (${bundle.source}, ${bundle.techStack}) generated ${Object.keys(bundle.files).length} files`
+          );
 
           for (const [relPath, content] of Object.entries(bundle.files)) {
             this.workspace.writeProjectFile(
@@ -571,10 +1021,16 @@ export class CompanySimulation {
               'fullstack',
               `AI (${bundle.source})`
             );
+            this.appendProjectBuildLog(
+              project,
+              'codegen',
+              'info',
+              `Wrote ${relPath} (${Buffer.byteLength(content, 'utf-8')} B)`
+            );
           }
 
-          // Fill any missing backend, test, CSS/JS, or Docker files cleanly before verification
-          this.ensureFullstackProjectFiles(project, false);
+          // Fill any missing backend/test/Docker/CI files cleanly without overwriting bespoke AI UI files.
+          this.ensureFullstackProjectFiles(project, true);
 
           this.postMessage(
             'fullstack',
@@ -589,22 +1045,50 @@ export class CompanySimulation {
             projectDir,
             slug
           );
+          if (this.disposed || this.config.halted || epoch !== this.workEpoch) return;
           if (!res.buildPassed || !res.qaPassed) {
+            // Keep AI custom UI/frontend while ensuring runnable container backend/tests
             if (bundle.techStack === 'nodejs') {
+              const entity = this.workspace.describeProjectEntity(
+                directive.title,
+                directive.description
+              );
               if (!bundle.files['src/domain.mjs']) {
-                this.workspace.writeProjectFile(project, 'src/domain.mjs', this.workspace.generateBackendDomainMjs(directive.title), 'backend', 'Auto-Heal Domain');
+                this.workspace.writeProjectFile(
+                  project,
+                  'src/domain.mjs',
+                  this.workspace.generatePersistentDomainMjs(directive.title, entity),
+                  'backend',
+                  'Auto-Heal Domain'
+                );
               }
               if (!res.buildPassed) {
-                this.workspace.writeProjectFile(project, 'src/server.mjs', this.workspace.generateBackendServerMjs(), 'backend', 'Auto-Heal Server');
+                this.workspace.writeProjectFile(
+                  project,
+                  'src/server.mjs',
+                  this.workspace.generatePersistentServerMjs(entity),
+                  'backend',
+                  'Auto-Heal Server'
+                );
               }
-              this.workspace.writeProjectFile(project, 'tests/app.test.mjs', this.workspace.generateProductTestMjs(), 'qa', 'Auto-Heal Tests');
+              if (!bundle.files['tests/app.test.mjs']) {
+                this.workspace.writeProjectFile(
+                  project,
+                  'tests/app.test.mjs',
+                  this.workspace.generatePersistentTestMjs(entity),
+                  'qa',
+                  'Auto-Heal Tests'
+                );
+              }
             }
             const healed = await this.verifier.verifyProjectDirectory(
               projectDir,
               slug
             );
-            if (!this.disposed) this.applyVerificationResult(project, healed);
-          } else if (!this.disposed) {
+            if (!this.disposed && !this.config.halted && epoch === this.workEpoch) {
+              this.applyVerificationResult(project, healed);
+            }
+          } else if (!this.disposed && !this.config.halted && epoch === this.workEpoch) {
             this.applyVerificationResult(project, res);
           }
         });
@@ -613,8 +1097,6 @@ export class CompanySimulation {
         this.pendingPromises.delete(codegenJob);
       });
     this.pendingPromises.add(codegenJob);
-
-    return project;
   }
 
   private createDirectiveInternal(
@@ -781,6 +1263,7 @@ export class CompanySimulation {
       qaPassed: false,
       securityPassed: false,
       testSummary: null,
+      buildLogs: [],
       gitRepo: {
         initialized: false,
         repoPath: this.workspace.getProjectDir(slug),
@@ -792,14 +1275,28 @@ export class CompanySimulation {
       deployedAt: null,
     };
     this.projects.unshift(project);
+    this.initializeProjectSdlc(project);
 
-    // Ensure .dockerignore and local Git repository (`main`) exist from project creation
+    // Ensure .dockerignore, GitHub Actions CI, and local Git repository (`main`) exist
     this.workspace.writeProjectFile(
       project,
       '.dockerignore',
       this.workspace.generateProjectDockerignore(),
       'devops',
       'Docker Ignore'
+    );
+    this.workspace.writeProjectFile(
+      project,
+      '.github/workflows/ci.yml',
+      this.workspace.generateCiWorkflowYaml(slug, project.techStack ?? 'nodejs'),
+      'devops',
+      'GitHub Actions CI'
+    );
+    this.appendProjectBuildLog(
+      project,
+      'codegen',
+      'info',
+      `Initialized workspace (${(project.techStack ?? 'nodejs').toUpperCase()}) + GitHub Actions CI workflow`
     );
     const dirPath = this.workspace.getProjectDir(slug);
     const gitInitJob = this.gitManager
@@ -931,8 +1428,24 @@ export class CompanySimulation {
     if (approval.relatedTaskId) {
       const task = this.tasks.find((t) => t.id === approval.relatedTaskId);
       if (task) {
+        const project = this.projects.find((p) => p.directiveId === task.directiveId);
         if (decision === 'approved') {
+          if (project) {
+            this.recordSdlcReview(
+              project,
+              'release',
+              'approved',
+              this.txt(
+                `Board release gate approved by ${decidedBy}.`,
+                `Gate rilis Dewan disetujui oleh ${decidedBy}.`
+              ),
+              decidedBy
+            );
+          }
           this.completeTaskDeployment(task);
+          if (project) {
+            this.maybeAutoDeployApprovedProject(project);
+          }
           this.postMessage(
             'ceo',
             'devops',
@@ -944,6 +1457,18 @@ export class CompanySimulation {
             task.id
           );
         } else {
+          if (project) {
+            this.recordSdlcReview(
+              project,
+              'release',
+              'rejected',
+              this.txt(
+                `Board release gate rejected by ${decidedBy}. Engineering must revise before redeploy.`,
+                `Gate rilis Dewan ditolak oleh ${decidedBy}. Engineering harus merevisi sebelum deploy ulang.`
+              ),
+              decidedBy
+            );
+          }
           task.status = 'in_progress';
           task.progress = 60;
           task.updatedAt = Date.now();
@@ -1013,7 +1538,7 @@ export class CompanySimulation {
   }
 
   public step(baseDtSeconds: number): void {
-    if (this.config.paused) return;
+    if (this.config.paused || this.config.halted) return;
 
     const dt = baseDtSeconds * this.config.speed;
     this.config.tickCount += 1;
@@ -1234,6 +1759,21 @@ export class CompanySimulation {
               task.progress = 0;
               reviewer.currentTaskId = null;
               reviewer.tasksCompleted += 1;
+              const reviewProject = this.projects.find(
+                (p) => p.directiveId === task.directiveId
+              );
+              if (reviewProject) {
+                this.recordSdlcReview(
+                  reviewProject,
+                  'code_review',
+                  'approved',
+                  this.txt(
+                    `Code review approved "${task.title}" and merged the pull request into main.`,
+                    `Code review menyetujui "${task.title}" dan menggabungkan pull request ke main.`
+                  ),
+                  'code_reviewer'
+                );
+              }
               this.moveAgentTo(reviewer.id, reviewer.deskPos, this.txt('Review complete', 'Review selesai'));
               this.appendAgentLog(
                 'code_reviewer',
@@ -1275,12 +1815,25 @@ export class CompanySimulation {
             qa.tasksCompleted += 1;
             sec.tasksCompleted += 1;
 
-            const needsApproval =
-              this.config.requireHumanBoardApproval &&
-              (task.priority === 'critical' ||
-                task.domain === 'backend' ||
-                task.domain === 'database' ||
-                task.domain === 'devops');
+            const gateProject = this.projects.find(
+              (p) => p.directiveId === task.directiveId
+            );
+            if (gateProject) {
+              this.recordSdlcReview(
+                gateProject,
+                'qa_security',
+                'approved',
+                this.txt(
+                  `QA and Security signed off "${task.title}" after automated tests and security audit.`,
+                  `QA dan Keamanan menyetujui "${task.title}" setelah tes otomatis dan audit keamanan.`
+                ),
+                'qa'
+              );
+            }
+
+            // When the human Board gate is enabled, every deployable task must
+            // pass an explicit Board approval before it can reach production.
+            const needsApproval = this.config.requireHumanBoardApproval;
 
             if (needsApproval) {
               task.status = 'pending_approval';
@@ -1315,6 +1868,18 @@ export class CompanySimulation {
                 task.id
               );
             } else {
+              if (gateProject) {
+                this.recordSdlcReview(
+                  gateProject,
+                  'release',
+                  'approved',
+                  this.txt(
+                    'CTO approved the release because the Board gate is set to automatic.',
+                    'CTO menyetujui rilis karena gate Dewan diatur otomatis.'
+                  ),
+                  'cto'
+                );
+              }
               this.completeTaskDeployment(task);
             }
             this.broadcast({ type: 'task_upsert', payload: task });
@@ -1322,6 +1887,31 @@ export class CompanySimulation {
         }
       }
     }
+  }
+
+  private isReleaseApproved(project: RealProjectState): boolean {
+    if (!this.config.requireHumanBoardApproval) return true;
+    const release = project.reviews?.find((r) => r.stage === 'release');
+    return release?.decision === 'approved';
+  }
+
+  private maybeAutoDeployApprovedProject(project: RealProjectState): void {
+    if (this.disposed || !this.isReleaseApproved(project)) return;
+    if (this.inFlightDeploys.has(project.slug)) return;
+    if (
+      project.deployment?.status === 'running' ||
+      project.deployment?.status === 'deploying'
+    ) {
+      return;
+    }
+    const job = this.docker
+      .checkStatus()
+      .then((dockerState) => {
+        if (this.disposed || dockerState.available !== true) return null;
+        return this.deployProjectToDocker(project.slug);
+      })
+      .finally(() => this.pendingPromises.delete(job));
+    this.pendingPromises.add(job);
   }
 
   private completeTaskDeployment(task: WorkTask): void {
@@ -1486,37 +2076,83 @@ export class CompanySimulation {
       }
     }
 
-    // 2b. Spontaneous real two-way peer conversations during active work or Dev Visualization Mode
+    // 2b. Ownership-scoped peer sync: only active task/stage owners communicate as needed
     if (
       (hasActiveWork || this.config.autopilotEnabled) &&
       this.config.tickCount >= this.nextDialogueAllowedTick &&
-      this.inFlightDialogues.size === 0
+      this.dialogueQueue.length === 0 &&
+      this.activeDialogueKey === null &&
+      this.dialoguePumpTimer === null
     ) {
       this.nextDialogueAllowedTick = this.config.tickCount + 22;
-      const pool = this.agents.filter((a) => a.activity !== 'walking' && a.activity !== 'break');
-      if (pool.length >= 2) {
-        const speaker = pool[Math.floor(Math.random() * pool.length)];
-        const sameZonePeers = pool.filter((a) => a.id !== speaker.id && a.zone === speaker.zone);
-        const listener =
-          sameZonePeers.length > 0
-            ? sameZonePeers[Math.floor(Math.random() * sameZonePeers.length)]
-            : pool.find((a) => a.id !== speaker.id)!;
-        const activeDir = this.directives.find((d) => d.status === 'active');
-        const topic = activeDir
-          ? `delivery progress on "${activeDir.title}"`
-          : `workstation status (${speaker.statusNote}) and upcoming company initiatives`;
-        this.triggerAgentConversation(
-          speaker.id,
-          listener.id,
-          speaker.department === 'executive'
-            ? 'executive'
-            : speaker.department === 'engineering'
-              ? 'engineering'
-              : speaker.department === 'compliance'
+      const activeOwnedTasks = this.tasks.filter(
+        (t) => t.status !== 'done' && t.status !== 'rejected'
+      );
+
+      if (activeOwnedTasks.length > 0) {
+        const task =
+          activeOwnedTasks[Math.floor(Math.random() * activeOwnedTasks.length)];
+        let ownerId = task.assigneeId;
+        let counterpartId = this.isEngineeringDomain(task.domain)
+          ? 'code_reviewer'
+          : (this.agents.find((a) => a.id === task.assigneeId)?.reportsTo ?? 'ceo');
+
+        if (task.status === 'code_review') {
+          ownerId = 'code_reviewer';
+          counterpartId = task.assigneeId;
+        } else if (task.status === 'qa_security') {
+          ownerId = 'qa';
+          counterpartId = 'security';
+        } else if (task.status === 'pending_approval') {
+          ownerId = 'cto';
+          counterpartId = 'ceo';
+        }
+
+        const owner = this.agents.find((a) => a.id === ownerId);
+        const counterpart = this.agents.find((a) => a.id === counterpartId);
+        if (
+          owner &&
+          counterpart &&
+          owner.id !== counterpart.id &&
+          owner.activity !== 'break' &&
+          counterpart.activity !== 'break'
+        ) {
+          const channel: AgentMessage['channel'] =
+            owner.department === 'executive'
+              ? 'executive'
+              : owner.department === 'compliance'
                 ? 'compliance'
-                : 'business',
-          topic
+                : this.isEngineeringDomain(task.domain) ||
+                    task.status === 'code_review' ||
+                    task.status === 'qa_security'
+                  ? 'engineering'
+                  : 'business';
+          this.triggerAgentConversation(
+            owner.id,
+            counterpart.id,
+            channel,
+            `ownership check-in on "${task.title}" (${task.status})`,
+            task.id
+          );
+        }
+      } else if (this.config.autopilotEnabled) {
+        const leadIds = ['ceo', 'cto', 'cfo', 'coo'];
+        const leads = this.agents.filter(
+          (a) =>
+            leadIds.includes(a.id) &&
+            a.activity !== 'walking' &&
+            a.activity !== 'break'
         );
+        if (leads.length >= 2) {
+          const speaker = leads[0];
+          const listener = leads[1];
+          this.triggerAgentConversation(
+            speaker.id,
+            listener.id,
+            'executive',
+            `readiness & pipeline check (${speaker.statusNote})`
+          );
+        }
       }
     }
 
@@ -1764,6 +2400,16 @@ export class CompanySimulation {
         'Product Spec'
       );
       project.stage = 'design_copy';
+      this.recordSdlcReview(
+        project,
+        'planning',
+        'approved',
+        this.txt(
+          'CPO approved the product roadmap spec and delivery sequencing.',
+          'CPO menyetujui spesifikasi roadmap produk dan urutan pengiriman.'
+        ),
+        'cpo'
+      );
     } else if (phase === 'non_eng' && task.domain === 'compliance') {
       this.workspace.writeProjectFile(
         project,
@@ -1794,68 +2440,140 @@ export class CompanySimulation {
         );
       }
     } else if (phase === 'build' && task.domain === 'architecture') {
-      this.workspace.writeProjectFile(
+      if (!this.workspace.readProjectFile(project.slug, 'package.json')) {
+        this.workspace.writeProjectFile(
+          project,
+          'package.json',
+          this.workspace.generatePackageJson(project.slug, project.title),
+          task.assigneeId,
+          'Architecture Package'
+        );
+      }
+      this.recordSdlcReview(
         project,
-        'package.json',
-        this.workspace.generatePackageJson(project.slug, project.title),
-        task.assigneeId,
-        'Architecture Package'
+        'architecture',
+        'approved',
+        this.txt(
+          'CTO approved application architecture, package contract, and runtime topology.',
+          'CTO menyetujui arsitektur aplikasi, kontrak paket, dan topologi runtime.'
+        ),
+        'cto'
       );
     } else if (phase === 'build' && task.domain === 'database') {
-      this.workspace.writeProjectFile(
-        project,
-        'schema.sql',
-        this.workspace.generateDatabaseSchemaSql(project.slug),
-        task.assigneeId,
-        'Database Schema'
-      );
+      if (!this.workspace.readProjectFile(project.slug, 'schema.sql')) {
+        const entity = this.getProjectEntity(project);
+        this.workspace.writeProjectFile(
+          project,
+          'schema.sql',
+          this.workspace.generateDatabaseSchemaSql(project.slug, entity),
+          task.assigneeId,
+          'Database Schema'
+        );
+      }
     } else if (phase === 'build' && task.domain === 'backend') {
-      this.workspace.writeProjectFile(
-        project,
-        'src/domain.mjs',
-        this.workspace.generateBackendDomainMjs(project.title),
-        task.assigneeId,
-        'Backend Domain'
-      );
-      this.workspace.writeProjectFile(
-        project,
-        'src/server.mjs',
-        this.workspace.generateBackendServerMjs(),
-        task.assigneeId,
-        'Backend HTTP Server'
-      );
-      this.workspace.writeProjectFile(
-        project,
-        'tests/app.test.mjs',
-        this.workspace.generateProductTestMjs(),
-        'qa',
-        'Integration Test Suite'
-      );
+      // Only fill gaps. AI-generated bespoke backend files must never be
+      // replaced by the generic scaffold during the SDLC build stage.
+      const entity = this.getProjectEntity(project);
+      if (!this.workspace.readProjectFile(project.slug, 'src/domain.mjs')) {
+        this.workspace.writeProjectFile(
+          project,
+          'src/domain.mjs',
+          this.workspace.generatePersistentDomainMjs(project.title, entity),
+          task.assigneeId,
+          'Backend Domain'
+        );
+      }
+      if (!this.workspace.readProjectFile(project.slug, 'src/server.mjs')) {
+        this.workspace.writeProjectFile(
+          project,
+          'src/server.mjs',
+          this.workspace.generatePersistentServerMjs(entity),
+          task.assigneeId,
+          'Backend HTTP Server'
+        );
+      }
+      if (!this.workspace.readProjectFile(project.slug, 'tests/app.test.mjs')) {
+        this.workspace.writeProjectFile(
+          project,
+          'tests/app.test.mjs',
+          this.workspace.generatePersistentTestMjs(entity),
+          'qa',
+          'Integration Test Suite'
+        );
+      }
     } else if (phase === 'build' && task.domain === 'design') {
-      const css = this.workspace.generateDesignSystemCss();
-      this.workspace.writeProjectFile(
-        project,
-        'styles.css',
-        css,
-        task.assigneeId,
-        'UI/UX Design'
-      );
+      if (!this.workspace.readProjectFile(project.slug, 'styles.css')) {
+        const css = this.workspace.generateDesignSystemCss();
+        this.workspace.writeProjectFile(
+          project,
+          'styles.css',
+          css,
+          task.assigneeId,
+          'UI/UX Design'
+        );
+      }
       project.stage = 'building';
     } else if (phase === 'build' && task.domain === 'frontend') {
       this.ensureFullstackProjectFiles(project);
       project.stage = 'verifying';
+      this.recordSdlcReview(
+        project,
+        'implementation',
+        'approved',
+        this.txt(
+          'Tech Lead verified the implementation against the approved plan and coding standards.',
+          'Tech Lead memverifikasi implementasi terhadap rencana yang disetujui dan standar kode.'
+        ),
+        'code_reviewer'
+      );
     } else if (phase === 'review_qa' && task.domain === 'frontend') {
       this.ensureFullstackProjectFiles(project);
       this.runRealVerificationAsync(project);
     } else if (phase === 'pending_deploy' && task.domain === 'frontend') {
       project.stage = 'pending_deploy';
+      this.recordSdlcReview(
+        project,
+        'release',
+        'pending',
+        this.txt(
+          'QA and Security are green. Awaiting Board deployment approval.',
+          'QA dan Keamanan sudah hijau. Menunggu persetujuan deploy dari Dewan.'
+        ),
+        null
+      );
     } else if (phase === 'deploy' && task.domain === 'frontend') {
       this.ensureFullstackProjectFiles(project);
       if (!this.workspace.readProjectFile(project.slug, '05-qa-report.md')) {
         this.runRealVerificationAsync(project);
       }
+      // Never flip a project live while the Board release gate is still pending.
+      if (!this.isReleaseApproved(project)) {
+        project.stage = 'pending_deploy';
+        this.recordSdlcReview(
+          project,
+          'release',
+          'pending',
+          this.txt(
+            'Deployment blocked: Board release approval is still pending.',
+            'Deploy diblokir: persetujuan rilis dari Dewan masih menunggu.'
+          ),
+          null
+        );
+        this.broadcast({ type: 'project_upsert', payload: project });
+        return;
+      }
       project.stage = 'live';
       project.deployedAt = Date.now();
+      this.recordSdlcReview(
+        project,
+        'deployment',
+        'approved',
+        this.txt(
+          'DevOps verified the deployment, service health, and seeded dummy database.',
+          'DevOps memverifikasi deploy, kesehatan layanan, dan database dummy yang sudah di-seed.'
+        ),
+        'devops'
+      );
     }
 
     this.broadcast({ type: 'project_upsert', payload: project });
@@ -1868,11 +2586,18 @@ export class CompanySimulation {
     const canWriteFrontend =
       project.codegenStatus !== 'generating' || forceScaffold;
 
+    this.initializeProjectSdlc(project);
+
     const dir = this.directives.find((d) => d.id === project.directiveId);
+    const entity = this.workspace.describeProjectEntity(
+      project.title,
+      dir?.description || project.title
+    );
     const domainScaffold = this.workspace.generateDomainAppScaffold(
       project.slug,
       project.title,
-      dir?.description || project.title
+      dir?.description || project.title,
+      entity
     );
 
     if (domainScaffold) {
@@ -1921,7 +2646,20 @@ export class CompanySimulation {
       }
     }
 
-    if (project.techStack === 'python') {
+    const isPyProject =
+      project.techStack === 'python' ||
+      Boolean(this.workspace.readProjectFile(project.slug, 'src/server.py'));
+    if (isPyProject) {
+      project.techStack = 'python';
+      if (!this.workspace.readProjectFile(project.slug, 'Dockerfile')) {
+        this.workspace.writeProjectFile(
+          project,
+          'Dockerfile',
+          this.workspace.generatePythonDockerfile(),
+          'devops',
+          'Python Docker Spec'
+        );
+      }
       if (!this.workspace.readProjectFile(project.slug, 'docker-compose.yml')) {
         this.workspace.writeProjectFile(
           project,
@@ -1940,6 +2678,16 @@ export class CompanySimulation {
           'Docker Ignore'
         );
       }
+      if (!this.workspace.readProjectFile(project.slug, '.github/workflows/ci.yml')) {
+        this.workspace.writeProjectFile(
+          project,
+          '.github/workflows/ci.yml',
+          this.workspace.generateCiWorkflowYaml(project.slug, 'python'),
+          'devops',
+          'GitHub Actions CI'
+        );
+      }
+      this.writeProxySpecFiles(project);
       return;
     }
 
@@ -1956,7 +2704,7 @@ export class CompanySimulation {
       this.workspace.writeProjectFile(
         project,
         'schema.sql',
-        this.workspace.generateDatabaseSchemaSql(project.slug),
+        this.workspace.generateDatabaseSchemaSql(project.slug, entity),
         'db_engineer',
         'Database Schema'
       );
@@ -1965,7 +2713,7 @@ export class CompanySimulation {
       this.workspace.writeProjectFile(
         project,
         'src/domain.mjs',
-        this.workspace.generateBackendDomainMjs(project.title),
+        this.workspace.generatePersistentDomainMjs(project.title, entity),
         'backend',
         'Backend Domain'
       );
@@ -1974,7 +2722,7 @@ export class CompanySimulation {
       this.workspace.writeProjectFile(
         project,
         'src/server.mjs',
-        this.workspace.generateBackendServerMjs(),
+        this.workspace.generatePersistentServerMjs(entity),
         'backend',
         'Backend HTTP Server'
       );
@@ -1983,7 +2731,7 @@ export class CompanySimulation {
       this.workspace.writeProjectFile(
         project,
         'tests/app.test.mjs',
-        this.workspace.generateProductTestMjs(),
+        this.workspace.generatePersistentTestMjs(entity),
         'qa',
         'Integration Test Suite'
       );
@@ -2073,16 +2821,76 @@ export class CompanySimulation {
         'Docker Ignore'
       );
     }
+    if (!this.workspace.readProjectFile(project.slug, '.github/workflows/ci.yml')) {
+      this.workspace.writeProjectFile(
+        project,
+        '.github/workflows/ci.yml',
+        this.workspace.generateCiWorkflowYaml(project.slug, 'nodejs'),
+        'devops',
+        'GitHub Actions CI'
+      );
+    }
+    this.writeProxySpecFiles(project);
+  }
+
+  private resolveProxyDomain(slug: string, customDomain?: string): string | null {
+    const cleanCustom = customDomain?.trim();
+    if (cleanCustom) return cleanCustom;
+    if (this.proxyBaseDomain) return `${slug}.${this.proxyBaseDomain}`;
+    return `${slug}.avc.local`;
+  }
+
+  private writeProxySpecFiles(
+    project: RealProjectState,
+    customDomain?: string,
+    hostPort = 3100
+  ): string {
+    const domain = this.resolveProxyDomain(project.slug, customDomain) ?? `${project.slug}.avc.local`;
+    const proxy = this.workspace.generateProxyConfigs(project.slug, domain, hostPort);
+    this.workspace.writeProjectFile(
+      project,
+      'deploy/Caddyfile',
+      proxy.caddyfile,
+      'devops',
+      'Caddy SSL Proxy'
+    );
+    this.workspace.writeProjectFile(
+      project,
+      'deploy/nginx.conf',
+      proxy.nginxConf,
+      'devops',
+      'Nginx SSL Proxy'
+    );
+    return domain;
   }
 
   public async deployProjectToDocker(
     slug: string,
-    preferredPort?: number
+    preferredPort?: number,
+    customDomain?: string
+  ): Promise<RealProjectState | null> {
+    const existingDeploy = this.inFlightDeploys.get(slug);
+    if (existingDeploy) {
+      return existingDeploy;
+    }
+
+    const deployPromise = this.executeDockerDeploy(slug, preferredPort, customDomain).finally(() => {
+      this.inFlightDeploys.delete(slug);
+    });
+    this.inFlightDeploys.set(slug, deployPromise);
+    return deployPromise;
+  }
+
+  private async executeDockerDeploy(
+    slug: string,
+    preferredPort?: number,
+    customDomain?: string
   ): Promise<RealProjectState | null> {
     const project = this.projects.find((p) => p.slug === slug);
     if (!project) return null;
 
     this.ensureFullstackProjectFiles(project);
+    const proxyDomain = this.writeProxySpecFiles(project, customDomain, preferredPort ?? 3100);
     const projectDir = this.workspace.getProjectDir(project.slug);
     const syncedSha = await this.gitManager.syncMainWorkspace(
       projectDir,
@@ -2113,16 +2921,41 @@ export class CompanySimulation {
     const spot = SERVER_CHECK_SPOTS[Math.floor(Math.random() * SERVER_CHECK_SPOTS.length)];
     this.moveAgentTo('devops', spot, `${this.txt('Containerizing', 'Membangun Docker')} ${slug}`);
 
+    this.appendProjectBuildLog(
+      project,
+      'docker_build',
+      'info',
+      `Starting Docker container build for ${project.slug} (${gitBranch}${gitCommitSha ? `:${gitCommitSha}` : ''})`
+    );
     const result = await this.docker.deployProject(
       project.slug,
       projectDir,
       preferredPort,
-      { branch: gitBranch, commitSha: gitCommitSha }
+      { branch: gitBranch, commitSha: gitCommitSha, proxyDomain },
+      (stream, line) => {
+        if (!this.disposed) {
+          this.appendProjectBuildLog(project, 'docker_build', stream, line);
+        }
+      }
     );
     project.deployment = result;
+    if (result.status === 'running' && result.hostPort) {
+      this.writeProxySpecFiles(project, customDomain, result.hostPort);
+    }
     if (result.status === 'running') {
       project.stage = 'live';
       project.deployedAt = Date.now();
+      this.syncProjectServiceStatus(project, 'running', result.hostPort);
+      this.recordSdlcReview(
+        project,
+        'deployment',
+        'approved',
+        this.txt(
+          'DevOps verified the Docker Compose stack, application health, PostgreSQL, and Redis services.',
+          'DevOps memverifikasi stack Docker Compose, kesehatan aplikasi, layanan PostgreSQL, dan Redis.'
+        ),
+        'devops'
+      );
       this.appendAgentLog(
         'devops',
         'deploy',
@@ -2138,6 +2971,7 @@ export class CompanySimulation {
         `Deployed "${project.title}" from Git branch ${gitBranch}${gitCommitSha ? ` (${gitCommitSha})` : ''} into Docker container ${result.containerName} at ${result.liveUrl}`
       );
     } else {
+      this.syncProjectServiceStatus(project, 'failed');
       this.postMessage(
         'devops',
         'cto',
@@ -2151,6 +2985,38 @@ export class CompanySimulation {
     this.broadcast({ type: 'project_upsert', payload: project });
     this.persist();
     return project;
+  }
+
+  private reconcileDockerDeploymentsAsync(): void {
+    if (this.disposed || this.projects.length === 0) return;
+    const job = this.docker
+      .listRunningAvcContainers()
+      .then((running) => {
+        if (this.disposed || running.size === 0) return;
+        let updated = false;
+        for (const project of this.projects) {
+          const cName = `avc-${project.slug.toLowerCase()}`;
+          const active = running.get(cName);
+          if (active && active.hostPort) {
+            project.deployment = {
+              target: this.docker.getMode(),
+              status: 'running',
+              containerName: active.containerName,
+              imageTag: `avc-client-${project.slug.toLowerCase()}:latest`,
+              hostPort: active.hostPort,
+              liveUrl: `http://localhost:${active.hostPort}`,
+              lastError: null,
+              gitBranch: project.gitRepo?.defaultBranch ?? 'main',
+              gitCommitSha: project.gitRepo?.latestCommitSha ?? null,
+              updatedAt: Date.now(),
+            };
+            updated = true;
+          }
+        }
+        if (updated) this.persist();
+      })
+      .finally(() => this.pendingPromises.delete(job));
+    this.pendingPromises.add(job);
   }
 
   private buildCompanyContextSummary(): string {
@@ -2219,6 +3085,12 @@ export class CompanySimulation {
             `Membuka Git PR ${res.branch} (${res.commitSha ?? 'lokal'}): ${res.diffSummary}`
           )
         );
+        this.appendProjectBuildLog(
+          project,
+          'git_pr',
+          'info',
+          `PR opened: ${res.branch} (${res.commitSha ?? 'local'}) — ${res.diffSummary}`
+        );
         this.broadcast({ type: 'project_upsert', payload: project });
       })
       .finally(() => this.pendingPromises.delete(job));
@@ -2251,14 +3123,18 @@ export class CompanySimulation {
             `Menggabungkan PR ${pr.branch} -> main (${pr.mergeCommitSha ?? 'clean'})`
           )
         );
+        this.appendProjectBuildLog(
+          project,
+          'git_pr',
+          'stdout',
+          `Merged ${pr.branch} -> main (${pr.mergeCommitSha ?? 'clean'})`
+        );
         this.broadcast({ type: 'project_upsert', payload: project });
 
-        // Integrate directly with installed local Docker if project is live/verified & daemon is reachable
-        if (task.domain === 'frontend' && !project.deployment?.liveUrl) {
-          const dockerState = await this.docker.checkStatus();
-          if (dockerState.available && !this.disposed) {
-            await this.deployProjectToDocker(project.slug);
-          }
+        // Auto-deploy only after the Board release gate is approved. With the
+        // gate enabled this defers rollout until decideApproval() runs.
+        if (task.domain === 'frontend') {
+          this.maybeAutoDeployApprovedProject(project);
         }
       })
       .finally(() => this.pendingPromises.delete(job));
@@ -2272,17 +3148,29 @@ export class CompanySimulation {
     topic: string,
     taskId?: string
   ): void {
-    if (this.disposed || initiatorId === responderId) return;
+    if (this.disposed || this.config.halted || initiatorId === responderId) return;
     const convKey = `${initiatorId}:${responderId}:${topic.slice(0, 32)}`;
-    if (this.inFlightDialogues.has(convKey) || this.inFlightDialogues.size >= 2) {
+    if (this.activeDialogueKey === convKey || this.queuedDialogueKeys.has(convKey)) return;
+
+    this.queuedDialogueKeys.add(convKey);
+    this.dialogueQueue.push({ key: convKey, initiatorId, responderId, channel, topic, taskId });
+    this.processDialogueQueue();
+  }
+
+  private processDialogueQueue(): void {
+    if (this.disposed || this.config.halted || this.activeDialogueKey) return;
+    const entry = this.dialogueQueue.shift();
+    if (!entry) return;
+    this.queuedDialogueKeys.delete(entry.key);
+
+    const initiator = this.agents.find((a) => a.id === entry.initiatorId);
+    const responder = this.agents.find((a) => a.id === entry.responderId);
+    if (!initiator || !responder) {
+      this.processDialogueQueue();
       return;
     }
 
-    const initiator = this.agents.find((a) => a.id === initiatorId);
-    const responder = this.agents.find((a) => a.id === responderId);
-    if (!initiator || !responder) return;
-
-    this.inFlightDialogues.add(convKey);
+    this.activeDialogueKey = entry.key;
 
     // Walk over to peer only when physically communicating across desks
     if (
@@ -2302,46 +3190,51 @@ export class CompanySimulation {
     const context = this.buildCompanyContextSummary();
     const lang = this.config.language;
     const currency = this.config.currency;
+    const epoch = this.workEpoch;
+    const cancelled = () => this.disposed || this.config.halted || epoch !== this.workEpoch;
 
     const job = (async () => {
       const turn1 = await this.brain.generatePeerDialogueTurn(
         initiator,
         responder,
-        topic,
+        entry.topic,
         null,
         context,
         lang,
         currency
       );
-      if (this.disposed) return;
+      if (cancelled()) return;
 
       initiator.tokensUsed += turn1.tokens;
       this.financials.totalComputeCostUsd += (turn1.tokens / 1000) * 0.002;
       initiator.speechBubble = turn1.reply.slice(0, 72) + (turn1.reply.length > 72 ? '...' : '');
       initiator.speechExpiresAt = Date.now() + 6500;
-      this.postMessage(initiator.id, responder.id, channel, turn1.reply, taskId);
+      this.postMessage(initiator.id, responder.id, entry.channel, turn1.reply, entry.taskId);
       this.appendAgentLog(
         initiator.id,
         'comms',
         `-> ${responder.title}: ${turn1.reply.slice(0, 75)}`
       );
 
+      await this.delayDialogue(900);
+      if (cancelled()) return;
+
       const turn2 = await this.brain.generatePeerDialogueTurn(
         responder,
         initiator,
-        topic,
+        entry.topic,
         turn1.reply,
         context,
         lang,
         currency
       );
-      if (this.disposed) return;
+      if (cancelled()) return;
 
       responder.tokensUsed += turn2.tokens;
       this.financials.totalComputeCostUsd += (turn2.tokens / 1000) * 0.002;
       responder.speechBubble = turn2.reply.slice(0, 72) + (turn2.reply.length > 72 ? '...' : '');
       responder.speechExpiresAt = Date.now() + 6500;
-      this.postMessage(responder.id, initiator.id, channel, turn2.reply, taskId);
+      this.postMessage(responder.id, initiator.id, entry.channel, turn2.reply, entry.taskId);
       this.appendAgentLog(
         responder.id,
         'comms',
@@ -2349,11 +3242,23 @@ export class CompanySimulation {
       );
       this.persist();
     })().finally(() => {
-      this.inFlightDialogues.delete(convKey);
       this.pendingPromises.delete(job);
+      if (this.activeDialogueKey === entry.key) this.activeDialogueKey = null;
+      if (this.disposed || this.config.halted) return;
+      if (this.dialoguePumpTimer) clearTimeout(this.dialoguePumpTimer);
+      this.dialoguePumpTimer = setTimeout(() => {
+        this.dialoguePumpTimer = null;
+        this.processDialogueQueue();
+      }, 1100);
     });
 
     this.pendingPromises.add(job);
+  }
+
+  private delayDialogue(ms: number): Promise<void> {
+    return new Promise((resolve) => {
+      setTimeout(resolve, ms);
+    });
   }
 
   public async stopProjectDocker(slug: string): Promise<RealProjectState | null> {
@@ -2362,6 +3267,7 @@ export class CompanySimulation {
 
     const result = await this.docker.stopProject(project.slug);
     project.deployment = result;
+    this.syncProjectServiceStatus(project, 'stopped');
     this.broadcast({ type: 'project_upsert', payload: project });
     this.persist();
     return project;
@@ -2384,6 +3290,266 @@ export class CompanySimulation {
     return project;
   }
 
+  public async reviseProject(
+    slug: string,
+    instructions: string,
+    targetFilename?: string
+  ): Promise<RealProjectState | null> {
+    const project = this.projects.find((p) => p.slug === slug);
+    if (!project) return null;
+
+    const cleanInstructions = instructions.trim();
+    if (!cleanInstructions) {
+      throw new Error('Revision instructions are required.');
+    }
+
+    const projectDir = this.workspace.getProjectDir(project.slug);
+    this.ensureFullstackProjectFiles(project, false);
+
+    project.codegenStatus = 'generating';
+    project.stage = 'building';
+    this.appendProjectBuildLog(
+      project,
+      'codegen',
+      'info',
+      `Revision started${targetFilename ? ` (${targetFilename})` : ''}: ${cleanInstructions.slice(0, 140)}`
+    );
+    this.postMessage(
+      'board_user',
+      'fullstack',
+      'engineering',
+      this.txt(
+        `Revision request on "${project.title}"${targetFilename ? ` (${targetFilename})` : ''}: ${cleanInstructions}`,
+        `Permintaan revisi pada "${project.title}"${targetFilename ? ` (${targetFilename})` : ''}: ${cleanInstructions}`
+      )
+    );
+    const fullstack = this.agents.find((a) => a.id === 'fullstack');
+    if (fullstack) {
+      fullstack.statusNote = this.txt(
+        `Revising ${project.slug}`,
+        `Revisi ${project.slug}`
+      );
+      fullstack.speechBubble = this.txt(
+        `Revisi: ${cleanInstructions.slice(0, 48)}`,
+        `Revisi: ${cleanInstructions.slice(0, 48)}`
+      );
+      fullstack.speechExpiresAt = Date.now() + 6500;
+    }
+    this.broadcast({ type: 'project_upsert', payload: project });
+
+    const reportFiles = new Set([
+      '04-code-review.md',
+      '05-qa-report.md',
+      '06-security-audit.md',
+    ]);
+    const candidateNames = Array.from(
+      new Set([
+        ...(targetFilename ? [targetFilename] : []),
+        'index.html',
+        'styles.css',
+        'app.js',
+        'src/domain.mjs',
+        'src/server.mjs',
+        'src/server.py',
+        'tests/app.test.mjs',
+        'tests/test_app.py',
+        'schema.sql',
+        'db/init.sql',
+        'package.json',
+        '01-product-spec.md',
+        '02-marketing-copy.json',
+        ...project.files
+          .map((f) => f.filename)
+          .filter((name) => !reportFiles.has(name) || name === targetFilename),
+      ])
+    );
+    const currentFiles: Record<string, string> = {};
+    for (const rel of candidateNames) {
+      const content = this.workspace.readProjectFile(project.slug, rel);
+      if (content !== null) currentFiles[rel] = content;
+    }
+
+    const llmRes = await this.brain.reviseProjectFiles(
+      project.slug,
+      project.title,
+      project.techStack ?? 'nodejs',
+      currentFiles,
+      cleanInstructions,
+      targetFilename,
+      this.config.language
+    );
+
+    const writtenFiles: string[] = [];
+    if (llmRes && Object.keys(llmRes.files).length > 0) {
+      for (const [relPath, body] of Object.entries(llmRes.files)) {
+        this.workspace.writeProjectFile(
+          project,
+          relPath,
+          body,
+          'fullstack',
+          `Revision (${llmRes.source})`
+        );
+        writtenFiles.push(relPath);
+      }
+      project.generationSource = llmRes.source;
+    } else {
+      const stamp = new Date().toISOString();
+      const escHtml = (val: string) =>
+        val
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;');
+
+      const existingSpec =
+        currentFiles['01-product-spec.md'] ?? `# Product Specification: ${project.title}\n`;
+      const updatedSpec = `${existingSpec.trimEnd()}\n\n## Revision (${stamp})\n- **Scope**: ${targetFilename || 'Full Project'}\n- **Notes**: ${cleanInstructions}\n`;
+      this.workspace.writeProjectFile(
+        project,
+        '01-product-spec.md',
+        updatedSpec,
+        'cpo',
+        'Revision Spec'
+      );
+      writtenFiles.push('01-product-spec.md');
+
+      if (currentFiles['index.html']) {
+        let html = currentFiles['index.html'];
+        const revisionBlock = `<section id="avc-revision-banner" class="card" style="margin-top:20px;border-color:var(--accent);">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+          <strong style="color:var(--accent);">Revision Applied</strong>
+          <span class="badge">${escHtml(stamp.slice(0, 19).replace('T', ' '))} UTC</span>
+        </div>
+        <p style="margin:8px 0 0;">${escHtml(cleanInstructions)}</p>
+      </section>`;
+        if (/<section id="avc-revision-banner"[\s\S]*?<\/section>/.test(html)) {
+          html = html.replace(
+            /<section id="avc-revision-banner"[\s\S]*?<\/section>/,
+            revisionBlock
+          );
+        } else if (html.includes('</main>')) {
+          html = html.replace('</main>', `      ${revisionBlock}\n    </main>`);
+        }
+        this.workspace.writeProjectFile(
+          project,
+          'index.html',
+          html,
+          'frontend',
+          'Revision UI'
+        );
+        writtenFiles.push('index.html');
+      }
+
+      if (
+        targetFilename &&
+        currentFiles[targetFilename] &&
+        !writtenFiles.includes(targetFilename)
+      ) {
+        const cleanComment = cleanInstructions.replace(/[\r\n]+/g, ' ').slice(0, 140);
+        const existingTarget = currentFiles[targetFilename];
+        let nextTarget = existingTarget;
+        if (targetFilename.endsWith('.css')) {
+          nextTarget = `${existingTarget.trimEnd()}\n\n/* Revision (${stamp}): ${cleanComment.replace(/\*\//g, '')} */\n`;
+        } else if (
+          targetFilename.endsWith('.js') ||
+          targetFilename.endsWith('.mjs')
+        ) {
+          nextTarget = `${existingTarget.trimEnd()}\n\n// Revision (${stamp}): ${cleanComment}\n`;
+        } else if (targetFilename.endsWith('.py') || targetFilename.endsWith('.sql')) {
+          const prefix = targetFilename.endsWith('.sql') ? '--' : '#';
+          nextTarget = `${existingTarget.trimEnd()}\n\n${prefix} Revision (${stamp}): ${cleanComment}\n`;
+        } else if (targetFilename.endsWith('.md')) {
+          nextTarget = `${existingTarget.trimEnd()}\n\n### Revision (${stamp})\n${cleanInstructions}\n`;
+        }
+        if (nextTarget !== existingTarget) {
+          this.workspace.writeProjectFile(
+            project,
+            targetFilename,
+            nextTarget,
+            'fullstack',
+            'Revision Patch'
+          );
+          writtenFiles.push(targetFilename);
+        }
+      }
+    }
+
+    await this.gitManager.ensureRepoInitialized(projectDir, project.title);
+    const branchName = `rev/${slug.slice(0, 12)}-${randomUUID().slice(0, 4)}`;
+    const prRes = await this.gitManager.commitFeatureBranch(
+      projectDir,
+      branchName,
+      fullstack?.name ?? "Liam O'Connor",
+      'fullstack@ai-virtual-company.local',
+      `feat(revision): ${cleanInstructions.slice(0, 72)}`
+    );
+    const mergeRes = await this.gitManager.mergePullRequest(
+      projectDir,
+      prRes.branch,
+      'Victor Hugo',
+      `Revision: ${cleanInstructions.slice(0, 64)}`
+    );
+    if (project.gitRepo) {
+      project.gitRepo.initialized = true;
+      project.gitRepo.pullRequests.push({
+        id: `pr-rev-${randomUUID().slice(0, 4)}`,
+        taskId: 'revision',
+        title: `Revisi: ${cleanInstructions.slice(0, 60)}`,
+        branch: prRes.branch,
+        baseBranch: 'main',
+        commitSha: prRes.commitSha,
+        mergeCommitSha: mergeRes.mergeCommitSha,
+        authorId: 'fullstack',
+        reviewerId: 'code_reviewer',
+        status: 'merged',
+        diffSummary: prRes.diffSummary,
+        filesChanged: prRes.filesChanged,
+        createdAt: Date.now(),
+        mergedAt: Date.now(),
+      });
+      project.gitRepo.latestCommitSha =
+        mergeRes.mergeCommitSha ?? prRes.commitSha ?? project.gitRepo.latestCommitSha;
+    }
+
+    this.appendProjectBuildLog(
+      project,
+      'git_pr',
+      'stdout',
+      `Revision merged (${prRes.branch} -> main): ${writtenFiles.join(', ')}`
+    );
+
+    const res = await this.verifier.verifyProjectDirectory(projectDir, project.slug);
+    project.codegenStatus = llmRes ? 'ai_ready' : 'scaffold_ready';
+    project.stage =
+      res.buildPassed && res.qaPassed
+        ? this.isReleaseApproved(project)
+          ? 'live'
+          : 'pending_deploy'
+        : 'verifying';
+    this.applyVerificationResult(project, res);
+
+    this.postMessage(
+      'fullstack',
+      'ceo',
+      'engineering',
+      this.txt(
+        `Revision completed on "${project.title}" (${writtenFiles.length} file(s) updated, ${res.testSummary}).`,
+        `Revisi selesai pada "${project.title}" (${writtenFiles.length} file diperbarui, ${res.testSummary}).`
+      )
+    );
+    this.appendAgentLog(
+      'fullstack',
+      'work',
+      this.txt(
+        `Completed revision (${prRes.branch}): ${cleanInstructions.slice(0, 60)}`,
+        `Menyelesaikan revisi (${prRes.branch}): ${cleanInstructions.slice(0, 60)}`
+      )
+    );
+    this.broadcast({ type: 'project_upsert', payload: project });
+    this.persist();
+    return project;
+  }
+
   private runRealVerificationAsync(project: RealProjectState): void {
     if (this.disposed || this.inFlightVerifications.has(project.slug)) return;
     this.inFlightVerifications.add(project.slug);
@@ -2391,18 +3557,115 @@ export class CompanySimulation {
     const projectDir = this.workspace.getProjectDir(project.slug);
     const job = this.gitManager
       .runExclusive(projectDir, async () => {
-        if (this.disposed) return null;
+        if (this.disposed) return;
         this.ensureFullstackProjectFiles(project);
-        return this.verifier.verifyProjectDirectory(projectDir, project.slug);
-      })
-      .then((res) => {
-        if (this.disposed || !res) return;
-        this.applyVerificationResult(project, res);
+        let res = await this.verifier.verifyProjectDirectory(projectDir, project.slug);
+        if (this.disposed) return;
+
+        const failedGate = !res.buildPassed || !res.qaPassed || !res.securityPassed;
+        if (
+          failedGate &&
+          !this.repairAttempted.has(project.slug) &&
+          this.brain.getStatus().mode !== 'offline_autopilot'
+        ) {
+          this.repairAttempted.add(project.slug);
+          const sourceFiles: Record<string, string> = {};
+          for (const rel of Array.from(
+            new Set([
+              'index.html',
+              'styles.css',
+              'app.js',
+              'src/server.py',
+              'src/server.mjs',
+              'src/domain.mjs',
+              'tests/test_app.py',
+              'tests/app.test.mjs',
+              'schema.sql',
+              'package.json',
+              ...project.files
+                .map((f) => f.filename)
+                .filter(
+                  (name) =>
+                    name !== '04-code-review.md' &&
+                    name !== '05-qa-report.md' &&
+                    name !== '06-security-audit.md'
+                ),
+            ])
+          )) {
+            const content = this.workspace.readProjectFile(project.slug, rel);
+            if (content) sourceFiles[rel] = content;
+          }
+          const diagnostics = `${res.reviewReport}\n\n${res.qaReport}\n\n${res.securityReport}`;
+          const patched = await this.brain.repairFailedProjectFiles(
+            project.slug,
+            project.title,
+            project.techStack ?? 'nodejs',
+            sourceFiles,
+            diagnostics
+          );
+          if (patched && !this.disposed) {
+            for (const [relPath, body] of Object.entries(patched)) {
+              this.workspace.writeProjectFile(
+                project,
+                relPath,
+                body,
+                'fullstack',
+                'AI Self-Healing Fix'
+              );
+            }
+            const prRes = await this.gitManager.commitFeatureBranch(
+              projectDir,
+              `fix/auto-repair-${project.slug.slice(0, 12)}`,
+              "Liam O'Connor",
+              'fullstack@ai-virtual-company.local',
+              `fix: auto-repair verification failures on ${project.slug}`
+            );
+            const mergeRes = await this.gitManager.mergePullRequest(
+              projectDir,
+              prRes.branch,
+              'Victor Hugo',
+              `Auto-Repair Verification Fix`
+            );
+            if (project.gitRepo) {
+              project.gitRepo.pullRequests.push({
+                id: `pr-fix-${randomUUID().slice(0, 4)}`,
+                taskId: 'auto-repair',
+                title: 'AI Self-Healing Verification Fix',
+                branch: prRes.branch,
+                baseBranch: 'main',
+                commitSha: prRes.commitSha,
+                mergeCommitSha: mergeRes.mergeCommitSha,
+                authorId: 'fullstack',
+                reviewerId: 'code_reviewer',
+                status: 'merged',
+                diffSummary: prRes.diffSummary,
+                filesChanged: prRes.filesChanged,
+                createdAt: Date.now(),
+                mergedAt: Date.now(),
+              });
+              project.gitRepo.latestCommitSha =
+                mergeRes.mergeCommitSha ?? project.gitRepo.latestCommitSha;
+            }
+            this.appendAgentLog(
+              'fullstack',
+              'llm',
+              this.txt(
+                `Self-healing patch applied (${Object.keys(patched).length} file(s)) on ${prRes.branch}`,
+                `Patch self-healing diterapkan (${Object.keys(patched).length} file) di ${prRes.branch}`
+              )
+            );
+            res = await this.verifier.verifyProjectDirectory(projectDir, project.slug);
+          }
+        }
+
+        if (!this.disposed) {
+          this.applyVerificationResult(project, res);
+        }
       })
       .finally(() => {
-        this.inFlightVerifications.delete(project.slug);
-        this.pendingPromises.delete(job);
-      });
+      this.inFlightVerifications.delete(project.slug);
+      this.pendingPromises.delete(job);
+    });
     this.pendingPromises.add(job);
   }
 
@@ -2435,6 +3698,12 @@ export class CompanySimulation {
     project.qaPassed = res.qaPassed;
     project.securityPassed = res.securityPassed;
     project.testSummary = res.testSummary;
+    this.appendProjectBuildLog(
+      project,
+      'verify',
+      res.buildPassed && res.qaPassed ? 'stdout' : 'stderr',
+      `Build: ${res.buildPassed ? 'PASS' : 'FAIL'} | QA: ${res.testSummary} | Sec: ${res.securityPassed ? 'CLEAR' : 'FLAG'}`
+    );
     this.appendAgentLog(
       'qa',
       'qa',
@@ -2455,6 +3724,225 @@ export class CompanySimulation {
     this.persist();
   }
 
+  public async pushProjectToGitRemote(
+    slug: string,
+    remoteUrl: string,
+    token?: string
+  ): Promise<{ ok: boolean; remoteUrl: string; output: string; project?: RealProjectState }> {
+    const project = this.projects.find((p) => p.slug === slug);
+    if (!project) {
+      return { ok: false, remoteUrl, output: 'Project not found.' };
+    }
+    const projectDir = this.workspace.getProjectDir(project.slug);
+    await this.gitManager.ensureRepoInitialized(projectDir, project.title);
+    const branch = project.gitRepo?.defaultBranch ?? 'main';
+    await this.gitManager.syncMainWorkspace(projectDir, `chore: sync before remote push`);
+    const result = await this.gitManager.pushToRemote(projectDir, remoteUrl, branch, token);
+    if (!project.gitRepo) {
+      project.gitRepo = {
+        initialized: true,
+        repoPath: projectDir,
+        defaultBranch: branch,
+        currentBranch: branch,
+        latestCommitSha: null,
+        pullRequests: [],
+      };
+    }
+    if (result.ok) {
+      project.gitRepo.remoteUrl = result.remoteUrl;
+      project.gitRepo.lastPushedAt = Date.now();
+      this.appendAgentLog(
+        'devops',
+        'deploy',
+        this.txt(
+          `Pushed ${project.slug} (${branch}) to Git remote`,
+          `Push ${project.slug} (${branch}) ke remote Git berhasil`
+        )
+      );
+      this.broadcast({ type: 'project_upsert', payload: project });
+      this.persist();
+    }
+    return { ...result, project };
+  }
+
+  public buildProjectInvoiceMarkdown(
+    slug: string,
+    currencyOverride?: CurrencyCode
+  ): {
+    slug: string;
+    currency: CurrencyCode;
+    totalBilledUsd: number;
+    totalFormatted: string;
+    markdown: string;
+  } | null {
+    const project = this.projects.find((p) => p.slug === slug);
+    if (!project) return null;
+
+    const currency = currencyOverride ?? this.config.currency ?? 'IDR';
+    const directive = this.directives.find((d) => d.id === project.directiveId);
+    const dirTasks = this.tasks.filter((t) => t.directiveId === project.directiveId);
+
+    const taskSpendUsd = dirTasks.reduce(
+      (sum, t) => sum + (t.actualCostUsd > 0 ? t.actualCostUsd : t.estimatedCostUsd),
+      0
+    );
+    const budgetUsd = directive?.budgetAllocatedUsd ?? Math.max(1500, taskSpendUsd);
+    const totalBilledUsd = Math.round(Math.max(taskSpendUsd, budgetUsd * 0.45));
+    const totalFormatted = formatMoneyValue(totalBilledUsd, currency);
+    const prMergedCount =
+      project.gitRepo?.pullRequests.filter((p) => p.status === 'merged').length ?? 0;
+
+    const lines = [
+      `# Client Delivery Statement & Invoice — ${project.title}`,
+      '',
+      `- **Project Slug**: \`${project.slug}\``,
+      `- **Generated Date**: ${new Date().toISOString()}`,
+      `- **Runtime Stack**: ${(project.techStack ?? 'nodejs').toUpperCase()}`,
+      `- **Currency**: ${currency}`,
+      `- **Total Billed Amount**: **${totalFormatted}**`,
+      `- **Allocated Directive Budget**: ${formatMoneyValue(budgetUsd, currency)}`,
+      '',
+      `## Verification & Deployment Provenance`,
+      `- **Syntax & Build Check**: ${project.buildPassed ? 'PASS' : 'PENDING'}`,
+      `- **Automated QA Runner**: ${project.qaPassed ? `PASS (${project.testSummary ?? 'ok'})` : 'PENDING'}`,
+      `- **Security Audit Gate**: ${project.securityPassed ? 'CLEAR' : 'PENDING'}`,
+      `- **Local Git Branch / Commit**: \`${project.gitRepo?.defaultBranch ?? 'main'}\` (\`${project.gitRepo?.latestCommitSha ?? 'pending'}\`) · Merged PRs: ${prMergedCount}`,
+      `- **Docker Container**: ${project.deployment?.liveUrl ? `${project.deployment.containerName} -> ${project.deployment.liveUrl}` : 'Not deployed to container yet'}`,
+      '',
+      `## Task & Deliverable Breakdown (${dirTasks.length} items)`,
+      '| Task | Domain | Status | Amount |',
+      '| --- | --- | --- | --- |',
+      ...dirTasks.map((t) => {
+        const amt = formatMoneyValue(t.actualCostUsd > 0 ? t.actualCostUsd : t.estimatedCostUsd, currency);
+        return `| ${t.title.replace(/\|/g, '/')} | ${t.domain} | ${t.status} | ${amt} |`;
+      }),
+      '',
+      `---`,
+      `_Generated autonomously by AI Virtual Company CFO & Engineering Operations._`,
+    ];
+
+    return {
+      slug: project.slug,
+      currency,
+      totalBilledUsd,
+      totalFormatted,
+      markdown: lines.join('\n'),
+    };
+  }
+
+  public createProjectCheckoutInvoice(
+    slug: string,
+    currencyOverride?: CurrencyCode,
+    provider: ProjectInvoiceRecord['provider'] = 'midtrans'
+  ): ProjectInvoiceRecord | null {
+    const project = this.projects.find((p) => p.slug === slug);
+    if (!project) return null;
+    const summary = this.buildProjectInvoiceMarkdown(slug, currencyOverride);
+    if (!summary) return null;
+
+    const id = `inv-${randomUUID().slice(0, 8)}`;
+    const record: ProjectInvoiceRecord = {
+      id,
+      projectSlug: project.slug,
+      projectTitle: project.title,
+      amountUsd: summary.totalBilledUsd,
+      currency: summary.currency,
+      status: 'unpaid',
+      provider,
+      paymentUrl: `/pay/${id}`,
+      createdAt: Date.now(),
+      paidAt: null,
+    };
+    this.db.insertProjectInvoice(record);
+    project.latestInvoice = record;
+    this.appendAgentLog(
+      'cfo',
+      'comms',
+      this.txt(
+        `Issued checkout invoice ${id} (${summary.totalFormatted}) for "${project.title}"`,
+        `Menerbitkan link pembayaran invoice ${id} (${summary.totalFormatted}) untuk "${project.title}"`
+      )
+    );
+    this.broadcast({ type: 'project_upsert', payload: project });
+    this.persist();
+    return record;
+  }
+
+  public getProjectInvoiceRecord(invoiceId: string): ProjectInvoiceRecord | null {
+    return this.db.getProjectInvoice(invoiceId);
+  }
+
+  public settleInvoicePayment(invoiceId: string): ProjectInvoiceRecord | null {
+    const existing = this.db.getProjectInvoice(invoiceId);
+    if (!existing) return null;
+    const wasPaid = existing.status === 'paid';
+    const settled = this.db.markInvoicePaid(invoiceId);
+    if (!settled) return null;
+
+    const project = this.projects.find((p) => p.slug === settled.projectSlug);
+    if (project) {
+      project.latestInvoice = settled;
+      this.broadcast({ type: 'project_upsert', payload: project });
+    }
+
+    if (!wasPaid) {
+      this.financials.cashBalanceUsd += settled.amountUsd;
+      this.financials.monthlyRevenueUsd += settled.amountUsd;
+      const amtFmt = formatMoneyValue(settled.amountUsd, this.config.currency);
+      this.postMessage(
+        'cfo',
+        'all',
+        'executive',
+        this.txt(
+          `PAYMENT RECEIVED (${settled.provider.toUpperCase()}): Invoice ${settled.id} for "${settled.projectTitle}" settled (+${amtFmt}). Cash & MRR updated.`,
+          `PEMBAYARAN DITERIMA (${settled.provider.toUpperCase()}): Invoice ${settled.id} untuk "${settled.projectTitle}" LUNAS (+${amtFmt}). Saldo kas & MRR diperbarui.`
+        )
+      );
+      this.appendAgentLog(
+        'cfo',
+        'comms',
+        this.txt(
+          `Settled invoice ${settled.id} (+${amtFmt}) via ${settled.provider}`,
+          `Pelunasan invoice ${settled.id} (+${amtFmt}) lewat ${settled.provider}`
+        )
+      );
+      this.db.appendAudit('billing', `Invoice ${settled.id} paid (+$${settled.amountUsd})`);
+      this.broadcast({ type: 'snapshot', payload: this.getSnapshot() });
+      this.persist();
+    }
+
+    return settled;
+  }
+
+  private appendProjectBuildLog(
+    project: RealProjectState,
+    stage: 'codegen' | 'verify' | 'git_pr' | 'docker_build' | 'docker_run',
+    stream: 'stdout' | 'stderr' | 'info',
+    line: string
+  ): void {
+    const clean = line.trim().slice(0, 220);
+    if (!clean) return;
+    const stamp = new Date().toISOString().slice(11, 19);
+    const formatted = `[${stamp}] [${stage}] ${clean}`;
+    if (!Array.isArray(project.buildLogs)) {
+      project.buildLogs = [];
+    }
+    project.buildLogs.push(formatted);
+    if (project.buildLogs.length > 60) {
+      project.buildLogs = project.buildLogs.slice(-60);
+    }
+    this.broadcast({
+      type: 'project_build_log',
+      payload: {
+        slug: project.slug,
+        stage,
+        stream,
+        line: formatted,
+        timestamp: Date.now(),
+      },
+    });
+  }
+
   public flush(): void {
     if (!this.disposed) {
       this.persist();
@@ -2463,6 +3951,12 @@ export class CompanySimulation {
 
   public async drainAndDispose(): Promise<void> {
     this.disposed = true;
+    this.dialogueQueue.length = 0;
+    this.queuedDialogueKeys.clear();
+    if (this.dialoguePumpTimer) {
+      clearTimeout(this.dialoguePumpTimer);
+      this.dialoguePumpTimer = null;
+    }
     await Promise.allSettled([...this.pendingPromises]);
   }
 

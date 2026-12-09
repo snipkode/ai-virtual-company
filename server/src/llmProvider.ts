@@ -27,6 +27,8 @@ export const DEFAULT_OLLAMA_URL = 'http://localhost:11434/v1';
 export const DEFAULT_OLLAMA_MODEL = 'qwen2.5-coder:3b';
 export const DEFAULT_CLAUDE_URL = 'https://api.anthropic.com/v1';
 export const DEFAULT_CLAUDE_MODEL = 'claude-sonnet-4-20250514';
+export const DEFAULT_OPENCODE_URL = 'https://opencode.ai/zen/v1';
+export const DEFAULT_OPENCODE_MODEL = 'big-pickle';
 export const DEFAULT_OPENAI_URL = 'https://api.openai.com/v1';
 export const DEFAULT_OPENAI_MODEL = 'gpt-4o-mini';
 
@@ -35,6 +37,8 @@ export class HybridAiBrain {
   private activeCalls = 0;
   private codegenActive = false;
   private readonly maxConcurrentCalls = 2;
+  private localQueue: Promise<void> = Promise.resolve();
+  private localQueueDepth = 0;
 
   constructor(initial?: Partial<LlmRuntimeSettings>) {
     const apiKey = initial?.apiKey?.trim() ?? '';
@@ -53,16 +57,20 @@ export class HybridAiBrain {
     const defaultBaseUrl =
       mode === 'claude_api'
         ? DEFAULT_CLAUDE_URL
-        : mode === 'live_llm'
-          ? DEFAULT_OPENAI_URL
-          : DEFAULT_OLLAMA_URL;
+        : mode === 'opencode_ai'
+          ? DEFAULT_OPENCODE_URL
+          : mode === 'live_llm'
+            ? DEFAULT_OPENAI_URL
+            : DEFAULT_OLLAMA_URL;
 
     const defaultModel =
       mode === 'claude_api'
         ? DEFAULT_CLAUDE_MODEL
-        : mode === 'live_llm'
-          ? DEFAULT_OPENAI_MODEL
-          : DEFAULT_OLLAMA_MODEL;
+        : mode === 'opencode_ai'
+          ? DEFAULT_OPENCODE_MODEL
+          : mode === 'live_llm'
+            ? DEFAULT_OPENAI_MODEL
+            : DEFAULT_OLLAMA_MODEL;
 
     const baseUrl = (initial?.baseUrl?.trim() || defaultBaseUrl).replace(/\/+$/, '');
     const model = initial?.model?.trim() || defaultModel;
@@ -102,6 +110,11 @@ export class HybridAiBrain {
       this.settings.baseUrl = next.baseUrl.trim().replace(/\/+$/, '');
     } else if (next.mode === 'claude_api' && this.isLocalUrl(this.settings.baseUrl)) {
       this.settings.baseUrl = DEFAULT_CLAUDE_URL;
+    } else if (
+      next.mode === 'opencode_ai' &&
+      !this.settings.baseUrl.includes('opencode.ai')
+    ) {
+      this.settings.baseUrl = DEFAULT_OPENCODE_URL;
     } else if (next.mode === 'ollama_q4' && !this.isLocalUrl(this.settings.baseUrl)) {
       this.settings.baseUrl = DEFAULT_OLLAMA_URL;
     }
@@ -111,11 +124,16 @@ export class HybridAiBrain {
     return this.getStatus();
   }
 
+  public getPersistedSettings(): LlmRuntimeSettings {
+    return { ...this.settings };
+  }
+
   public getStatus(): LlmConfigStatus {
     const hasApiKey = Boolean(this.settings.apiKey);
     const configured =
       this.settings.mode === 'ollama_q4' ||
       (this.settings.mode === 'claude_api' && hasApiKey) ||
+      (this.settings.mode === 'opencode_ai' && hasApiKey) ||
       (this.settings.mode === 'live_llm' &&
         (hasApiKey || this.isLocalUrl(this.settings.baseUrl)));
 
@@ -199,7 +217,13 @@ export class HybridAiBrain {
       signal,
     });
 
-    if (!response.ok) return null;
+    if (!response.ok) {
+      const detail = await response.text().catch(() => '');
+      console.warn(
+        `[llm] ${this.settings.mode} HTTP ${response.status}: ${detail.slice(0, 240)}`
+      );
+      return null;
+    }
     const data = (await response.json()) as {
       content?: Array<{ type?: string; text?: string }>;
       usage?: { input_tokens?: number; output_tokens?: number };
@@ -217,12 +241,168 @@ export class HybridAiBrain {
     return { text, tokens };
   }
 
+  private async readStreamedCompletion(
+    response: Response,
+    onChunkActivity: () => void
+  ): Promise<{ text: string; tokens: number } | null> {
+    const contentType = response.headers.get('content-type')?.toLowerCase() ?? '';
+    const isStream =
+      contentType.includes('text/event-stream') ||
+      contentType.includes('application/x-ndjson') ||
+      contentType.includes('application/ndjson');
+
+    if (!isStream || !response.body) {
+      const data = (await response.json()) as {
+        choices?: Array<{ message?: { content?: string } }>;
+        message?: { content?: string };
+        usage?: { total_tokens?: number };
+        eval_count?: number;
+        prompt_eval_count?: number;
+      };
+      const text = (
+        data.choices?.[0]?.message?.content ??
+        data.message?.content ??
+        ''
+      ).trim();
+      if (!text) {
+        console.warn(`[llm] ${this.settings.mode} returned an empty completion`);
+        return null;
+      }
+      const tokens =
+        data.usage?.total_tokens ??
+        ((data.prompt_eval_count ?? 0) + (data.eval_count ?? 0) ||
+          Math.ceil(text.length / 3.5));
+      return { text, tokens };
+    }
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let accumulated = '';
+    let reportedTokens = 0;
+
+    const processLine = (rawLine: string) => {
+      const line = rawLine.trim();
+      if (!line) return;
+      const jsonStr = line.startsWith('data:') ? line.slice(5).trim() : line;
+      if (!jsonStr || jsonStr === '[DONE]') return;
+      try {
+        const chunk = JSON.parse(jsonStr) as {
+          choices?: Array<{ delta?: { content?: string }; message?: { content?: string } }>;
+          message?: { content?: string };
+          usage?: { total_tokens?: number };
+          eval_count?: number;
+          prompt_eval_count?: number;
+        };
+        const piece =
+          chunk.choices?.[0]?.delta?.content ??
+          chunk.choices?.[0]?.message?.content ??
+          chunk.message?.content ??
+          '';
+        if (piece) {
+          accumulated += piece;
+          onChunkActivity();
+        }
+        if (chunk.usage?.total_tokens) {
+          reportedTokens = chunk.usage.total_tokens;
+        } else if (chunk.eval_count || chunk.prompt_eval_count) {
+          reportedTokens = (chunk.prompt_eval_count ?? 0) + (chunk.eval_count ?? 0);
+        }
+      } catch {
+        // Ignore partial or non-JSON keepalive lines
+      }
+    };
+
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value) {
+          onChunkActivity();
+          buffer += decoder.decode(value, { stream: true });
+          const lines = buffer.split(/\r?\n/);
+          buffer = lines.pop() ?? '';
+          for (const line of lines) {
+            processLine(line);
+          }
+        }
+      }
+      buffer += decoder.decode();
+      if (buffer.trim()) {
+        processLine(buffer);
+      }
+    } finally {
+      reader.releaseLock();
+    }
+
+    const text = accumulated.trim();
+    if (!text) {
+      console.warn(`[llm] ${this.settings.mode} streamed an empty completion`);
+      return null;
+    }
+    return {
+      text,
+      tokens: reportedTokens || Math.ceil(text.length / 3.5),
+    };
+  }
+
+  private async callOllamaNativeChat(
+    systemPrompt: string,
+    userPrompt: string,
+    maxTokens: number,
+    signal: AbortSignal,
+    onChunkActivity: () => void
+  ): Promise<{ text: string; tokens: number } | null> {
+    const origin = new URL(this.settings.baseUrl).origin;
+    const response = await fetch(`${origin}/api/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model: this.settings.model,
+        messages: [
+          { role: 'system', content: systemPrompt },
+          { role: 'user', content: userPrompt },
+        ],
+        stream: true,
+        keep_alive: '15m',
+        options: {
+          num_ctx: 16384,
+          num_predict: maxTokens,
+          temperature: 0.45,
+        },
+      }),
+      signal,
+    });
+
+    if (response.status === 404) {
+      return this.callOpenAiCompatible(
+        systemPrompt,
+        userPrompt,
+        maxTokens,
+        true,
+        signal,
+        onChunkActivity
+      );
+    }
+
+    if (!response.ok) {
+      const detail = await response.text().catch(() => '');
+      console.warn(
+        `[llm] ${this.settings.mode} HTTP ${response.status}: ${detail.slice(0, 240)}`
+      );
+      return null;
+    }
+
+    return this.readStreamedCompletion(response, onChunkActivity);
+  }
+
   private async callOpenAiCompatible(
     systemPrompt: string,
     userPrompt: string,
     maxTokens: number,
     isLocal: boolean,
-    signal: AbortSignal
+    signal: AbortSignal,
+    onChunkActivity: () => void
   ): Promise<{ text: string; tokens: number } | null> {
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
@@ -242,22 +422,36 @@ export class HybridAiBrain {
         ],
         max_tokens: maxTokens,
         temperature: 0.45,
-        stream: false,
+        stream: isLocal,
       }),
       signal,
     });
 
-    if (!response.ok) return null;
-    const data = (await response.json()) as {
-      choices?: Array<{ message?: { content?: string } }>;
-      usage?: { total_tokens?: number };
-    };
-    const text = data.choices?.[0]?.message?.content?.trim();
-    if (!text) return null;
-    return {
-      text,
-      tokens: data.usage?.total_tokens ?? Math.ceil(text.length / 3.5),
-    };
+    if (!response.ok) {
+      const detail = await response.text().catch(() => '');
+      console.warn(
+        `[llm] ${this.settings.mode} HTTP ${response.status}: ${detail.slice(0, 240)}`
+      );
+      return null;
+    }
+
+    return this.readStreamedCompletion(response, onChunkActivity);
+  }
+
+  private async runWithLocalQueue<T>(fn: () => Promise<T>): Promise<T> {
+    this.localQueueDepth += 1;
+    const prev = this.localQueue;
+    let release!: () => void;
+    this.localQueue = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    try {
+      await prev;
+      return await fn();
+    } finally {
+      this.localQueueDepth = Math.max(0, this.localQueueDepth - 1);
+      release();
+    }
   }
 
   private async callChatCompletion(
@@ -270,45 +464,105 @@ export class HybridAiBrain {
 
     const isLocal = this.isLocalUrl(this.settings.baseUrl);
     if (this.settings.mode === 'claude_api' && !this.settings.apiKey) return null;
+    if (this.settings.mode === 'opencode_ai' && !this.settings.apiKey) return null;
     if (this.settings.mode === 'live_llm' && !this.settings.apiKey && !isLocal) {
       return null;
     }
 
-    if (!isInteractive && (this.codegenActive || this.activeCalls >= this.maxConcurrentCalls)) {
-      return null;
+    if (!isInteractive) {
+      if (this.codegenActive) {
+        return null;
+      }
+      if (isLocal && (this.activeCalls >= 1 || this.localQueueDepth >= 1)) {
+        return null;
+      }
+      if (this.activeCalls >= this.maxConcurrentCalls) {
+        return null;
+      }
     }
 
-    const controller = new AbortController();
-    const timeoutMs = isLocal
-      ? maxTokens > 1000
-        ? 360_000
-        : 45_000
-      : Math.max(18000, maxTokens > 1000 ? 65000 : 18000);
-    const timeout = setTimeout(() => controller.abort(), timeoutMs);
-    this.activeCalls += 1;
+    const executeRequest = async (): Promise<{ text: string; tokens: number } | null> => {
+      const controller = new AbortController();
+      const idleTimeoutMs = isLocal
+        ? maxTokens > 1000
+          ? 180_000
+          : 90_000
+        : Math.max(18_000, maxTokens > 1000 ? 75_000 : 18_000);
+      const maxTotalTimeoutMs = isLocal
+        ? maxTokens > 1000
+          ? 900_000
+          : 240_000
+        : Math.max(24_000, maxTokens > 1000 ? 120_000 : 24_000);
 
-    try {
-      if (this.settings.mode === 'claude_api') {
-        return await this.callAnthropicMessages(
+      let idleTimer: NodeJS.Timeout | null = null;
+      const resetIdleTimer = () => {
+        if (idleTimer) clearTimeout(idleTimer);
+        idleTimer = setTimeout(
+          () =>
+            controller.abort(
+              new Error(`idle timeout after ${Math.round(idleTimeoutMs / 1000)}s`)
+            ),
+          idleTimeoutMs
+        );
+      };
+      resetIdleTimer();
+
+      const totalTimer = setTimeout(
+        () =>
+          controller.abort(
+            new Error(`max duration exceeded (${Math.round(maxTotalTimeoutMs / 1000)}s)`)
+          ),
+        maxTotalTimeoutMs
+      );
+      this.activeCalls += 1;
+
+      try {
+        if (this.settings.mode === 'claude_api') {
+          return await this.callAnthropicMessages(
+            systemPrompt,
+            userPrompt,
+            maxTokens,
+            controller.signal
+          );
+        }
+        if (this.settings.mode === 'ollama_q4' && isLocal) {
+          return await this.callOllamaNativeChat(
+            systemPrompt,
+            userPrompt,
+            maxTokens,
+            controller.signal,
+            resetIdleTimer
+          );
+        }
+        return await this.callOpenAiCompatible(
           systemPrompt,
           userPrompt,
           maxTokens,
-          controller.signal
+          isLocal,
+          controller.signal,
+          resetIdleTimer
         );
+      } catch (error) {
+        const abortReason = controller.signal.aborted ? controller.signal.reason : null;
+        const message =
+          abortReason instanceof Error
+            ? abortReason.message
+            : error instanceof Error
+              ? error.message
+              : String(error);
+        console.warn(`[llm] ${this.settings.mode} request failed: ${message}`);
+        return null;
+      } finally {
+        if (idleTimer) clearTimeout(idleTimer);
+        clearTimeout(totalTimer);
+        this.activeCalls = Math.max(0, this.activeCalls - 1);
       }
-      return await this.callOpenAiCompatible(
-        systemPrompt,
-        userPrompt,
-        maxTokens,
-        isLocal,
-        controller.signal
-      );
-    } catch {
-      return null;
-    } finally {
-      clearTimeout(timeout);
-      this.activeCalls = Math.max(0, this.activeCalls - 1);
+    };
+
+    if (isLocal) {
+      return this.runWithLocalQueue(executeRequest);
     }
+    return executeRequest();
   }
 
   public async generateDeliverable(
@@ -405,7 +659,7 @@ export class HybridAiBrain {
       `You are ${speaker.name}, ${speaker.title} (${speaker.department}) inside an autonomous AI Virtual Company. ${langInstruction} ${currencyInstruction} Keep it concise (1-2 sentences, natural teammate dialogue, no markdown bullet lists). Responsibilities: ${speaker.responsibilities.join('; ')}. Company snapshot: ${companyContext}`,
       prompt,
       140,
-      true
+      false
     );
 
     if (live) {
@@ -529,40 +783,43 @@ export class HybridAiBrain {
     description: string,
     language: LanguageCode = 'en'
   ): Promise<{
-    source: 'claude_api' | 'ollama_q4' | 'live_llm';
+    source: 'claude_api' | 'ollama_q4' | 'opencode_ai' | 'live_llm';
     techStack: 'nodejs' | 'python';
     files: Record<string, string>;
   } | null> {
     if (this.settings.mode === 'offline_autopilot') return null;
 
+    const isLocal = this.isLocalUrl(this.settings.baseUrl);
     const uiLang = language === 'id' ? 'Bahasa Indonesia' : 'English';
     const isLocalOllama = this.settings.mode === 'ollama_q4';
     const preferPython = /\b(python|fastapi|flask|chatbot|llm|ml|ai|nlp|bot|data)\b/i.test(
       `${title} ${description}`
     );
-    const stackGuidance = isLocalOllama
-      ? `Generate a bespoke interactive web frontend tailored specifically to this directive (backend APIs, tests & Dockerfile are wired automatically):
-- index.html (complete responsive HTML5 page linking ./styles.css and ./app.js with real interactive UI tailored to the domain)
-- styles.css (clean modern dark/light CSS tailored to the domain)
-- app.js (interactive client JS using textContent/createElement, NEVER innerHTML =, NEVER eval())`
-      : preferPython
-        ? `Use Python 3.12 stdlib (http.server, json, sqlite3, urllib) so it runs in python:3.12-alpine container with ZERO pip install needed. Required files:
+    const stackGuidance = preferPython
+      ? `Use Python 3.12 stdlib (http.server, json, sqlite3, urllib) so it runs in python:3.12-alpine container with ZERO pip install needed. Emit the UI files FIRST, then backend. Required files:
+- index.html, styles.css, app.js (complete interactive UI; never omit these)
 - Dockerfile (FROM python:3.12-alpine, WORKDIR /app, COPY . ., EXPOSE 3000, CMD ["python", "src/server.py"])
 - src/server.py (HTTP server on PORT env default 3000, serving GET / -> index.html, /styles.css, /app.js, GET /api/health, plus domain APIs)
-- tests/test_app.py (unittest.TestCase testing domain logic & health)
-- index.html, styles.css, app.js`
-        : `Use Node.js 22 ESM stdlib (node:http, node:fs, node:path) or Python 3.12 stdlib. Required files:
+- tests/test_app.py (unittest.TestCase testing domain logic & health)`
+      : isLocal
+        ? `The verified Node.js 22 backend API, tests, and Docker Compose stack are attached automatically by the platform.
+Focus 100% on crafting a unique, rich, responsive frontend UI in EXACTLY these 3 files (emit them in order):
+- index.html (complete semantic HTML5 document with <meta name="viewport" ...> and unique brand <title>)
+- styles.css (polished domain-tailored visual palette, typography, cards, and responsive layout)
+- app.js (interactive vanilla JS behavior; never omit index.html, styles.css, or app.js)
+Do NOT output backend, test, or Docker files.`
+        : `Use Node.js 22 ESM stdlib (node:http, node:fs, node:path) or Python 3.12 stdlib. Emit the UI files FIRST, then backend. Required files:
+- index.html, styles.css, app.js (complete interactive UI; never omit these)
 - Dockerfile
 - src/server.mjs (exporting createProductServer() serving GET /api/health + domain APIs + static files)
-- tests/app.test.mjs (node:test + node:assert/strict)
-- index.html, styles.css, app.js`;
+- tests/app.test.mjs (node:test + node:assert/strict)`;
 
     const systemPrompt = `You are an autonomous Senior Fullstack Engineering team building a REAL, bespoke, containerized application for the Directive.
-NEVER build a generic SaaS marketing landing page unless explicitly requested. Build the actual interactive application requested (e.g. for a Chatbot MVP: real chat conversation UI, model/persona selector, message history, and live backend /api/chat endpoint).
+Build 100% around the requested business topic and domain (e.g. if a Landing Page for an Herbal Store is requested, design an authentic botanical/herbal showcase with unique products, benefits, interactive consultation/order UI, and domain copy — NEVER emit generic SaaS/AI boilerplate).
 ${stackGuidance}
 Safety rules: in app.js use textContent/createElement (NEVER innerHTML =, NEVER eval()).
 Write UI text in ${uiLang}.
-Output each file strictly using this delimiter format (no extra commentary outside file blocks):
+Output every file completely using this delimiter format (no extra commentary outside file blocks). Always finish each block with ===END_FILE===:
 ===FILE: index.html===
 ...content...
 ===END_FILE===`;
@@ -578,7 +835,7 @@ Generate all required project files using ===FILE: <path>=== ... ===END_FILE=== 
       live = await this.callChatCompletion(
         systemPrompt,
         userPrompt,
-        isLocalOllama ? 1400 : 3600,
+        isLocal && !preferPython ? 3600 : 7000,
         true
       );
     } finally {
@@ -592,6 +849,12 @@ Generate all required project files using ===FILE: <path>=== ... ===END_FILE=== 
       htmlContent.length > 120 && /(<html|<!doctype)/i.test(htmlContent);
 
     if (!hasHtml) {
+      const summary = Object.entries(files)
+        .map(([name, body]) => `${name}:${body.length}`)
+        .join(', ');
+      console.warn(
+        `[codegen] LLM bundle failed validation (html=${hasHtml}); files=[${summary || 'none'}]; rawChars=${live.text.length}`
+      );
       return null;
     }
 
@@ -607,6 +870,151 @@ Generate all required project files using ===FILE: <path>=== ... ===END_FILE=== 
       techStack,
       files,
     };
+  }
+
+  private buildProjectContextBundle(
+    currentFiles: Record<string, string>,
+    targetFilename?: string,
+    maxFiles = 16,
+    maxTotalChars = 36000,
+    maxPerFileChars = 8000
+  ): { fileTree: string; fileBundleText: string } {
+    const allNames = Object.keys(currentFiles);
+    const fileTree = allNames
+      .map((name) => `- ${name} (${currentFiles[name].length} chars)`)
+      .join('\n');
+
+    const priorityRank = (name: string): number => {
+      if (targetFilename && name === targetFilename) return 0;
+      if (name === 'index.html' || name === 'app.js' || name === 'styles.css') return 1;
+      if (name.startsWith('src/')) return 2;
+      if (name.startsWith('tests/') || name === 'schema.sql' || name === 'db/init.sql') return 3;
+      if (name === 'package.json' || name === '01-product-spec.md' || name === '02-marketing-copy.json') return 4;
+      return 5;
+    };
+
+    const orderedNames = [...allNames]
+      .sort((a, b) => priorityRank(a) - priorityRank(b))
+      .slice(0, maxFiles);
+
+    const blocks: string[] = [];
+    let usedChars = 0;
+    for (const name of orderedNames) {
+      const remaining = maxTotalChars - usedChars;
+      if (remaining < 400) break;
+      const body = currentFiles[name];
+      const cap = Math.min(maxPerFileChars, remaining);
+      const snippet =
+        body.length > cap
+          ? `${body.slice(0, cap)}\n/* ...[truncated ${body.length - cap} chars]... */`
+          : body;
+      blocks.push(`===FILE: ${name}===\n${snippet}\n===END_FILE===`);
+      usedChars += snippet.length;
+    }
+
+    return {
+      fileTree: fileTree || '(none)',
+      fileBundleText: blocks.join('\n\n'),
+    };
+  }
+
+  public async repairFailedProjectFiles(
+    slug: string,
+    title: string,
+    techStack: 'nodejs' | 'python',
+    currentFiles: Record<string, string>,
+    diagnostics: string
+  ): Promise<Record<string, string> | null> {
+    if (this.settings.mode === 'offline_autopilot') return null;
+
+    const { fileTree, fileBundleText } = this.buildProjectContextBundle(
+      currentFiles,
+      undefined,
+      12,
+      28000,
+      6000
+    );
+
+    const systemPrompt = `You are a Principal Debugging Engineer fixing a broken ${techStack} project so ALL syntax checks, automated tests, and static security rules pass.
+Return ONLY fixed files using strict delimiters:
+===FILE: <path>===
+<complete file content>
+===END_FILE===
+Rules: in app.js NEVER use innerHTML = or eval(); use textContent/createElement cleanly. Serve GET /api/health with HTTP 200 JSON.`;
+
+    const userPrompt = `Project: ${title} (${slug})
+Stack: ${techStack}
+Verification Diagnostics That Failed:
+${diagnostics.slice(0, 2200)}
+
+Project File Tree:
+${fileTree}
+
+Current Project Files:
+${fileBundleText}
+
+Return corrected complete files using ===FILE: <path>=== ... ===END_FILE=== blocks.`;
+
+    const live = await this.callChatCompletion(systemPrompt, userPrompt, 6000, true);
+    if (!live) return null;
+
+    const repaired = this.parseDelimitedFiles(live.text);
+    return Object.keys(repaired).length > 0 ? repaired : null;
+  }
+
+  public async reviseProjectFiles(
+    slug: string,
+    title: string,
+    techStack: 'nodejs' | 'python',
+    currentFiles: Record<string, string>,
+    instructions: string,
+    targetFilename?: string,
+    language: LanguageCode = 'en'
+  ): Promise<{
+    source: 'claude_api' | 'ollama_q4' | 'opencode_ai' | 'live_llm';
+    files: Record<string, string>;
+  } | null> {
+    if (this.settings.mode === 'offline_autopilot') return null;
+
+    const uiLang = language === 'id' ? 'Bahasa Indonesia' : 'English';
+    const { fileTree, fileBundleText } = this.buildProjectContextBundle(
+      currentFiles,
+      targetFilename,
+      16,
+      36000,
+      8000
+    );
+
+    const systemPrompt = `You are an autonomous Senior Fullstack Engineering team continuing development (revision) on an existing ${techStack} project.
+Apply the Board's revision request cleanly while keeping ALL syntax checks, automated tests, and security rules passing.
+Important: output ONLY the modified or added file(s)${targetFilename ? ` (focus on ${targetFilename})` : ''} — NEVER repeat unchanged files.
+Safety rules: in app.js NEVER use innerHTML =, eval(), or new Function; use textContent/createElement.
+Write UI copy in ${uiLang}.
+Return ONLY the modified/added complete files using strict delimiters:
+===FILE: <path>===
+<complete file content>
+===END_FILE===`;
+
+    const userPrompt = `Project: ${title} (${slug})
+Stack: ${techStack}
+${targetFilename ? `Primary Focus File: ${targetFilename}\n` : ''}Revision Instructions:
+${instructions}
+
+Project File Tree:
+${fileTree}
+
+Current Project Files:
+${fileBundleText}
+
+Return updated complete files using ===FILE: <path>=== ... ===END_FILE=== blocks.`;
+
+    const live = await this.callChatCompletion(systemPrompt, userPrompt, 7000, true);
+    if (!live) return null;
+
+    const revised = this.parseDelimitedFiles(live.text);
+    return Object.keys(revised).length > 0
+      ? { source: this.settings.mode, files: revised }
+      : null;
   }
 
   private parseDelimitedFiles(rawText: string): Record<string, string> {

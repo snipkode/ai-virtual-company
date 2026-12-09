@@ -5,29 +5,55 @@ import {
   PanelRightClose,
   PanelRightOpen,
 } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import type {
   AgentWorkLogEntry,
+  AuthStatusResponse,
   CompanyStateSnapshot,
   LanguageCode,
   LlmBrainMode,
+  PortalRole,
   RealProjectState,
   TaskPriority,
   WorkTask,
   WsServerEvent,
 } from '../../shared/types';
 import { AgentInspectorDrawer } from './components/AgentInspectorDrawer';
-import { CctvMonitorPanel } from './components/CctvMonitorPanel';
-import {
-  DirectiveModal,
-  LlmSettingsModal,
-  ProjectFilePreviewModal,
-  TaskDeliverablesModal,
-} from './components/Modals';
 import { RightSidebar } from './components/RightSidebar';
 import { TopControlBar } from './components/TopControlBar';
 import type { CurrencyCode } from './currency';
 import { TRANSLATIONS } from './i18n';
+
+const CctvMonitorPanel = lazy(() =>
+  import('./components/CctvMonitorPanel').then((m) => ({ default: m.CctvMonitorPanel }))
+);
+const AuthLoginModal = lazy(() =>
+  import('./components/Modals').then((m) => ({ default: m.AuthLoginModal }))
+);
+const DirectiveModal = lazy(() =>
+  import('./components/Modals').then((m) => ({ default: m.DirectiveModal }))
+);
+const LlmSettingsModal = lazy(() =>
+  import('./components/Modals').then((m) => ({ default: m.LlmSettingsModal }))
+);
+const TaskDeliverablesModal = lazy(() =>
+  import('./components/Modals').then((m) => ({ default: m.TaskDeliverablesModal }))
+);
+const ProjectFilePreviewModal = lazy(() =>
+  import('./components/Modals').then((m) => ({ default: m.ProjectFilePreviewModal }))
+);
+const PullRequestDiffModal = lazy(() =>
+  import('./components/Modals').then((m) => ({ default: m.PullRequestDiffModal }))
+);
+const ContainerLogsModal = lazy(() =>
+  import('./components/Modals').then((m) => ({ default: m.ContainerLogsModal }))
+);
+const BuildStreamModal = lazy(() =>
+  import('./components/Modals').then((m) => ({ default: m.BuildStreamModal }))
+);
+const ProjectDetailModal = lazy(() =>
+  import('./components/Modals').then((m) => ({ default: m.ProjectDetailModal }))
+);
 
 export function App() {
   const [state, setState] = useState<CompanyStateSnapshot | null>(null);
@@ -39,6 +65,26 @@ export function App() {
     slug: string;
     filename: string;
     content: string;
+  } | null>(null);
+  const [inspectedPullRequest, setInspectedPullRequest] = useState<{
+    slug: string;
+    branch: string;
+    ref: string;
+    diff: string;
+  } | null>(null);
+  const [inspectedDockerLogs, setInspectedDockerLogs] = useState<{
+    slug: string;
+    containerName: string;
+    logs: string;
+    cpu?: string;
+    memory?: string;
+    netIo?: string;
+  } | null>(null);
+  const [inspectedBuildStreamSlug, setInspectedBuildStreamSlug] = useState<string | null>(null);
+  const [inspectedProjectModal, setInspectedProjectModal] = useState<{
+    slug: string;
+    openRevision: boolean;
+    filename?: string;
   } | null>(null);
   const [showDirectiveModal, setShowDirectiveModal] = useState(false);
   const [showLlmModal, setShowLlmModal] = useState(false);
@@ -58,15 +104,46 @@ export function App() {
     return saved === 'USD' ? 'USD' : 'IDR';
   });
 
+  const [authToken, setAuthToken] = useState<string>(
+    () => localStorage.getItem('avc_session_token') || ''
+  );
+  const [authStatus, setAuthStatus] = useState<AuthStatusResponse>({
+    required: false,
+    clientPortalEnabled: true,
+    authenticated: true,
+    role: 'board_admin',
+    allowedSlugs: null,
+  });
+  const [previewRole, setPreviewRole] = useState<PortalRole>('board_admin');
+
   const t = TRANSLATIONS[language];
 
+  const authHeaders = useCallback(
+    (extra?: Record<string, string>): Record<string, string> => ({
+      ...(extra ?? {}),
+      ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
+    }),
+    [authToken]
+  );
+
   const loadInitialState = useCallback(async () => {
-    const res = await fetch('/api/state');
+    const statusRes = await fetch('/api/auth/status', {
+      headers: authHeaders(),
+    });
+    if (statusRes.ok) {
+      const st = (await statusRes.json()) as AuthStatusResponse;
+      setAuthStatus(st);
+      if (st.required && !st.authenticated) {
+        setState(null);
+        return;
+      }
+    }
+    const res = await fetch('/api/state', { headers: authHeaders() });
     if (res.ok) {
       const snap = (await res.json()) as CompanyStateSnapshot;
       setState(snap);
     }
-  }, []);
+  }, [authHeaders]);
 
   useEffect(() => {
     void loadInitialState();
@@ -77,11 +154,16 @@ export function App() {
 
     const connect = () => {
       const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      socket = new WebSocket(`${proto}//${window.location.host}/ws`);
+      const qs = authToken ? `?token=${encodeURIComponent(authToken)}` : '';
+      socket = new WebSocket(`${proto}//${window.location.host}/ws${qs}`);
 
       socket.onopen = () => setWsConnected(true);
-      socket.onclose = () => {
+      socket.onclose = (ev) => {
         setWsConnected(false);
+        if (ev.code === 4401) {
+          setAuthStatus((prev) => ({ ...prev, required: true, authenticated: false }));
+          return;
+        }
         if (!disposed) {
           reconnectTimer = window.setTimeout(connect, 1800);
         }
@@ -165,6 +247,20 @@ export function App() {
             return { ...prev, projects: nextProjects };
           }
 
+          if (msg.type === 'project_build_log') {
+            return {
+              ...prev,
+              projects: (prev.projects ?? []).map((p) =>
+                p.slug === msg.payload.slug
+                  ? {
+                      ...p,
+                      buildLogs: [...(p.buildLogs ?? []).slice(-59), msg.payload.line],
+                    }
+                  : p
+              ),
+            };
+          }
+
           if (msg.type === 'agent_log') {
             return {
               ...prev,
@@ -196,8 +292,53 @@ export function App() {
     };
   }, [loadInitialState]);
 
+  const handlePortalLogin = async (enteredToken: string): Promise<string | null> => {
+    const res = await fetch('/api/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token: enteredToken }),
+    });
+    if (!res.ok) {
+      const errBody = (await res.json().catch(() => null)) as { error?: string } | null;
+      return errBody?.error || 'Authentication failed';
+    }
+    const data = (await res.json()) as {
+      sessionToken: string;
+      role: PortalRole;
+      allowedSlugs: string[] | null;
+    };
+    localStorage.setItem('avc_session_token', data.sessionToken);
+    setAuthToken(data.sessionToken);
+    setAuthStatus((prev) => ({
+      ...prev,
+      authenticated: true,
+      role: data.role,
+      allowedSlugs: data.allowedSlugs,
+    }));
+    return null;
+  };
+
+  const handleLogout = () => {
+    localStorage.removeItem('avc_session_token');
+    setAuthToken('');
+    setState(null);
+    setAuthStatus((prev) => ({ ...prev, authenticated: false }));
+  };
+
+  const apiMutate = async (url: string, init: RequestInit): Promise<Response> => {
+    const res = await fetch(url, {
+      ...init,
+      headers: authHeaders(init.headers as Record<string, string> | undefined),
+    });
+    if (res.status === 401) {
+      setAuthStatus((prev) => ({ ...prev, required: true, authenticated: false }));
+    }
+    return res;
+  };
+
   const handleControl = async (patch: {
     paused?: boolean;
+    halted?: boolean;
     speed?: 1 | 2 | 4;
     requireHumanBoardApproval?: boolean;
     autopilotEnabled?: boolean;
@@ -205,7 +346,7 @@ export function App() {
     currency?: CurrencyCode;
     reset?: boolean;
   }) => {
-    const res = await fetch('/api/simulation/control', {
+    const res = await apiMutate('/api/simulation/control', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(patch),
@@ -235,7 +376,7 @@ export function App() {
     budgetUsd: number;
     createRealOutput: boolean;
   }) => {
-    await fetch('/api/directives', {
+    await apiMutate('/api/directives', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ...data, language, currency }),
@@ -246,7 +387,7 @@ export function App() {
     id: string,
     decision: 'approved' | 'rejected'
   ) => {
-    await fetch(`/api/approvals/${id}/decide`, {
+    await apiMutate(`/api/approvals/${id}/decide`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ decision }),
@@ -254,7 +395,7 @@ export function App() {
   };
 
   const handleSendAgentMessage = async (agentId: string, message: string) => {
-    await fetch(`/api/agents/${agentId}/chat`, {
+    await apiMutate(`/api/agents/${agentId}/chat`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ message, language, currency }),
@@ -267,33 +408,158 @@ export function App() {
     baseUrl: string;
     model: string;
   }) => {
-    await fetch('/api/settings/llm', {
+    await apiMutate('/api/settings/llm', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(data),
     });
   };
 
-  const handleInspectProjectFile = async (slug: string, filename: string) => {
+  const fetchProjectFileContent = async (
+    slug: string,
+    filename: string
+  ): Promise<string | null> => {
     const encodedPath = filename
       .split('/')
       .map((seg) => encodeURIComponent(seg))
       .join('/');
     const res = await fetch(
-      `/api/projects/${encodeURIComponent(slug)}/files/${encodedPath}`
+      `/api/projects/${encodeURIComponent(slug)}/files/${encodedPath}`,
+      { headers: authHeaders() }
     );
-    if (res.ok) {
-      const data = (await res.json()) as { filename: string; content: string };
+    if (!res.ok) return null;
+    const data = (await res.json()) as { filename: string; content: string };
+    return data.content;
+  };
+
+  const handleInspectProjectFile = async (slug: string, filename: string) => {
+    const content = await fetchProjectFileContent(slug, filename);
+    if (content !== null) {
       setInspectedProjectFile({
         slug,
-        filename: data.filename,
-        content: data.content,
+        filename,
+        content,
       });
     }
   };
 
+  const handleReviseProject = async (
+    slug: string,
+    instructions: string,
+    filename?: string
+  ): Promise<boolean> => {
+    const res = await apiMutate(
+      `/api/projects/${encodeURIComponent(slug)}/revise`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ instructions, filename }),
+      }
+    );
+    if (!res.ok) return false;
+    const data = (await res.json().catch(() => null)) as {
+      ok?: boolean;
+      project?: RealProjectState;
+    } | null;
+    if (data?.project) {
+      const revised = data.project;
+      setState((prev) =>
+        prev
+          ? {
+              ...prev,
+              projects: (prev.projects ?? []).map((p) =>
+                p.slug === revised.slug ? revised : p
+              ),
+            }
+          : prev
+      );
+    }
+    return true;
+  };
+
+  const handleInspectPullRequest = async (
+    slug: string,
+    ref: string,
+    branch: string
+  ) => {
+    const res = await fetch(
+      `/api/projects/${encodeURIComponent(slug)}/prs/${encodeURIComponent(ref)}`,
+      { headers: authHeaders() }
+    );
+    if (res.ok) {
+      const data = (await res.json()) as { diff: string };
+      setInspectedPullRequest({ slug, ref, branch, diff: data.diff });
+    }
+  };
+
+  const handleInspectDockerLogs = async (slug: string) => {
+    const [logsRes, statsRes] = await Promise.all([
+      fetch(`/api/projects/${encodeURIComponent(slug)}/docker-logs`, {
+        headers: authHeaders(),
+      }),
+      fetch(`/api/projects/${encodeURIComponent(slug)}/docker-stats`, {
+        headers: authHeaders(),
+      }),
+    ]);
+    if (logsRes.ok) {
+      const data = (await logsRes.json()) as {
+        containerName: string;
+        logs: string;
+      };
+      const stats = statsRes.ok
+        ? ((await statsRes.json()) as { cpu?: string; memory?: string; netIo?: string })
+        : {};
+      setInspectedDockerLogs({
+        slug,
+        containerName: data.containerName,
+        logs: data.logs,
+        cpu: stats.cpu,
+        memory: stats.memory,
+        netIo: stats.netIo,
+      });
+    }
+  };
+
+  const handlePushGitRemote = async (
+    slug: string,
+    existingRemote?: string | null
+  ) => {
+    const remoteUrl = window.prompt(
+      'Enter target Git remote URL or local bare path (e.g. git@github.com:org/repo.git):',
+      existingRemote || ''
+    );
+    if (!remoteUrl || !remoteUrl.trim()) return;
+    const token =
+      remoteUrl.trim().startsWith('https://')
+        ? window.prompt('Optional HTTPS access token (leave blank if not needed):') || ''
+        : '';
+    const res = await apiMutate(
+      `/api/projects/${encodeURIComponent(slug)}/git-push`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ remoteUrl: remoteUrl.trim(), token: token || undefined }),
+      }
+    );
+    const out = (await res.json().catch(() => null)) as { ok?: boolean; output?: string } | null;
+    if (out?.output) {
+      window.alert(`${out.ok ? 'Git Push OK' : 'Git Push Failed'}:\n${out.output}`);
+    }
+  };
+
+  const handleRemoveDockerContainer = async (containerName: string) => {
+    await apiMutate(
+      `/api/docker/containers/${encodeURIComponent(containerName)}`,
+      { method: 'DELETE' }
+    );
+  };
+
+  const handlePruneDockerContainers = async () => {
+    await apiMutate('/api/docker/prune', { method: 'POST' });
+  };
+
   const handleDeployDocker = async (slug: string) => {
-    await fetch(`/api/projects/${encodeURIComponent(slug)}/deploy-docker`, {
+    await apiMutate(`/api/projects/${encodeURIComponent(slug)}/deploy-docker`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({}),
@@ -301,10 +567,27 @@ export function App() {
   };
 
   const handleStopDocker = async (slug: string) => {
-    await fetch(`/api/projects/${encodeURIComponent(slug)}/stop-docker`, {
+    await apiMutate(`/api/projects/${encodeURIComponent(slug)}/stop-docker`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
     });
+  };
+
+  const handleCreateCheckoutInvoice = async (slug: string) => {
+    const res = await apiMutate(
+      `/api/projects/${encodeURIComponent(slug)}/invoice/checkout`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ currency, provider: 'midtrans' }),
+      }
+    );
+    if (res.ok) {
+      const inv = (await res.json()) as { paymentUrl?: string };
+      if (inv.paymentUrl) {
+        window.open(inv.paymentUrl, '_blank', 'noopener,noreferrer');
+      }
+    }
   };
 
   useEffect(() => {
@@ -343,6 +626,18 @@ export function App() {
     }
   }, [topBarHidden, sidebarHidden]);
 
+  if (authStatus.required && !authStatus.authenticated) {
+    return (
+      <Suspense fallback={null}>
+        <AuthLoginModal
+          clientPortalEnabled={authStatus.clientPortalEnabled}
+          t={t}
+          onLogin={handlePortalLogin}
+        />
+      </Suspense>
+    );
+  }
+
   if (!state) {
     return (
       <div className="flex h-screen items-center justify-center bg-slate-950 font-mono text-sm text-cyan-400">
@@ -350,6 +645,9 @@ export function App() {
       </div>
     );
   }
+
+  const effectiveRole: PortalRole = authStatus.required ? authStatus.role : previewRole;
+  const isClientPortal = effectiveRole === 'client_viewer';
 
   const selectedAgent = state.agents.find((a) => a.id === selectedAgentId) ?? null;
   const inspectedTask: WorkTask | null =
@@ -372,10 +670,16 @@ export function App() {
           currency={currency}
           sidebarHidden={sidebarHidden}
           isFullscreen={isFullscreen}
+          activeRole={effectiveRole}
+          authRequired={authStatus.required}
           t={t}
           onChangeLanguage={handleToggleLanguage}
           onChangeCurrency={handleToggleCurrency}
           onControl={handleControl}
+          onToggleRolePreview={() =>
+            setPreviewRole((r) => (r === 'board_admin' ? 'client_viewer' : 'board_admin'))
+          }
+          onLogout={handleLogout}
           onOpenDirectiveModal={() => setShowDirectiveModal(true)}
           onOpenLlmModal={() => setShowLlmModal(true)}
           onToggleSidebar={() => setSidebarHidden((v) => !v)}
@@ -425,16 +729,24 @@ export function App() {
 
       <main className="relative flex flex-1 flex-col md:flex-row overflow-hidden">
         <div className="relative flex flex-1 overflow-hidden">
-          <CctvMonitorPanel
-            cameras={state.cameras}
-            agents={state.agents}
-            liveLogs={liveAgentLogs}
-            simTimeIso={state.config.simTimeIso}
-            selectedAgentId={selectedAgentId}
-            laptopFocusNonce={laptopFocusNonce}
-            t={t}
-            onSelectAgent={setSelectedAgentId}
-          />
+          <Suspense
+            fallback={
+              <div className="flex flex-1 items-center justify-center bg-slate-950 font-mono text-xs text-cyan-400">
+                {t.loadingTelemetry}
+              </div>
+            }
+          >
+            <CctvMonitorPanel
+              cameras={state.cameras}
+              agents={state.agents}
+              liveLogs={liveAgentLogs}
+              simTimeIso={state.config.simTimeIso}
+              selectedAgentId={selectedAgentId}
+              laptopFocusNonce={laptopFocusNonce}
+              t={t}
+              onSelectAgent={setSelectedAgentId}
+            />
+          </Suspense>
 
           {selectedAgent && (
             <AgentInspectorDrawer
@@ -445,6 +757,7 @@ export function App() {
               }
               messages={state.messages}
               language={language}
+              isClientPortal={isClientPortal}
               t={t}
               onClose={() => setSelectedAgentId(null)}
               onFocusLaptop3D={() => setLaptopFocusNonce((n) => n + 1)}
@@ -467,53 +780,146 @@ export function App() {
             selectedAgentId={selectedAgentId}
             currency={currency}
             language={language}
+            isClientPortal={isClientPortal}
+            authToken={authToken}
             t={t}
             onSelectAgent={(id) => setSelectedAgentId(id)}
             onDecideApproval={handleDecideApproval}
             onInspectTask={(task) => setInspectedTaskId(task.id)}
             onInspectProjectFile={handleInspectProjectFile}
+            onInspectPullRequest={handleInspectPullRequest}
+            onInspectBuildStream={(slug) => setInspectedBuildStreamSlug(slug)}
+            onCreateCheckoutInvoice={handleCreateCheckoutInvoice}
+            onPushGitRemote={handlePushGitRemote}
+            onInspectDockerLogs={handleInspectDockerLogs}
+            onRemoveDockerContainer={handleRemoveDockerContainer}
+            onPruneDockerContainers={handlePruneDockerContainers}
             onDeployDocker={handleDeployDocker}
             onStopDocker={handleStopDocker}
+            onOpenProjectModal={(slug, options) =>
+              setInspectedProjectModal({
+                slug,
+                openRevision: Boolean(options?.openRevision),
+                filename: options?.filename,
+              })
+            }
             onOpenDirectiveModal={() => setShowDirectiveModal(true)}
             onSendMessage={handleSendAgentMessage}
           />
         )}
       </main>
 
-      {showDirectiveModal && (
-        <DirectiveModal
-          currency={currency}
-          language={language}
-          t={t}
-          onClose={() => setShowDirectiveModal(false)}
-          onSubmit={handleIssueDirective}
-        />
-      )}
+      <Suspense fallback={null}>
+        {showDirectiveModal && (
+          <DirectiveModal
+            currency={currency}
+            language={language}
+            t={t}
+            onClose={() => setShowDirectiveModal(false)}
+            onSubmit={handleIssueDirective}
+          />
+        )}
 
-      {showLlmModal && (
-        <LlmSettingsModal
-          status={state.llmStatus}
-          t={t}
-          onClose={() => setShowLlmModal(false)}
-          onSave={handleSaveLlm}
-        />
-      )}
+        {showLlmModal && (
+          <LlmSettingsModal
+            status={state.llmStatus}
+            t={t}
+            onClose={() => setShowLlmModal(false)}
+            onSave={handleSaveLlm}
+          />
+        )}
 
-      {inspectedTask && (
-        <TaskDeliverablesModal
-          task={inspectedTask}
-          language={language}
-          t={t}
-          onClose={() => setInspectedTaskId(null)}
-        />
-      )}
+        {inspectedTask && (
+          <TaskDeliverablesModal
+            task={inspectedTask}
+            language={language}
+            t={t}
+            onClose={() => setInspectedTaskId(null)}
+          />
+        )}
 
-      {inspectedProjectFile && (
-        <ProjectFilePreviewModal
-          file={inspectedProjectFile}
-          onClose={() => setInspectedProjectFile(null)}
-        />
-      )}
+        {inspectedProjectFile && (
+          <ProjectFilePreviewModal
+            file={inspectedProjectFile}
+            revisionLabel={t.revisionBtn}
+            onStartRevision={
+              isClientPortal
+                ? undefined
+                : () => {
+                    const target = inspectedProjectFile;
+                    setInspectedProjectFile(null);
+                    setInspectedProjectModal({
+                      slug: target.slug,
+                      openRevision: true,
+                      filename: target.filename,
+                    });
+                  }
+            }
+            onClose={() => setInspectedProjectFile(null)}
+          />
+        )}
+
+        {inspectedPullRequest && (
+          <PullRequestDiffModal
+            info={inspectedPullRequest}
+            onClose={() => setInspectedPullRequest(null)}
+          />
+        )}
+
+        {inspectedDockerLogs && (
+          <ContainerLogsModal
+            info={inspectedDockerLogs}
+            onRefresh={() => void handleInspectDockerLogs(inspectedDockerLogs.slug)}
+            onClose={() => setInspectedDockerLogs(null)}
+          />
+        )}
+
+        {inspectedBuildStreamSlug && (() => {
+          const bp = (state.projects ?? []).find((p) => p.slug === inspectedBuildStreamSlug);
+          if (!bp) return null;
+          return (
+            <BuildStreamModal
+              project={{
+                slug: bp.slug,
+                title: bp.title,
+                stage: bp.stage,
+                codegenStatus: bp.codegenStatus,
+                deploymentStatus: bp.deployment?.status,
+                lines: bp.buildLogs ?? [],
+              }}
+              onClose={() => setInspectedBuildStreamSlug(null)}
+            />
+          );
+        })()}
+
+        {inspectedProjectModal && (() => {
+          const prj = (state.projects ?? []).find(
+            (p) => p.slug === inspectedProjectModal.slug
+          );
+          if (!prj) return null;
+          return (
+            <ProjectDetailModal
+              project={prj}
+              currency={currency}
+              language={language}
+              isClientPortal={isClientPortal}
+              authToken={authToken}
+              initialRevisionOpen={inspectedProjectModal.openRevision}
+              initialFilename={inspectedProjectModal.filename}
+              t={t}
+              onClose={() => setInspectedProjectModal(null)}
+              onFetchFile={fetchProjectFileContent}
+              onReviseProject={handleReviseProject}
+              onInspectPullRequest={handleInspectPullRequest}
+              onCreateCheckoutInvoice={handleCreateCheckoutInvoice}
+              onPushGitRemote={handlePushGitRemote}
+              onInspectDockerLogs={handleInspectDockerLogs}
+              onDeployDocker={handleDeployDocker}
+              onStopDocker={handleStopDocker}
+            />
+          );
+        })()}
+      </Suspense>
     </div>
   );
 }

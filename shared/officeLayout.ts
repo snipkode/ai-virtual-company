@@ -87,9 +87,10 @@ export const OFFICE_ZONES: ZoneRect[] = [
 
 // Interior partitions with generous doorways for smooth A* pathfinding
 export const OFFICE_WALLS: WallRect[] = [
-  // Outer perimeter walls
+  // Outer perimeter walls (with 4.8m Main Lobby Entrance opening at x=0, z=14)
   { id: 'outer-n', x: 0, z: -14, width: 40, depth: 0.4, height: 3.6 },
-  { id: 'outer-s', x: 0, z: 14, width: 40, depth: 0.4, height: 3.6 },
+  { id: 'outer-s-w', x: -11.2, z: 14, width: 17.6, depth: 0.4, height: 3.6 },
+  { id: 'outer-s-e', x: 11.2, z: 14, width: 17.6, depth: 0.4, height: 3.6 },
   { id: 'outer-w', x: -20, z: 0, width: 0.4, depth: 28, height: 3.6 },
   { id: 'outer-e', x: 20, z: 0, width: 0.4, depth: 28, height: 3.6 },
 
@@ -137,6 +138,8 @@ export const STATIC_OBSTACLES: ObstacleFootprint[] = [
   // Coffee counter & lounge sofa
   { x: 17.8, z: 4.0, width: 1.6, depth: 3.6 },
   { x: 16.5, z: 10.5, width: 2.4, depth: 1.4 },
+  // Central Staircase & Panoramic Glass Elevator Core (Ground -> Rooftop)
+  { x: 4.7, z: -0.7, width: 3.3, depth: 2.6 },
 ];
 
 export const BOARDROOM_SEATS: Vec2[] = [
@@ -171,8 +174,8 @@ export const CCTV_CAMERAS: CctvCameraPreset[] = [
     code: 'CAM-01',
     label: 'MAIN FLOOR OVERVIEW',
     zone: 'overview',
-    position: { x: -21, y: 18, z: 18 },
-    lookAt: { x: 0, y: 0.5, z: 0 },
+    position: { x: -32, y: 26, z: 30 },
+    lookAt: { x: 0, y: 6.5, z: 0 },
     fov: 46,
   },
   {
@@ -210,5 +213,14 @@ export const CCTV_CAMERAS: CctvCameraPreset[] = [
     position: { x: 19.0, y: 7.5, z: -13.0 },
     lookAt: { x: 6.0, y: 1.0, z: -6.8 },
     fov: 52,
+  },
+  {
+    id: 'cam-06',
+    code: 'CAM-06',
+    label: 'ROOFTOP & HELIPAD',
+    zone: 'overview',
+    position: { x: -23.5, y: 24.5, z: 18.5 },
+    lookAt: { x: 0, y: 14.8, z: 0 },
+    fov: 48,
   },
 ];

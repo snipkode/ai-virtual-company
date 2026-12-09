@@ -3,6 +3,7 @@ import type {
   DepartmentId,
   LanguageCode,
   RealProjectState,
+  SdlcStageId,
   TaskDomain,
   TaskPriority,
   TaskStatus,
@@ -20,6 +21,8 @@ export interface UiTranslations {
   efficiency: string;
   resume: string;
   pause: string;
+  haltWork: string;
+  resumeWork: string;
   gateLabel: string;
   gateBoard: string;
   gateAuto: string;
@@ -35,11 +38,29 @@ export interface UiTranslations {
   quadMatrixHud: string;
   quadBtn: string;
   ptzTracking: string;
+  followChase: string;
+  followFirstPerson: string;
   trackEmployee: string;
+  ghostCamChase: string;
+  ghostCamFirstPerson: string;
+  ghostCamOrbit: string;
+  ghostLiftUpBtn: string;
+  ghostLiftDownBtn: string;
+  elevatorLabel: string;
+  elevatorNextBtn: string;
   rgbMode: string;
   nightMode: string;
   contrastMode: string;
   crtBtn: string;
+  hdBtn: string;
+  roofFullBtn: string;
+  roofGlassBtn: string;
+  roofOpenBtn: string;
+  atmosNightBtn: string;
+  atmosSunsetBtn: string;
+  atmosDayBtn: string;
+  atmosAutoBtn: string;
+  audioBtn: string;
   walkingLabel: string;
   activeWorkLabel: string;
   meetingLabel: string;
@@ -51,6 +72,17 @@ export interface UiTranslations {
   tabTasks: string;
   tabGates: string;
   tabOrgBi: string;
+  tabSdlc: string;
+  sdlcTitle: string;
+  sdlcEmpty: string;
+  sdlcServices: string;
+  sdlcDatabase: string;
+  sdlcReviewer: string;
+  sdlcPending: string;
+  sdlcApproved: string;
+  sdlcRejected: string;
+  sdlcGateHint: string;
+  sdlcStageLabels: Record<SdlcStageId, string>;
   companyDirectives: string;
   taskPipeline: string;
   artifactsSuffix: string;
@@ -97,6 +129,7 @@ export interface UiTranslations {
   llmModalTitle: string;
   modeOllama: string;
   modeClaude: string;
+  modeOpencode: string;
   modeRemote: string;
   modeOffline: string;
   keyStoredBadge: string;
@@ -136,6 +169,30 @@ export interface UiTranslations {
   gitPrTitle: string;
   dockerReadyLabel: string;
   dockerOfflineLabel: string;
+  viewLogsBtn: string;
+  containersBtn: string;
+  pruneExitedBtn: string;
+  pushRemoteBtn: string;
+  invoiceBtn: string;
+  buildConsoleBtn: string;
+  openFullPopupBtn: string;
+  revisionBtn: string;
+  continueDevTitle: string;
+  revisionPlaceholder: string;
+  submitRevisionBtn: string;
+  revisingBtn: string;
+  revisionTargetLabel: string;
+  allProjectFilesLabel: string;
+  roleBoardAdmin: string;
+  roleClientPortal: string;
+  loginTitle: string;
+  loginSubtitle: string;
+  loginTokenLabel: string;
+  loginBtn: string;
+  logoutBtn: string;
+  clientReadOnlyHint: string;
+  payInvoiceBtn: string;
+  invoicePaidLabel: string;
   controlsBtn: string;
   hideTopBar: string;
   showTopBar: string;
@@ -188,6 +245,8 @@ export const TRANSLATIONS: Record<LanguageCode, UiTranslations> = {
     efficiency: 'Efficiency:',
     resume: 'Resume',
     pause: 'Pause',
+    haltWork: 'Stop work',
+    resumeWork: 'Resume work',
     gateLabel: 'Gate:',
     gateBoard: 'Board',
     gateAuto: 'Auto',
@@ -201,12 +260,30 @@ export const TRANSLATIONS: Record<LanguageCode, UiTranslations> = {
 
     quadMatrixHud: 'QUAD MATRIX // 4-CH LIVE',
     quadBtn: 'Quad 2x2',
-    ptzTracking: 'PTZ Tracking',
-    trackEmployee: 'Track Employee',
+    ptzTracking: 'PTZ Lock',
+    followChase: '3rd Follow',
+    followFirstPerson: '1st POV',
+    trackEmployee: 'Follow View',
+    ghostCamChase: '3rd Follow',
+    ghostCamFirstPerson: '1st POV',
+    ghostCamOrbit: 'Free Orbit',
+    ghostLiftUpBtn: 'Lift → Rooftop (E)',
+    ghostLiftDownBtn: 'Lift → 1F Office (E)',
+    elevatorLabel: 'ELEVATOR FLOOR',
+    elevatorNextBtn: 'Next (E)',
     rgbMode: 'RGB',
     nightMode: 'IR Night',
     contrastMode: 'Contrast',
     crtBtn: 'CRT',
+    hdBtn: 'HD',
+    roofFullBtn: 'Roof',
+    roofGlassBtn: 'Glass Roof',
+    roofOpenBtn: 'Open Top',
+    atmosNightBtn: 'Night',
+    atmosSunsetBtn: 'Sunset',
+    atmosDayBtn: 'Day',
+    atmosAutoBtn: '4D Auto',
+    audioBtn: '3D Audio',
     walkingLabel: 'WALKING:',
     activeWorkLabel: 'ACTIVE WORK:',
     meetingLabel: 'MEETING:',
@@ -217,6 +294,28 @@ export const TRANSLATIONS: Record<LanguageCode, UiTranslations> = {
     tabTasks: 'Tasks',
     tabGates: 'Gates',
     tabOrgBi: 'Org & BI',
+    tabSdlc: 'SDLC',
+    sdlcTitle: 'Staged SDLC Reviews',
+    sdlcEmpty:
+      'No project is under review yet. Issue a directive to start the staged SDLC chain.',
+    sdlcServices: 'Services',
+    sdlcDatabase: 'Dummy database',
+    sdlcReviewer: 'Reviewer',
+    sdlcPending: 'Pending',
+    sdlcApproved: 'Approved',
+    sdlcRejected: 'Rejected',
+    sdlcGateHint:
+      'Stage gates flow from Board → CTO → CPO → Tech Lead → QA/Security → Release → DevOps. Final deployment stays blocked by the Board gate.',
+    sdlcStageLabels: {
+      board_approval: 'Board Approval',
+      architecture: 'Architecture',
+      planning: 'Planning',
+      implementation: 'Implementation',
+      code_review: 'Code Review',
+      qa_security: 'QA & Security',
+      release: 'Release',
+      deployment: 'Deployment',
+    },
     companyDirectives: 'Company Directives',
     taskPipeline: 'Autonomous Task Pipeline',
     artifactsSuffix: 'artifacts',
@@ -259,9 +358,10 @@ export const TRANSLATIONS: Record<LanguageCode, UiTranslations> = {
     dispatching: 'Dispatching...',
     dispatchBtn: 'Dispatch to C-Suite',
 
-    llmModalTitle: 'AI Brain Configuration (Ollama Q4 / Claude / OpenAI)',
+    llmModalTitle: 'AI Brain Configuration (Ollama Q4 / Claude / OpenCode / OpenAI)',
     modeOllama: 'Ollama Q4',
     modeClaude: 'Claude API',
+    modeOpencode: 'OpenCode AI',
     modeRemote: 'OpenAI / Compat',
     modeOffline: 'Offline Rules',
     keyStoredBadge: 'API key stored in server memory (leave blank to keep existing)',
@@ -321,6 +421,30 @@ export const TRANSLATIONS: Record<LanguageCode, UiTranslations> = {
     voiceListening: 'Listening...',
     voiceUnsupported: 'Voice recording is not supported in this browser',
     noCommsHint: 'No messages yet. Issue a Directive or send a message below to start talking.',
+    viewLogsBtn: 'Logs',
+    containersBtn: 'Containers',
+    pruneExitedBtn: 'Prune Exited',
+    pushRemoteBtn: 'Push Remote',
+    invoiceBtn: 'Invoice',
+    buildConsoleBtn: 'Live Stream',
+    openFullPopupBtn: 'Full View',
+    revisionBtn: 'Revision',
+    continueDevTitle: 'Revision · Continue Development',
+    revisionPlaceholder: 'Describe feature additions, layout updates, or fixes to apply to this project...',
+    submitRevisionBtn: 'Run Revision',
+    revisingBtn: 'Revising...',
+    revisionTargetLabel: 'Target File',
+    allProjectFilesLabel: 'Whole Project (Auto)',
+    roleBoardAdmin: 'Board Admin',
+    roleClientPortal: 'Client Portal',
+    loginTitle: 'AI Virtual Company Portal Access',
+    loginSubtitle: 'Sign in with your Board Admin or read-only Client Portal token.',
+    loginTokenLabel: 'Access Token',
+    loginBtn: 'Sign In',
+    logoutBtn: 'Sign Out',
+    clientReadOnlyHint: 'Client Portal (Read-Only) — live previews, PR builds, logs & invoices',
+    payInvoiceBtn: 'Pay Link',
+    invoicePaidLabel: 'PAID',
     taskStatusLabels: {
       backlog: 'Backlog',
       in_progress: 'In Progress',
@@ -405,6 +529,8 @@ export const TRANSLATIONS: Record<LanguageCode, UiTranslations> = {
     efficiency: 'Efisiensi:',
     resume: 'Lanjutkan',
     pause: 'Jeda',
+    haltWork: 'Hentikan kerja',
+    resumeWork: 'Lanjutkan kerja',
     gateLabel: 'Persetujuan:',
     gateBoard: 'Dewan',
     gateAuto: 'Otomatis',
@@ -418,12 +544,30 @@ export const TRANSLATIONS: Record<LanguageCode, UiTranslations> = {
 
     quadMatrixHud: 'MATRIKS QUAD // 4-KAMERA LANGSUNG',
     quadBtn: 'Quad 2x2',
-    ptzTracking: 'Melacak PTZ',
-    trackEmployee: 'Lacak Karyawan',
+    ptzTracking: 'Kunci PTZ',
+    followChase: 'Ikuti 3rd',
+    followFirstPerson: '1st POV',
+    trackEmployee: 'Ikuti Pandangan',
+    ghostCamChase: 'Ikuti 3rd',
+    ghostCamFirstPerson: '1st POV',
+    ghostCamOrbit: 'Orbit Bebas',
+    ghostLiftUpBtn: 'Naik Lift → Rooftop (E)',
+    ghostLiftDownBtn: 'Turun Lift → 1F (E)',
+    elevatorLabel: 'PILIH LANTAI LIFT',
+    elevatorNextBtn: 'Berikutnya (E)',
     rgbMode: 'RGB',
     nightMode: 'IR Malam',
     contrastMode: 'Kontras',
     crtBtn: 'CRT',
+    hdBtn: 'HD',
+    roofFullBtn: 'Atap Full',
+    roofGlassBtn: 'Atap Kaca',
+    roofOpenBtn: 'Tanpa Atap',
+    atmosNightBtn: 'Malam',
+    atmosSunsetBtn: 'Senja',
+    atmosDayBtn: 'Siang',
+    atmosAutoBtn: '4D Auto',
+    audioBtn: 'Audio 3D',
     walkingLabel: 'BERJALAN:',
     activeWorkLabel: 'BEKERJA:',
     meetingLabel: 'RAPAT:',
@@ -434,6 +578,28 @@ export const TRANSLATIONS: Record<LanguageCode, UiTranslations> = {
     tabTasks: 'Tugas',
     tabGates: 'Izin',
     tabOrgBi: 'Org & BI',
+    tabSdlc: 'SDLC',
+    sdlcTitle: 'Review SDLC Bertahap',
+    sdlcEmpty:
+      'Belum ada proyek dalam review. Terbitkan direktif untuk memulai alur SDLC bertahap.',
+    sdlcServices: 'Layanan',
+    sdlcDatabase: 'Database dummy',
+    sdlcReviewer: 'Reviewer',
+    sdlcPending: 'Menunggu',
+    sdlcApproved: 'Disetujui',
+    sdlcRejected: 'Ditolak',
+    sdlcGateHint:
+      'Gate tahap mengalir dari Dewan → CTO → CPO → Tech Lead → QA/Keamanan → Rilis → DevOps. Deploy final tetap diblokir oleh gate Dewan.',
+    sdlcStageLabels: {
+      board_approval: 'Persetujuan Dewan',
+      architecture: 'Arsitektur',
+      planning: 'Perencanaan',
+      implementation: 'Implementasi',
+      code_review: 'Code Review',
+      qa_security: 'QA & Keamanan',
+      release: 'Rilis',
+      deployment: 'Deploy',
+    },
     companyDirectives: 'Arahan Perusahaan',
     taskPipeline: 'Alur Tugas Otonom',
     artifactsSuffix: 'artefak',
@@ -476,9 +642,10 @@ export const TRANSLATIONS: Record<LanguageCode, UiTranslations> = {
     dispatching: 'Mengirim...',
     dispatchBtn: 'Kirim ke C-Suite',
 
-    llmModalTitle: 'Konfigurasi Otak AI (Ollama Q4 / Claude / OpenAI)',
+    llmModalTitle: 'Konfigurasi Otak AI (Ollama Q4 / Claude / OpenCode / OpenAI)',
     modeOllama: 'Ollama Q4',
     modeClaude: 'Claude API',
+    modeOpencode: 'OpenCode AI',
     modeRemote: 'OpenAI / Compat',
     modeOffline: 'Aturan Offline',
     keyStoredBadge: 'API key tersimpan aman di server (kosongkan jika tidak diubah)',
@@ -538,6 +705,30 @@ export const TRANSLATIONS: Record<LanguageCode, UiTranslations> = {
     voiceListening: 'Mendengarkan suara...',
     voiceUnsupported: 'Browser ini tidak mendukung rekam suara',
     noCommsHint: 'Belum ada percakapan. Buat Arahan atau kirim pesan di bawah untuk mulai bertanya.',
+    viewLogsBtn: 'Log',
+    containersBtn: 'Container',
+    pruneExitedBtn: 'Bersihkan Exited',
+    pushRemoteBtn: 'Push Remote',
+    invoiceBtn: 'Invoice',
+    buildConsoleBtn: 'Stream Live',
+    openFullPopupBtn: 'Pop-up Penuh',
+    revisionBtn: 'Revisi',
+    continueDevTitle: 'Revisi · Lanjutkan Development',
+    revisionPlaceholder: 'Jelaskan fitur baru, ubahan tampilan, atau perbaikan kode yang ingin dilanjutkan...',
+    submitRevisionBtn: 'Jalankan Revisi',
+    revisingBtn: 'Merevisi...',
+    revisionTargetLabel: 'Target File',
+    allProjectFilesLabel: 'Seluruh Proyek (Otomatis)',
+    roleBoardAdmin: 'Board Admin',
+    roleClientPortal: 'Portal Klien',
+    loginTitle: 'Akses Portal Perusahaan Virtual AI',
+    loginSubtitle: 'Masuk dengan token Board Admin atau token Portal Klien (read-only).',
+    loginTokenLabel: 'Token Akses',
+    loginBtn: 'Masuk Portal',
+    logoutBtn: 'Keluar',
+    clientReadOnlyHint: 'Portal Klien (Read-Only) — live preview, progress build, log & invoice',
+    payInvoiceBtn: 'Bayar',
+    invoicePaidLabel: 'LUNAS',
     taskStatusLabels: {
       backlog: 'Antrean',
       in_progress: 'Dikerjakan',

@@ -3,7 +3,9 @@ import {
   ArrowLeft,
   ArrowRight,
   ArrowUp,
+  Building2,
   Camera,
+  Clock,
   Crosshair,
   Eye,
   Ghost,
@@ -13,17 +15,29 @@ import {
   Moon,
   RotateCcw,
   ScanLine,
+  Sparkles,
+  Sun,
+  Sunset,
   Terminal,
   X,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import { formatAgentLabel } from '../../../shared/roster';
 import type {
   AgentRuntimeState,
   AgentWorkLogEntry,
   CctvCameraPreset,
 } from '../../../shared/types';
 import type { UiTranslations } from '../i18n';
-import { OfficeScene3D } from '../three/OfficeScene3D';
+import type {
+  AtmosphereMode,
+  EmployeeFollowMode,
+  GhostCameraMode,
+  OfficeScene3D,
+  RoofMode,
+} from '../three/OfficeScene3D';
 
 interface CctvMonitorPanelProps {
   cameras: CctvCameraPreset[];
@@ -50,32 +64,56 @@ export function CctvMonitorPanel({
 }: CctvMonitorPanelProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const sceneRef = useRef<OfficeScene3D | null>(null);
+  const latestAgentsRef = useRef<AgentRuntimeState[]>(agents);
+  latestAgentsRef.current = agents;
 
+  const [sceneReady, setSceneReady] = useState(false);
   const [activeCamId, setActiveCamId] = useState<string>('cam-01');
   const [quadMode, setQuadMode] = useState(false);
   const [ghostMode, setGhostMode] = useState(false);
+  const [ghostCamMode, setGhostCamMode] = useState<GhostCameraMode>('chase');
+  const [ghostFloor, setGhostFloor] = useState<number>(1);
+  const [ghostRiding, setGhostRiding] = useState<boolean>(false);
   const [ghostZone, setGhostZone] = useState<string>('CENTRAL CORRIDOR');
   const [visionFilter, setVisionFilter] = useState<VisionFilter>('rgb');
   const [scanlines, setScanlines] = useState(true);
+  const [hdMode, setHdMode] = useState(true);
+  const [roofMode, setRoofMode] = useState<RoofMode>('full');
+  const [atmosMode, setAtmosMode] = useState<AtmosphereMode>('night');
+  const [audioOn, setAudioOn] = useState(false);
   const [showLiveLogs, setShowLiveLogs] = useState(true);
-  const [followTarget, setFollowTarget] = useState(false);
+  const [followMode, setFollowMode] = useState<EmployeeFollowMode>('off');
   const [showHelpModal, setShowHelpModal] = useState(false);
 
   useEffect(() => {
     if (!mountRef.current) return;
-    const engine = new OfficeScene3D(mountRef.current, {
-      onSelectAgent: (id) => onSelectAgent(id),
-      onSelectCamera: (camId) => {
-        setActiveCamId(camId);
-        setQuadMode(false);
-        setGhostMode(false);
-        setFollowTarget(false);
-      },
-      onGhostZoneChange: (zone) => setGhostZone(zone),
+    let disposed = false;
+    let engine: OfficeScene3D | null = null;
+
+    void import('../three/OfficeScene3D').then(({ OfficeScene3D: SceneClass }) => {
+      if (disposed || !mountRef.current) return;
+      engine = new SceneClass(mountRef.current, {
+        onSelectAgent: (id) => onSelectAgent(id),
+        onSelectCamera: (camId) => {
+          setActiveCamId(camId);
+          setQuadMode(false);
+          setGhostMode(false);
+          setFollowMode('off');
+        },
+        onGhostZoneChange: (zone) => setGhostZone(zone),
+        onGhostFloorLevelChange: (floorNumber, riding) => {
+          setGhostFloor(floorNumber);
+          setGhostRiding(riding);
+        },
+      });
+      sceneRef.current = engine;
+      engine.syncAgents(latestAgentsRef.current);
+      setSceneReady(true);
     });
-    sceneRef.current = engine;
+
     return () => {
-      engine.dispose();
+      disposed = true;
+      engine?.dispose();
       sceneRef.current = null;
     };
   }, [onSelectAgent]);
@@ -85,17 +123,21 @@ export function CctvMonitorPanel({
   }, [agents]);
 
   useEffect(() => {
+    sceneRef.current?.syncSimTime(simTimeIso);
+  }, [simTimeIso]);
+
+  useEffect(() => {
     sceneRef.current?.setSelectedAgent(selectedAgentId);
     if (!selectedAgentId) {
-      setFollowTarget(false);
-      sceneRef.current?.setFollowSelected(false);
+      setFollowMode('off');
+      sceneRef.current?.setFollowMode('off');
     }
   }, [selectedAgentId]);
 
   useEffect(() => {
     if (laptopFocusNonce > 0 && selectedAgentId) {
       setQuadMode(false);
-      setFollowTarget(false);
+      setFollowMode('off');
       sceneRef.current?.focusAgentLaptop(selectedAgentId);
     }
   }, [laptopFocusNonce, selectedAgentId]);
@@ -104,7 +146,7 @@ export function CctvMonitorPanel({
     setActiveCamId(preset.id);
     setQuadMode(false);
     setGhostMode(false);
-    setFollowTarget(false);
+    setFollowMode('off');
     sceneRef.current?.setCameraPreset(preset);
   };
 
@@ -112,7 +154,7 @@ export function CctvMonitorPanel({
     const next = !quadMode;
     setQuadMode(next);
     if (next) {
-      setFollowTarget(false);
+      setFollowMode('off');
       setGhostMode(false);
     }
     sceneRef.current?.setQuadMode(next);
@@ -123,20 +165,53 @@ export function CctvMonitorPanel({
     setGhostMode(next);
     if (next) {
       setQuadMode(false);
-      setFollowTarget(false);
+      setFollowMode('off');
     }
     sceneRef.current?.setGhostMode(next);
   };
 
-  const handleToggleFollow = () => {
+  const handleSelectGhostCamMode = (mode: GhostCameraMode) => {
+    setGhostCamMode(mode);
+    sceneRef.current?.setGhostCameraMode(mode);
+  };
+
+  const handleCycleFollowMode = () => {
     if (!selectedAgentId) return;
-    const next = !followTarget;
-    setFollowTarget(next);
-    if (next && quadMode) {
+    const order: EmployeeFollowMode[] = ['off', 'chase', 'first_person', 'ptz'];
+    const next = order[(order.indexOf(followMode) + 1) % order.length];
+    setFollowMode(next);
+    if (next !== 'off') {
       setQuadMode(false);
+      setGhostMode(false);
       sceneRef.current?.setQuadMode(false);
     }
-    sceneRef.current?.setFollowSelected(next);
+    sceneRef.current?.setFollowMode(next);
+  };
+
+  const handleToggleHd = () => {
+    const next = !hdMode;
+    setHdMode(next);
+    sceneRef.current?.setHdMode(next);
+  };
+
+  const handleCycleRoofMode = () => {
+    const order: RoofMode[] = ['full', 'glass', 'open'];
+    const next = order[(order.indexOf(roofMode) + 1) % order.length];
+    setRoofMode(next);
+    sceneRef.current?.setRoofMode(next);
+  };
+
+  const handleCycleAtmosMode = () => {
+    const order: AtmosphereMode[] = ['night', 'sunset', 'day', 'auto'];
+    const next = order[(order.indexOf(atmosMode) + 1) % order.length];
+    setAtmosMode(next);
+    sceneRef.current?.setAtmosphereMode(next);
+  };
+
+  const handleToggleAudio = () => {
+    const next = !audioOn;
+    setAudioOn(next);
+    sceneRef.current?.setAudioEnabled(next);
   };
 
   const handleResetCam = () => {
@@ -167,6 +242,11 @@ export function CctvMonitorPanel({
               : ''
         }`}
       />
+      {!sceneReady && (
+        <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-slate-950/90 font-mono text-xs text-cyan-300">
+          Initializing 3D WebGL Office Scene...
+        </div>
+      )}
 
       {/* CRT Scanline + Vignette Security Overlay */}
       {scanlines && (
@@ -230,7 +310,7 @@ export function CctvMonitorPanel({
           </span>
           {selectedAgent && (
             <span className="rounded-lg bg-cyan-950/85 border border-cyan-400/40 px-1.5 py-0.5 text-cyan-200 backdrop-blur-md">
-              {t.lockedLabel} {selectedAgent.title}
+              {t.lockedLabel} {formatAgentLabel(selectedAgent)}
             </span>
           )}
         </div>
@@ -271,7 +351,7 @@ export function CctvMonitorPanel({
             <button
               onClick={() => {
                 setQuadMode(false);
-                setFollowTarget(false);
+                setFollowMode('off');
                 sceneRef.current?.focusAgentLaptop(selectedAgentId);
               }}
               className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-cyan-500/15 px-1.5 xl:px-2 py-1 text-[11px] font-medium text-cyan-200 transition hover:bg-cyan-500/25 active:scale-95 cursor-pointer"
@@ -281,17 +361,23 @@ export function CctvMonitorPanel({
               <span className="hidden xl:inline">{t.focusLaptop3dBtn}</span>
             </button>
             <button
-              onClick={handleToggleFollow}
+              onClick={handleCycleFollowMode}
               className={`inline-flex shrink-0 items-center gap-1 rounded-xl px-1.5 xl:px-2 py-1 text-[11px] font-medium transition active:scale-95 cursor-pointer ${
-                followTarget
+                followMode !== 'off'
                   ? 'bg-amber-500/25 text-amber-200'
                   : 'text-slate-300 hover:bg-white/10'
               }`}
-              title="Auto-track selected employee on CCTV PTZ"
+              title="Cycle Employee Follow Camera (Off / 3rd Follow / 1st POV / PTZ Lock)"
             >
               <Crosshair className="h-3.5 w-3.5" />
-              <span className="hidden xl:inline">
-                {followTarget ? t.ptzTracking : t.trackEmployee}
+              <span className={followMode !== 'off' ? 'inline' : 'hidden xl:inline'}>
+                {followMode === 'chase'
+                  ? t.followChase
+                  : followMode === 'first_person'
+                    ? t.followFirstPerson
+                    : followMode === 'ptz'
+                      ? t.ptzTracking
+                      : t.trackEmployee}
               </span>
             </button>
           </>
@@ -322,6 +408,86 @@ export function CctvMonitorPanel({
                 ? t.nightMode
                 : t.contrastMode}
           </span>
+        </button>
+
+        <button
+          onClick={handleCycleRoofMode}
+          className={`inline-flex items-center gap-1 rounded-xl px-2 py-1 text-[11px] font-semibold transition active:scale-95 cursor-pointer ${
+            roofMode === 'full'
+              ? 'bg-indigo-500/25 text-indigo-200'
+              : roofMode === 'glass'
+                ? 'bg-cyan-500/20 text-cyan-200'
+                : 'text-slate-400 hover:bg-white/10'
+          }`}
+          title="Cycle Roof / Rooftop Mode (Full Rooftop / Glass Roof / Open Top)"
+        >
+          <Building2 className="h-3.5 w-3.5" />
+          <span className="hidden lg:inline">
+            {roofMode === 'full'
+              ? t.roofFullBtn
+              : roofMode === 'glass'
+                ? t.roofGlassBtn
+                : t.roofOpenBtn}
+          </span>
+        </button>
+
+        <button
+          onClick={handleCycleAtmosMode}
+          className={`inline-flex items-center gap-1 rounded-xl px-2 py-1 text-[11px] font-semibold transition active:scale-95 cursor-pointer ${
+            atmosMode === 'day'
+              ? 'bg-sky-400/25 text-sky-200'
+              : atmosMode === 'sunset'
+                ? 'bg-amber-500/25 text-amber-200'
+                : atmosMode === 'auto'
+                  ? 'bg-violet-500/25 text-violet-200'
+                  : 'text-slate-300 hover:bg-white/10'
+          }`}
+          title="Cycle 4D Atmosphere (Night / Sunset / Day / 4D Auto UTC)"
+        >
+          {atmosMode === 'day' ? (
+            <Sun className="h-3.5 w-3.5" />
+          ) : atmosMode === 'sunset' ? (
+            <Sunset className="h-3.5 w-3.5" />
+          ) : atmosMode === 'auto' ? (
+            <Clock className="h-3.5 w-3.5" />
+          ) : (
+            <Moon className="h-3.5 w-3.5" />
+          )}
+          <span className="hidden lg:inline">
+            {atmosMode === 'day'
+              ? t.atmosDayBtn
+              : atmosMode === 'sunset'
+                ? t.atmosSunsetBtn
+                : atmosMode === 'auto'
+                  ? t.atmosAutoBtn
+                  : t.atmosNightBtn}
+          </span>
+        </button>
+
+        <button
+          onClick={handleToggleAudio}
+          className={`inline-flex items-center gap-1 rounded-xl px-2 py-1 text-[11px] font-medium transition active:scale-95 cursor-pointer ${
+            audioOn
+              ? 'bg-emerald-500/25 text-emerald-200'
+              : 'text-slate-400 hover:bg-white/10'
+          }`}
+          title="Toggle 3D Spatial Office Audio"
+        >
+          {audioOn ? <Volume2 className="h-3.5 w-3.5" /> : <VolumeX className="h-3.5 w-3.5" />}
+          <span className="hidden xl:inline">{t.audioBtn}</span>
+        </button>
+
+        <button
+          onClick={handleToggleHd}
+          className={`inline-flex items-center gap-1 rounded-xl px-2 py-1 text-[11px] font-semibold transition active:scale-95 cursor-pointer ${
+            hdMode
+              ? 'bg-sky-500/25 text-sky-200'
+              : 'text-slate-400 hover:bg-white/10'
+          }`}
+          title="Toggle HD 3D Rendering (MSAA + Bloom + IBL Reflections)"
+        >
+          <Sparkles className="h-3.5 w-3.5" />
+          <span className="hidden xl:inline">{t.hdBtn}</span>
         </button>
 
         <button
@@ -443,19 +609,87 @@ export function CctvMonitorPanel({
               <ArrowRight className="h-3.5 w-3.5" />
             </button>
           </div>
-          <div className="space-y-1">
-            <div className="flex items-center gap-1.5 font-mono text-[11px] font-bold text-cyan-300">
-              <Ghost className="h-3.5 w-3.5" />
-              {ghostZone === 'CENTRAL CORRIDOR' ? t.ghostCorridorLabel : ghostZone}
+          <div className="space-y-1.5 text-[11px]">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 font-mono font-bold text-cyan-300">
+                <Ghost className="h-3.5 w-3.5" />
+                {ghostZone === 'CENTRAL CORRIDOR' ? t.ghostCorridorLabel : ghostZone}
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowHelpModal(true)}
+                className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-white/[0.06] px-2 py-0.5 text-[10px] text-slate-300 hover:text-cyan-300 cursor-pointer"
+              >
+                <HelpCircle className="h-3 w-3" />
+                {t.helpBtn}
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={() => setShowHelpModal(true)}
-              className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-white/[0.06] px-2 py-0.5 text-[10px] text-slate-300 hover:text-cyan-300 cursor-pointer"
-            >
-              <HelpCircle className="h-3 w-3" />
-              WASD / Shift · {t.helpBtn}
-            </button>
+            <div className="flex flex-wrap items-center gap-1">
+              {(
+                [
+                  ['chase', t.ghostCamChase],
+                  ['first_person', t.ghostCamFirstPerson],
+                  ['orbit', t.ghostCamOrbit],
+                ] as Array<[GhostCameraMode, string]>
+              ).map(([mode, label]) => (
+                <button
+                  key={mode}
+                  type="button"
+                  onClick={() => handleSelectGhostCamMode(mode)}
+                  className={`rounded-md px-2 py-0.5 font-mono text-[10px] font-semibold transition cursor-pointer ${
+                    ghostCamMode === mode
+                      ? 'bg-cyan-400 text-slate-950 shadow-sm shadow-cyan-400/40'
+                      : 'border border-cyan-500/30 bg-slate-900/80 text-cyan-200 hover:bg-cyan-500/20'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+              <button
+                type="button"
+                onClick={() => sceneRef.current?.triggerGhostElevator()}
+                className="rounded-md border border-amber-400/50 bg-amber-500/20 px-2 py-0.5 font-mono text-[10px] font-semibold text-amber-200 transition hover:bg-amber-500/35 active:scale-95 cursor-pointer"
+                title="Cycle Elevator Floor (Key E)"
+              >
+                {t.elevatorNextBtn}
+              </button>
+            </div>
+            <div className="mt-1.5 flex items-center gap-1 rounded-lg border border-slate-700/80 bg-slate-900/90 px-1.5 py-1">
+              <span className="mr-1 font-mono text-[9px] font-bold tracking-wider text-slate-400">
+                {t.elevatorLabel}
+              </span>
+              {(
+                [
+                  [1, '1F', '1F Lobby & Main Office'],
+                  [2, '2F', '2F R&D & Motion Studio'],
+                  [3, '3F', '3F Theater & War Room'],
+                  [4, '4F', '4F VIP Lounge & Bistro'],
+                  [5, 'RF', 'RF Rooftop Helipad & Sky Garden'],
+                ] as const
+              ).map(([num, label, desc]) => {
+                const isActive = ghostFloor === num;
+                return (
+                  <button
+                    key={num}
+                    type="button"
+                    onClick={() => sceneRef.current?.selectGhostElevatorFloor(num)}
+                    title={`${desc} (Key ${num})`}
+                    className={`min-w-[26px] rounded px-1.5 py-0.5 font-mono text-[10px] font-bold transition cursor-pointer ${
+                      isActive
+                        ? ghostRiding
+                          ? 'bg-amber-400 text-slate-950 animate-pulse shadow-sm shadow-amber-400/50'
+                          : 'bg-cyan-400 text-slate-950 shadow-sm shadow-cyan-400/40'
+                        : 'border border-slate-700 bg-slate-800/80 text-slate-300 hover:border-cyan-400/60 hover:text-cyan-200'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
+            <p className="mt-1 max-w-[270px] text-[10px] leading-snug text-slate-300">
+              {t.ghostControlsHint} (1-5 / E)
+            </p>
           </div>
         </div>
       )}
@@ -501,7 +735,7 @@ export function CctvMonitorPanel({
                       className="shrink-0 font-bold"
                       style={{ color: ag?.accentColor ?? '#38bdf8' }}
                     >
-                      {ag?.title ?? entry.agentId}
+                      {ag ? formatAgentLabel(ag) : entry.agentId}
                     </span>
                     <span className="truncate text-slate-200">
                       {entry.message}

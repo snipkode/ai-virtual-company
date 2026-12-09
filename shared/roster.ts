@@ -1,5 +1,11 @@
 import type { AgentRoleBlueprint } from './types.js';
 
+export function formatAgentLabel(
+  agent: Pick<AgentRoleBlueprint, 'name' | 'title'>
+): string {
+  return `${agent.name} - ${agent.title}`;
+}
+
 export const COMPANY_ROSTER: AgentRoleBlueprint[] = [
   // ==========================================
   // A. EXECUTIVE MANAGEMENT (7 C-Suite Agents)
@@ -7,7 +13,7 @@ export const COMPANY_ROSTER: AgentRoleBlueprint[] = [
   {
     id: 'ceo',
     name: 'Elena Vance',
-    title: 'AI CEO',
+    title: 'CEO',
     gender: 'female',
     appearance: {
       hairStyle: 'sleek_bun',
@@ -38,7 +44,7 @@ export const COMPANY_ROSTER: AgentRoleBlueprint[] = [
   {
     id: 'coo',
     name: 'Marcus Chen',
-    title: 'AI COO',
+    title: 'COO',
     gender: 'male',
     appearance: {
       hairStyle: 'slick_back',
@@ -69,7 +75,7 @@ export const COMPANY_ROSTER: AgentRoleBlueprint[] = [
   {
     id: 'cto',
     name: 'Aria Patel',
-    title: 'AI CTO',
+    title: 'CTO',
     gender: 'female',
     appearance: {
       hairStyle: 'high_ponytail',
@@ -99,7 +105,7 @@ export const COMPANY_ROSTER: AgentRoleBlueprint[] = [
   {
     id: 'cfo',
     name: 'Julian Ross',
-    title: 'AI CFO',
+    title: 'CFO',
     gender: 'male',
     appearance: {
       hairStyle: 'exec_sweep',
@@ -130,7 +136,7 @@ export const COMPANY_ROSTER: AgentRoleBlueprint[] = [
   {
     id: 'cmo',
     name: 'Sofia Lindqvist',
-    title: 'AI CMO',
+    title: 'CMO',
     gender: 'female',
     appearance: {
       hairStyle: 'wavy_long',
@@ -160,7 +166,7 @@ export const COMPANY_ROSTER: AgentRoleBlueprint[] = [
   {
     id: 'chro',
     name: 'Devon Brooks',
-    title: 'AI CHRO',
+    title: 'CHRO',
     gender: 'male',
     appearance: {
       hairStyle: 'curly_fade',
@@ -191,7 +197,7 @@ export const COMPANY_ROSTER: AgentRoleBlueprint[] = [
   {
     id: 'cpo',
     name: 'Kenji Sato',
-    title: 'AI CPO',
+    title: 'CPO',
     gender: 'male',
     appearance: {
       hairStyle: 'pompadour',
@@ -226,7 +232,7 @@ export const COMPANY_ROSTER: AgentRoleBlueprint[] = [
   {
     id: 'architect',
     name: 'Viktor Novak',
-    title: 'AI Software Architect',
+    title: 'Software Architect',
     gender: 'male',
     appearance: {
       hairStyle: 'short_crop',
@@ -256,7 +262,7 @@ export const COMPANY_ROSTER: AgentRoleBlueprint[] = [
   {
     id: 'frontend',
     name: 'Maya Lin',
-    title: 'AI Frontend Developer',
+    title: 'Frontend Developer',
     gender: 'female',
     appearance: {
       hairStyle: 'bob_cut',
@@ -285,7 +291,7 @@ export const COMPANY_ROSTER: AgentRoleBlueprint[] = [
   {
     id: 'backend',
     name: 'Lucas Meyer',
-    title: 'AI Backend Developer',
+    title: 'Backend Developer',
     gender: 'male',
     appearance: {
       hairStyle: 'exec_sweep',
@@ -315,7 +321,7 @@ export const COMPANY_ROSTER: AgentRoleBlueprint[] = [
   {
     id: 'fullstack',
     name: 'Zoe Alvarez',
-    title: 'AI Fullstack Developer',
+    title: 'Fullstack Developer',
     gender: 'female',
     appearance: {
       hairStyle: 'high_ponytail',
@@ -344,7 +350,7 @@ export const COMPANY_ROSTER: AgentRoleBlueprint[] = [
   {
     id: 'uiux',
     name: 'Chloe Moreau',
-    title: 'AI UI/UX Designer',
+    title: 'UI/UX Designer',
     gender: 'female',
     appearance: {
       hairStyle: 'asym_bob',
@@ -373,7 +379,7 @@ export const COMPANY_ROSTER: AgentRoleBlueprint[] = [
   {
     id: 'db_engineer',
     name: 'Tariq Hassan',
-    title: 'AI Database Engineer',
+    title: 'Database Engineer',
     gender: 'male',
     appearance: {
       hairStyle: 'short_crop',
@@ -403,7 +409,7 @@ export const COMPANY_ROSTER: AgentRoleBlueprint[] = [
   {
     id: 'devops',
     name: 'Nadia Kowalski',
-    title: 'AI DevOps Engineer',
+    title: 'DevOps Engineer',
     gender: 'female',
     appearance: {
       hairStyle: 'sleek_bun',
@@ -432,7 +438,7 @@ export const COMPANY_ROSTER: AgentRoleBlueprint[] = [
   {
     id: 'qa',
     name: 'Samir Rao',
-    title: 'AI QA Engineer',
+    title: 'QA Engineer',
     gender: 'male',
     appearance: {
       hairStyle: 'curly_fade',
@@ -462,7 +468,7 @@ export const COMPANY_ROSTER: AgentRoleBlueprint[] = [
   {
     id: 'security',
     name: 'Elena Rostova',
-    title: 'AI Security Engineer',
+    title: 'Security Engineer',
     gender: 'female',
     appearance: {
       hairStyle: 'asym_bob',
@@ -491,7 +497,7 @@ export const COMPANY_ROSTER: AgentRoleBlueprint[] = [
   {
     id: 'code_reviewer',
     name: 'Owen Wright',
-    title: 'AI Code Reviewer',
+    title: 'Code Reviewer',
     gender: 'male',
     appearance: {
       hairStyle: 'slick_back',
@@ -525,7 +531,7 @@ export const COMPANY_ROSTER: AgentRoleBlueprint[] = [
   {
     id: 'biz_analyst',
     name: 'Claire Bennett',
-    title: 'AI Business Analyst',
+    title: 'Business Analyst',
     gender: 'female',
     appearance: {
       hairStyle: 'wavy_long',
@@ -554,7 +560,7 @@ export const COMPANY_ROSTER: AgentRoleBlueprint[] = [
   {
     id: 'project_mgr',
     name: 'Daniel Kim',
-    title: 'AI Project Manager',
+    title: 'Project Manager',
     gender: 'male',
     appearance: {
       hairStyle: 'pompadour',
@@ -584,7 +590,7 @@ export const COMPANY_ROSTER: AgentRoleBlueprint[] = [
   {
     id: 'digital_marketer',
     name: 'Nia Okafor',
-    title: 'AI Digital Marketer',
+    title: 'Digital Marketer',
     gender: 'female',
     appearance: {
       hairStyle: 'high_ponytail',
@@ -613,7 +619,7 @@ export const COMPANY_ROSTER: AgentRoleBlueprint[] = [
   {
     id: 'support_lead',
     name: 'Hannah Park',
-    title: 'AI Customer Support',
+    title: 'Customer Support',
     gender: 'female',
     appearance: {
       hairStyle: 'bob_cut',
@@ -642,7 +648,7 @@ export const COMPANY_ROSTER: AgentRoleBlueprint[] = [
   {
     id: 'bi_finance',
     name: 'Rafael Silva',
-    title: 'AI Financial & BI Analyst',
+    title: 'Financial & BI Analyst',
     gender: 'male',
     appearance: {
       hairStyle: 'exec_sweep',
