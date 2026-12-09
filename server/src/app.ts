@@ -498,6 +498,67 @@ export function createVirtualCompanyServer(
     }
   });
 
+  app.get('/api/projects/:slug/docker-stats', async (req, res, next) => {
+    try {
+      const slug = paramStr(req.params.slug);
+      if (!SAFE_SLUG_RE.test(slug)) {
+        res.status(400).json({ error: 'Invalid project slug.' });
+        return;
+      }
+      const stats = await simulation.docker.getContainerStats(slug);
+      res.json(stats);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.post('/api/projects/:slug/git-push', writeLimiter, requireBoardAuth, async (req, res, next) => {
+    try {
+      const slug = paramStr(req.params.slug);
+      if (!SAFE_SLUG_RE.test(slug)) {
+        res.status(400).json({ error: 'Invalid project slug.' });
+        return;
+      }
+      const { remoteUrl, token } = (req.body ?? {}) as {
+        remoteUrl?: string;
+        token?: string;
+      };
+      if (!remoteUrl?.trim()) {
+        res.status(400).json({ error: 'remoteUrl is required.' });
+        return;
+      }
+      const result = await simulation.pushProjectToGitRemote(slug, remoteUrl, token);
+      if (!result.ok) {
+        res.status(400).json(result);
+        return;
+      }
+      res.json(result);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.get('/api/projects/:slug/invoice', (req, res) => {
+    const slug = paramStr(req.params.slug);
+    if (!SAFE_SLUG_RE.test(slug)) {
+      res.status(400).json({ error: 'Invalid project slug.' });
+      return;
+    }
+    const currParam = req.query.currency === 'USD' ? 'USD' : req.query.currency === 'IDR' ? 'IDR' : undefined;
+    const invoice = simulation.buildProjectInvoiceMarkdown(slug, currParam);
+    if (!invoice) {
+      res.status(404).json({ error: 'Project not found.' });
+      return;
+    }
+    if (req.query.format === 'json') {
+      res.json(invoice);
+      return;
+    }
+    res.setHeader('Content-Type', 'text/markdown; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${slug}-invoice.md"`);
+    res.send(invoice.markdown);
+  });
+
   app.get('/api/docker/status', async (_req, res, next) => {
     try {
       const status = await simulation.docker.checkStatus();
@@ -511,6 +572,15 @@ export function createVirtualCompanyServer(
     try {
       const containers = await simulation.docker.listAllManagedContainers();
       res.json({ containers });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.post('/api/docker/prune', writeLimiter, requireBoardAuth, async (_req, res, next) => {
+    try {
+      const removed = await simulation.docker.pruneStoppedContainers();
+      res.json({ ok: true, removed });
     } catch (err) {
       next(err);
     }

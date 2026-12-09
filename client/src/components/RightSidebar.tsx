@@ -60,8 +60,10 @@ interface RightSidebarProps {
   onInspectTask: (task: WorkTask) => void;
   onInspectProjectFile: (slug: string, filename: string) => void;
   onInspectPullRequest: (slug: string, ref: string, branch: string) => void;
+  onPushGitRemote: (slug: string, existingRemote?: string | null) => Promise<void>;
   onInspectDockerLogs: (slug: string) => void;
   onRemoveDockerContainer: (containerName: string) => Promise<void>;
+  onPruneDockerContainers: () => Promise<void>;
   onDeployDocker: (slug: string) => Promise<void>;
   onStopDocker: (slug: string) => Promise<void>;
   onOpenDirectiveModal?: () => void;
@@ -87,8 +89,10 @@ export function RightSidebar({
   onInspectTask,
   onInspectProjectFile,
   onInspectPullRequest,
+  onPushGitRemote,
   onInspectDockerLogs,
   onRemoveDockerContainer,
+  onPruneDockerContainers,
   onDeployDocker,
   onStopDocker,
   onOpenDirectiveModal,
@@ -464,13 +468,25 @@ export function RightSidebar({
                     <span>
                       {t.containersBtn} (avc-*: {hostContainers.length})
                     </span>
-                    <button
-                      type="button"
-                      onClick={refreshHostContainers}
-                      className="text-cyan-400 hover:text-cyan-300 cursor-pointer"
-                    >
-                      Refresh
-                    </button>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await onPruneDockerContainers();
+                          refreshHostContainers();
+                        }}
+                        className="text-amber-300 hover:text-amber-200 cursor-pointer"
+                      >
+                        {t.pruneExitedBtn}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={refreshHostContainers}
+                        className="text-cyan-400 hover:text-cyan-300 cursor-pointer"
+                      >
+                        Refresh
+                      </button>
+                    </div>
                   </div>
                   {hostContainers.length === 0 ? (
                     <p className="text-[10px] text-slate-500 font-mono">
@@ -611,9 +627,18 @@ export function RightSidebar({
                               </span>
                             )}
                           </span>
-                          <span className="text-[9px] text-slate-400">
-                            {t.gitPrTitle} ({prj.gitRepo.pullRequests.length})
-                          </span>
+                          <div className="flex items-center gap-2">
+                            <span className="text-[9px] text-slate-400">
+                              PR ({prj.gitRepo.pullRequests.length})
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => void onPushGitRemote(prj.slug, prj.gitRepo?.remoteUrl)}
+                              className="rounded border border-sky-500/40 bg-sky-500/15 px-1.5 py-0.2 text-[9px] font-semibold text-sky-200 hover:bg-sky-500/25 cursor-pointer"
+                            >
+                              {t.pushRemoteBtn}
+                            </button>
+                          </div>
                         </div>
                         {prj.gitRepo.pullRequests.slice(-3).map((pr) => (
                           <button
@@ -688,6 +713,14 @@ export function RightSidebar({
                           >
                             <Download className="h-3.5 w-3.5" />
                             {t.downloadZip}
+                          </a>
+                          <a
+                            href={`/api/projects/${encodeURIComponent(prj.slug)}/invoice?currency=${currency}`}
+                            className="inline-flex items-center justify-center gap-1 rounded border border-amber-500/50 bg-amber-500/15 px-2.5 py-1.5 text-xs font-semibold text-amber-200 hover:bg-amber-500/25 transition"
+                            title="Download Client Delivery Statement & Invoice"
+                          >
+                            <FileCode2 className="h-3.5 w-3.5" />
+                            {t.invoiceBtn}
                           </a>
                         </div>
 

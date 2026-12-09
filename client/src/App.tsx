@@ -52,6 +52,9 @@ export function App() {
     slug: string;
     containerName: string;
     logs: string;
+    cpu?: string;
+    memory?: string;
+    netIo?: string;
   } | null>(null);
   const [showDirectiveModal, setShowDirectiveModal] = useState(false);
   const [showLlmModal, setShowLlmModal] = useState(false);
@@ -343,19 +346,53 @@ export function App() {
   };
 
   const handleInspectDockerLogs = async (slug: string) => {
-    const res = await fetch(
-      `/api/projects/${encodeURIComponent(slug)}/docker-logs`
-    );
-    if (res.ok) {
-      const data = (await res.json()) as {
+    const [logsRes, statsRes] = await Promise.all([
+      fetch(`/api/projects/${encodeURIComponent(slug)}/docker-logs`),
+      fetch(`/api/projects/${encodeURIComponent(slug)}/docker-stats`),
+    ]);
+    if (logsRes.ok) {
+      const data = (await logsRes.json()) as {
         containerName: string;
         logs: string;
       };
+      const stats = statsRes.ok
+        ? ((await statsRes.json()) as { cpu?: string; memory?: string; netIo?: string })
+        : {};
       setInspectedDockerLogs({
         slug,
         containerName: data.containerName,
         logs: data.logs,
+        cpu: stats.cpu,
+        memory: stats.memory,
+        netIo: stats.netIo,
       });
+    }
+  };
+
+  const handlePushGitRemote = async (
+    slug: string,
+    existingRemote?: string | null
+  ) => {
+    const remoteUrl = window.prompt(
+      'Enter target Git remote URL or local bare path (e.g. git@github.com:org/repo.git):',
+      existingRemote || ''
+    );
+    if (!remoteUrl || !remoteUrl.trim()) return;
+    const token =
+      remoteUrl.trim().startsWith('https://')
+        ? window.prompt('Optional HTTPS access token (leave blank if not needed):') || ''
+        : '';
+    const res = await apiMutate(
+      `/api/projects/${encodeURIComponent(slug)}/git-push`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ remoteUrl: remoteUrl.trim(), token: token || undefined }),
+      }
+    );
+    const out = (await res.json().catch(() => null)) as { ok?: boolean; output?: string } | null;
+    if (out?.output) {
+      window.alert(`${out.ok ? 'Git Push OK' : 'Git Push Failed'}:\n${out.output}`);
     }
   };
 
@@ -364,6 +401,10 @@ export function App() {
       `/api/docker/containers/${encodeURIComponent(containerName)}`,
       { method: 'DELETE' }
     );
+  };
+
+  const handlePruneDockerContainers = async () => {
+    await apiMutate('/api/docker/prune', { method: 'POST' });
   };
 
   const handleDeployDocker = async (slug: string) => {
@@ -547,8 +588,10 @@ export function App() {
             onInspectTask={(task) => setInspectedTaskId(task.id)}
             onInspectProjectFile={handleInspectProjectFile}
             onInspectPullRequest={handleInspectPullRequest}
+            onPushGitRemote={handlePushGitRemote}
             onInspectDockerLogs={handleInspectDockerLogs}
             onRemoveDockerContainer={handleRemoveDockerContainer}
+            onPruneDockerContainers={handlePruneDockerContainers}
             onDeployDocker={handleDeployDocker}
             onStopDocker={handleStopDocker}
             onOpenDirectiveModal={() => setShowDirectiveModal(true)}

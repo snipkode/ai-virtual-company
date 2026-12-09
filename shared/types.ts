@@ -341,6 +341,8 @@ export interface ProjectGitRepoInfo {
   defaultBranch: string;
   currentBranch: string;
   latestCommitSha: string | null;
+  remoteUrl?: string | null;
+  lastPushedAt?: number | null;
   pullRequests: ProjectPullRequest[];
 }
 

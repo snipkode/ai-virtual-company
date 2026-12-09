@@ -479,6 +479,49 @@ export class DockerDeployer {
     }
   }
 
+  public async pruneStoppedContainers(): Promise<string[]> {
+    const all = await this.listAllManagedContainers();
+    const exited = all.filter((c) => c.status.toLowerCase().startsWith('exited'));
+    const removed: string[] = [];
+    for (const c of exited) {
+      const ok = await this.removeContainer(c.containerName);
+      if (ok) removed.push(c.containerName);
+    }
+    return removed;
+  }
+
+  public async getContainerStats(slug: string): Promise<{
+    containerName: string;
+    cpu: string;
+    memory: string;
+    netIo: string;
+  }> {
+    if (!SAFE_SLUG_RE.test(slug)) {
+      throw new Error('Invalid project slug.');
+    }
+    const containerName = `avc-${slug.toLowerCase()}`;
+    if (this.mcpUrl) {
+      return { containerName, cpu: 'MCP', memory: 'Remote', netIo: '-' };
+    }
+    try {
+      const { stdout } = await execFileAsync(
+        'docker',
+        [
+          'stats',
+          '--no-stream',
+          '--format',
+          '{{.CPUPerc}}|{{.MemUsage}}|{{.NetIO}}',
+          containerName,
+        ],
+        { timeout: 6000 }
+      );
+      const [cpu = '-', memory = '-', netIo = '-'] = stdout.trim().split('|');
+      return { containerName, cpu, memory, netIo };
+    } catch {
+      return { containerName, cpu: '-', memory: '-', netIo: '-' };
+    }
+  }
+
   public async stopProject(slug: string): Promise<ProjectDeploymentInfo> {
     if (!SAFE_SLUG_RE.test(slug)) {
       throw new Error('Invalid project slug.');

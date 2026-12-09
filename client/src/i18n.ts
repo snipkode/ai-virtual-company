@@ -137,6 +137,9 @@ export interface UiTranslations {
   dockerOfflineLabel: string;
   viewLogsBtn: string;
   containersBtn: string;
+  pruneExitedBtn: string;
+  pushRemoteBtn: string;
+  invoiceBtn: string;
   controlsBtn: string;
   hideTopBar: string;
   showTopBar: string;
@@ -310,6 +313,9 @@ export const TRANSLATIONS: Record<LanguageCode, UiTranslations> = {
     noCommsHint: 'No messages yet. Issue a Directive or send a message below to start talking.',
     viewLogsBtn: 'Logs',
     containersBtn: 'Containers',
+    pruneExitedBtn: 'Prune Exited',
+    pushRemoteBtn: 'Push Remote',
+    invoiceBtn: 'Invoice',
     taskStatusLabels: {
       backlog: 'Backlog',
       in_progress: 'In Progress',
@@ -507,6 +513,9 @@ export const TRANSLATIONS: Record<LanguageCode, UiTranslations> = {
     noCommsHint: 'Belum ada percakapan. Buat Arahan atau kirim pesan di bawah untuk mulai bertanya.',
     viewLogsBtn: 'Log',
     containersBtn: 'Container',
+    pruneExitedBtn: 'Bersihkan Exited',
+    pushRemoteBtn: 'Push Remote',
+    invoiceBtn: 'Invoice',
     taskStatusLabels: {
       backlog: 'Antrean',
       in_progress: 'Dikerjakan',

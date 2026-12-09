@@ -626,7 +626,14 @@ export function ContainerLogsModal({
   onRefresh,
   onClose,
 }: {
-  info: { slug: string; containerName: string; logs: string };
+  info: {
+    slug: string;
+    containerName: string;
+    logs: string;
+    cpu?: string;
+    memory?: string;
+    netIo?: string;
+  };
   onRefresh: () => void;
   onClose: () => void;
 }) {
@@ -638,6 +645,11 @@ export function ContainerLogsModal({
             <h2 className="font-mono text-sm font-bold text-sky-300">
               docker logs {info.containerName}
             </h2>
+            {info.cpu && (
+              <p className="mt-0.5 font-mono text-[10px] text-slate-400">
+                CPU: {info.cpu} · RAM: {info.memory} · Net: {info.netIo}
+              </p>
+            )}
           </div>
           <div className="flex items-center gap-2">
             <button

@@ -2600,6 +2600,112 @@ export class CompanySimulation {
     this.persist();
   }
 
+  public async pushProjectToGitRemote(
+    slug: string,
+    remoteUrl: string,
+    token?: string
+  ): Promise<{ ok: boolean; remoteUrl: string; output: string; project?: RealProjectState }> {
+    const project = this.projects.find((p) => p.slug === slug);
+    if (!project) {
+      return { ok: false, remoteUrl, output: 'Project not found.' };
+    }
+    const projectDir = this.workspace.getProjectDir(project.slug);
+    await this.gitManager.ensureRepoInitialized(projectDir, project.title);
+    const branch = project.gitRepo?.defaultBranch ?? 'main';
+    await this.gitManager.syncMainWorkspace(projectDir, `chore: sync before remote push`);
+    const result = await this.gitManager.pushToRemote(projectDir, remoteUrl, branch, token);
+    if (!project.gitRepo) {
+      project.gitRepo = {
+        initialized: true,
+        repoPath: projectDir,
+        defaultBranch: branch,
+        currentBranch: branch,
+        latestCommitSha: null,
+        pullRequests: [],
+      };
+    }
+    if (result.ok) {
+      project.gitRepo.remoteUrl = result.remoteUrl;
+      project.gitRepo.lastPushedAt = Date.now();
+      this.appendAgentLog(
+        'devops',
+        'deploy',
+        this.txt(
+          `Pushed ${project.slug} (${branch}) to Git remote`,
+          `Push ${project.slug} (${branch}) ke remote Git berhasil`
+        )
+      );
+      this.broadcast({ type: 'project_upsert', payload: project });
+      this.persist();
+    }
+    return { ...result, project };
+  }
+
+  public buildProjectInvoiceMarkdown(
+    slug: string,
+    currencyOverride?: CurrencyCode
+  ): {
+    slug: string;
+    currency: CurrencyCode;
+    totalBilledUsd: number;
+    totalFormatted: string;
+    markdown: string;
+  } | null {
+    const project = this.projects.find((p) => p.slug === slug);
+    if (!project) return null;
+
+    const currency = currencyOverride ?? this.config.currency ?? 'IDR';
+    const directive = this.directives.find((d) => d.id === project.directiveId);
+    const dirTasks = this.tasks.filter((t) => t.directiveId === project.directiveId);
+
+    const taskSpendUsd = dirTasks.reduce(
+      (sum, t) => sum + (t.actualCostUsd > 0 ? t.actualCostUsd : t.estimatedCostUsd),
+      0
+    );
+    const budgetUsd = directive?.budgetAllocatedUsd ?? Math.max(1500, taskSpendUsd);
+    const totalBilledUsd = Math.round(Math.max(taskSpendUsd, budgetUsd * 0.45));
+    const totalFormatted = formatMoneyValue(totalBilledUsd, currency);
+    const prMergedCount =
+      project.gitRepo?.pullRequests.filter((p) => p.status === 'merged').length ?? 0;
+
+    const lines = [
+      `# Client Delivery Statement & Invoice — ${project.title}`,
+      '',
+      `- **Project Slug**: \`${project.slug}\``,
+      `- **Generated Date**: ${new Date().toISOString()}`,
+      `- **Runtime Stack**: ${(project.techStack ?? 'nodejs').toUpperCase()}`,
+      `- **Currency**: ${currency}`,
+      `- **Total Billed Amount**: **${totalFormatted}**`,
+      `- **Allocated Directive Budget**: ${formatMoneyValue(budgetUsd, currency)}`,
+      '',
+      `## Verification & Deployment Provenance`,
+      `- **Syntax & Build Check**: ${project.buildPassed ? 'PASS' : 'PENDING'}`,
+      `- **Automated QA Runner**: ${project.qaPassed ? `PASS (${project.testSummary ?? 'ok'})` : 'PENDING'}`,
+      `- **Security Audit Gate**: ${project.securityPassed ? 'CLEAR' : 'PENDING'}`,
+      `- **Local Git Branch / Commit**: \`${project.gitRepo?.defaultBranch ?? 'main'}\` (\`${project.gitRepo?.latestCommitSha ?? 'pending'}\`) · Merged PRs: ${prMergedCount}`,
+      `- **Docker Container**: ${project.deployment?.liveUrl ? `${project.deployment.containerName} -> ${project.deployment.liveUrl}` : 'Not deployed to container yet'}`,
+      '',
+      `## Task & Deliverable Breakdown (${dirTasks.length} items)`,
+      '| Task | Domain | Status | Amount |',
+      '| --- | --- | --- | --- |',
+      ...dirTasks.map((t) => {
+        const amt = formatMoneyValue(t.actualCostUsd > 0 ? t.actualCostUsd : t.estimatedCostUsd, currency);
+        return `| ${t.title.replace(/\|/g, '/')} | ${t.domain} | ${t.status} | ${amt} |`;
+      }),
+      '',
+      `---`,
+      `_Generated autonomously by AI Virtual Company CFO & Engineering Operations._`,
+    ];
+
+    return {
+      slug: project.slug,
+      currency,
+      totalBilledUsd,
+      totalFormatted,
+      markdown: lines.join('\n'),
+    };
+  }
+
   public flush(): void {
     if (!this.disposed) {
       this.persist();
