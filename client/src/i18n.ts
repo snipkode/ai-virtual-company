@@ -112,6 +112,7 @@ export interface UiTranslations {
   llmModalTitle: string;
   modeOllama: string;
   modeClaude: string;
+  modeOpencode: string;
   modeRemote: string;
   modeOffline: string;
   keyStoredBadge: string;
@@ -292,9 +293,10 @@ export const TRANSLATIONS: Record<LanguageCode, UiTranslations> = {
     dispatching: 'Dispatching...',
     dispatchBtn: 'Dispatch to C-Suite',
 
-    llmModalTitle: 'AI Brain Configuration (Ollama Q4 / Claude / OpenAI)',
+    llmModalTitle: 'AI Brain Configuration (Ollama Q4 / Claude / OpenCode / OpenAI)',
     modeOllama: 'Ollama Q4',
     modeClaude: 'Claude API',
+    modeOpencode: 'OpenCode AI',
     modeRemote: 'OpenAI / Compat',
     modeOffline: 'Offline Rules',
     keyStoredBadge: 'API key stored in server memory (leave blank to keep existing)',
@@ -519,9 +521,10 @@ export const TRANSLATIONS: Record<LanguageCode, UiTranslations> = {
     dispatching: 'Mengirim...',
     dispatchBtn: 'Kirim ke C-Suite',
 
-    llmModalTitle: 'Konfigurasi Otak AI (Ollama Q4 / Claude / OpenAI)',
+    llmModalTitle: 'Konfigurasi Otak AI (Ollama Q4 / Claude / OpenCode / OpenAI)',
     modeOllama: 'Ollama Q4',
     modeClaude: 'Claude API',
+    modeOpencode: 'OpenCode AI',
     modeRemote: 'OpenAI / Compat',
     modeOffline: 'Aturan Offline',
     keyStoredBadge: 'API key tersimpan aman di server (kosongkan jika tidak diubah)',

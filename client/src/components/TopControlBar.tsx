@@ -216,9 +216,11 @@ export function TopControlBar({
                 ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-300'
                 : llmStatus.mode === 'claude_api'
                   ? 'border-amber-400/40 bg-amber-500/15 text-amber-300'
-                  : llmStatus.mode === 'live_llm'
-                    ? 'border-cyan-400/40 bg-cyan-500/15 text-cyan-300'
-                    : 'border-white/10 bg-white/[0.05] text-slate-300 hover:bg-white/10'
+                  : llmStatus.mode === 'opencode_ai'
+                    ? 'border-violet-400/40 bg-violet-500/15 text-violet-300'
+                    : llmStatus.mode === 'live_llm'
+                      ? 'border-cyan-400/40 bg-cyan-500/15 text-cyan-300'
+                      : 'border-white/10 bg-white/[0.05] text-slate-300 hover:bg-white/10'
             }`}
             title={`AI Brain: ${llmStatus.mode} (${llmStatus.model})`}
           >
@@ -228,9 +230,11 @@ export function TopControlBar({
                 ? `Ollama · ${llmStatus.model}`
                 : llmStatus.mode === 'claude_api'
                   ? `Claude · ${llmStatus.model}`
-                  : llmStatus.mode === 'live_llm'
-                    ? t.liveLlm
-                    : t.offlineRules}
+                  : llmStatus.mode === 'opencode_ai'
+                    ? `OpenCode · ${llmStatus.model}`
+                    : llmStatus.mode === 'live_llm'
+                      ? t.liveLlm
+                      : t.offlineRules}
             </span>
           </button>
 

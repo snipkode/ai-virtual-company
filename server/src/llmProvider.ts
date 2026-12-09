@@ -27,6 +27,8 @@ export const DEFAULT_OLLAMA_URL = 'http://localhost:11434/v1';
 export const DEFAULT_OLLAMA_MODEL = 'qwen2.5-coder:3b';
 export const DEFAULT_CLAUDE_URL = 'https://api.anthropic.com/v1';
 export const DEFAULT_CLAUDE_MODEL = 'claude-sonnet-4-20250514';
+export const DEFAULT_OPENCODE_URL = 'https://opencode.ai/zen/v1';
+export const DEFAULT_OPENCODE_MODEL = 'big-pickle';
 export const DEFAULT_OPENAI_URL = 'https://api.openai.com/v1';
 export const DEFAULT_OPENAI_MODEL = 'gpt-4o-mini';
 
@@ -52,16 +54,20 @@ export class HybridAiBrain {
     const defaultBaseUrl =
       mode === 'claude_api'
         ? DEFAULT_CLAUDE_URL
-        : mode === 'live_llm'
-          ? DEFAULT_OPENAI_URL
-          : DEFAULT_OLLAMA_URL;
+        : mode === 'opencode_ai'
+          ? DEFAULT_OPENCODE_URL
+          : mode === 'live_llm'
+            ? DEFAULT_OPENAI_URL
+            : DEFAULT_OLLAMA_URL;
 
     const defaultModel =
       mode === 'claude_api'
         ? DEFAULT_CLAUDE_MODEL
-        : mode === 'live_llm'
-          ? DEFAULT_OPENAI_MODEL
-          : DEFAULT_OLLAMA_MODEL;
+        : mode === 'opencode_ai'
+          ? DEFAULT_OPENCODE_MODEL
+          : mode === 'live_llm'
+            ? DEFAULT_OPENAI_MODEL
+            : DEFAULT_OLLAMA_MODEL;
 
     const baseUrl = (initial?.baseUrl?.trim() || defaultBaseUrl).replace(/\/+$/, '');
     const model = initial?.model?.trim() || defaultModel;
@@ -101,6 +107,11 @@ export class HybridAiBrain {
       this.settings.baseUrl = next.baseUrl.trim().replace(/\/+$/, '');
     } else if (next.mode === 'claude_api' && this.isLocalUrl(this.settings.baseUrl)) {
       this.settings.baseUrl = DEFAULT_CLAUDE_URL;
+    } else if (
+      next.mode === 'opencode_ai' &&
+      !this.settings.baseUrl.includes('opencode.ai')
+    ) {
+      this.settings.baseUrl = DEFAULT_OPENCODE_URL;
     } else if (next.mode === 'ollama_q4' && !this.isLocalUrl(this.settings.baseUrl)) {
       this.settings.baseUrl = DEFAULT_OLLAMA_URL;
     }
@@ -119,6 +130,7 @@ export class HybridAiBrain {
     const configured =
       this.settings.mode === 'ollama_q4' ||
       (this.settings.mode === 'claude_api' && hasApiKey) ||
+      (this.settings.mode === 'opencode_ai' && hasApiKey) ||
       (this.settings.mode === 'live_llm' &&
         (hasApiKey || this.isLocalUrl(this.settings.baseUrl)));
 
@@ -273,6 +285,7 @@ export class HybridAiBrain {
 
     const isLocal = this.isLocalUrl(this.settings.baseUrl);
     if (this.settings.mode === 'claude_api' && !this.settings.apiKey) return null;
+    if (this.settings.mode === 'opencode_ai' && !this.settings.apiKey) return null;
     if (this.settings.mode === 'live_llm' && !this.settings.apiKey && !isLocal) {
       return null;
     }
@@ -532,7 +545,7 @@ export class HybridAiBrain {
     description: string,
     language: LanguageCode = 'en'
   ): Promise<{
-    source: 'claude_api' | 'ollama_q4' | 'live_llm';
+    source: 'claude_api' | 'ollama_q4' | 'opencode_ai' | 'live_llm';
     techStack: 'nodejs' | 'python';
     files: Record<string, string>;
   } | null> {

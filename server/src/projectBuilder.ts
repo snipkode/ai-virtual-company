@@ -1034,7 +1034,7 @@ footer { border-top: 1px solid var(--border); padding: 28px 0; margin-top: 56px;
       {
         title: 'Local & Cloud AI Ready',
         detail:
-          'Runs on local Q4 Ollama models, Claude API, or OpenAI-compatible providers with zero vendor lock-in.',
+          'Runs on local Q4 Ollama models, Claude API, OpenCode Zen, or OpenAI-compatible providers with zero vendor lock-in.',
       },
     ];
     const featureCardsHtml = features

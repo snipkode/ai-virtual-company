@@ -276,6 +276,7 @@ export function formatMoneyValue(
 export type LlmBrainMode =
   | 'ollama_q4'
   | 'claude_api'
+  | 'opencode_ai'
   | 'live_llm'
   | 'offline_autopilot';
 
@@ -387,7 +388,12 @@ export interface RealProjectState {
   techStack?: 'nodejs' | 'python';
   codegenStatus?: 'generating' | 'ai_ready' | 'scaffold_ready';
   stage: 'planning' | 'design_copy' | 'building' | 'verifying' | 'pending_deploy' | 'live';
-  generationSource?: 'claude_api' | 'ollama_q4' | 'live_llm' | 'offline_scaffold';
+  generationSource?:
+    | 'claude_api'
+    | 'ollama_q4'
+    | 'opencode_ai'
+    | 'live_llm'
+    | 'offline_scaffold';
   previewUrl: string;
   files: ProjectGeneratedFile[];
   leadsCaptured: number;

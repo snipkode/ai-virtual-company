@@ -18,9 +18,11 @@ A production-ready full-stack autonomous AI company simulation with a **3D Offli
   - Board Directives automatically decompose into Product, Architecture, UX, Database, Backend, Frontend, Marketing, and Finance tasks.
   - Engineering deliverables progress through **Implementation → Code Review → QA & Security Audit → Board/Executive Approval Gate → DevOps Server Room Deployment**.
   - Agents physically walk along A* pathfinding routes between desks, the Glass Boardroom, the Data Center Server Room, and the Coffee Lounge.
-- **Hybrid AI Brain (Local Ollama Q4 + Anthropic Claude API + OpenAI + Offline Fallback)**
+- **Hybrid AI Brain (Local Ollama Q4 + Anthropic Claude API + OpenCode Zen + OpenAI + Offline Fallback)**
   - **Ollama Q4**: Local `http://localhost:11434/v1` (default `qwen2.5-coder:3b` Q4_K_M, auto-detects installed models via `/api/settings/llm/models`).
   - **Anthropic Claude API**: Native `/v1/messages` integration (`x-api-key` + `anthropic-version: 2023-06-01`). Set `CLAUDE_API_KEY=sk-ant-...` in `.env` or switch to **Claude API** in the UI modal.
+  - **OpenCode Zen (OpenCode AI)**: OpenAI-compatible endpoint at `https://opencode.ai/zen/v1` (default `big-pickle`). Set `OPENCODE_API_KEY` in `.env` or pick **OpenCode AI** in the UI modal; also supports `qwen3-coder`, `glm-4.6`, `kimi-k2.5`, and more.
+  - **OpenAI / OpenAI-compatible**: Set `LLM_API_KEY` plus any `LLM_BASE_URL` / `LLM_MODEL`.
   - **Docker CLI & Portable Host MCP Docker Connector** ([mcp-docker-connector](file:///D:/repositories/ai-virtual-company/mcp-docker-connector/README.md))
   - Every generated client project includes its own `Dockerfile`, `docker-compose.yml`, and `.dockerignore`.
   - Deploy client projects directly via host `docker` CLI or through the standalone `mcp-docker-connector` running on the host server (`MCP_DOCKER_URL`).

@@ -277,6 +277,18 @@ export function LlmSettingsModal({
       if (!model || !model.startsWith('claude-')) {
         setModel('claude-sonnet-4-20250514');
       }
+    } else if (nextMode === 'opencode_ai') {
+      if (!baseUrl.includes('opencode.ai')) {
+        setBaseUrl('https://opencode.ai/zen/v1');
+      }
+      if (
+        !model ||
+        model.startsWith('claude-') ||
+        model === 'gpt-4o-mini' ||
+        model.includes(':')
+      ) {
+        setModel('big-pickle');
+      }
     } else if (nextMode === 'live_llm') {
       if (baseUrl.includes('11434') || baseUrl.includes('anthropic.com')) {
         setBaseUrl('https://api.openai.com/v1');
@@ -312,11 +324,12 @@ export function LlmSettingsModal({
         </div>
 
         {/* Mode Selector */}
-        <div className="mt-3 grid grid-cols-2 sm:grid-cols-4 gap-1.5 rounded-lg border border-slate-800 bg-slate-900 p-1">
+        <div className="mt-3 grid grid-cols-2 sm:grid-cols-3 gap-1.5 rounded-lg border border-slate-800 bg-slate-900 p-1">
           {(
             [
               { id: 'ollama_q4', label: t.modeOllama },
               { id: 'claude_api', label: t.modeClaude },
+              { id: 'opencode_ai', label: t.modeOpencode },
               { id: 'live_llm', label: t.modeRemote },
               { id: 'offline_autopilot', label: t.modeOffline },
             ] as const
@@ -329,7 +342,9 @@ export function LlmSettingsModal({
                 mode === item.id
                   ? item.id === 'claude_api'
                     ? 'bg-amber-400 text-slate-950'
-                    : 'bg-emerald-500 text-slate-950'
+                    : item.id === 'opencode_ai'
+                      ? 'bg-violet-400 text-slate-950'
+                      : 'bg-emerald-500 text-slate-950'
                   : 'text-slate-400 hover:text-white'
               }`}
             >
@@ -361,6 +376,31 @@ export function LlmSettingsModal({
                   }`}
                 >
                   {cm}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* OpenCode Zen Model Presets */}
+        {mode === 'opencode_ai' && (
+          <div className="mt-3 rounded-lg border border-violet-500/30 bg-violet-950/20 p-2.5">
+            <div className="mb-1.5 text-[11px] font-semibold text-violet-200">
+              OpenCode Zen Models
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {['big-pickle', 'qwen3-coder', 'glm-4.6', 'kimi-k2.5'].map((om) => (
+                <button
+                  key={om}
+                  type="button"
+                  onClick={() => setModel(om)}
+                  className={`rounded border px-2 py-1 font-mono text-[10px] transition cursor-pointer ${
+                    model === om
+                      ? 'border-violet-400 bg-violet-500/20 text-violet-200'
+                      : 'border-slate-700 bg-slate-950 text-slate-300 hover:border-slate-500'
+                  }`}
+                >
+                  {om}
                 </button>
               ))}
             </div>
@@ -445,7 +485,9 @@ export function LlmSettingsModal({
             </>
           )}
 
-          {(mode === 'live_llm' || mode === 'claude_api') && (
+          {(mode === 'live_llm' ||
+            mode === 'claude_api' ||
+            mode === 'opencode_ai') && (
             <div>
               <label className="mb-1 block text-xs text-slate-300">
                 {t.apiKeyLabel}
@@ -454,7 +496,13 @@ export function LlmSettingsModal({
                 type="password"
                 value={apiKey}
                 onChange={(e) => setApiKey(e.target.value)}
-                placeholder={mode === 'claude_api' ? 'sk-ant-api03-...' : 'sk-...'}
+                placeholder={
+                  mode === 'claude_api'
+                    ? 'sk-ant-api03-...'
+                    : mode === 'opencode_ai'
+                      ? 'OPENCODE_API_KEY'
+                      : 'sk-...'
+                }
                 className="w-full rounded-md border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white focus:border-cyan-400 focus:outline-none"
               />
               {status.hasApiKey && (
