@@ -303,6 +303,75 @@ test('Board Directive Software Factory builds multi-file app, runs real node --t
 
     const chatHtml = await (await fetch(`${baseUrl}${chatData.project.previewUrl}`)).text();
     assert.match(chatHtml, /PYTHON CHATBOT MVP/);
+
+    // Verify Herbal Store Landing Page builds domain-matched landing UI (not POS/SaaS) and revises cleanly
+    const herbalRes = await fetch(`${baseUrl}/api/directives`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        title: 'Landing Page Unik Toko Obat Herbal',
+        description:
+          'Buatkan landing page unik untuk toko obat herbal dan jamu alami bersertifikat BPOM.',
+        priority: 'high',
+        budgetUsd: 5500,
+        createRealOutput: true,
+        language: 'id',
+      }),
+    });
+    assert.equal(herbalRes.status, 201);
+    const herbalData = (await herbalRes.json()) as {
+      project: { slug: string; previewUrl: string };
+    };
+
+    const herbalVerify = await fetch(
+      `${baseUrl}/api/projects/${herbalData.project.slug}/verify`,
+      { method: 'POST' }
+    );
+    assert.equal(herbalVerify.status, 200);
+    const herbalVerified = (await herbalVerify.json()) as {
+      buildPassed: boolean;
+      qaPassed: boolean;
+      securityPassed: boolean;
+    };
+    assert.equal(herbalVerified.buildPassed, true);
+    assert.equal(herbalVerified.qaPassed, true);
+    assert.equal(herbalVerified.securityPassed, true);
+
+    const herbalHtml = await (await fetch(`${baseUrl}${herbalData.project.previewUrl}`)).text();
+    assert.match(herbalHtml, /herbal|jamu|bpom|botanical/i);
+    assert.ok(!herbalHtml.includes('Interactive Team Savings Calculator'));
+    assert.ok(!herbalHtml.includes('Keranjang & Pembayaran'));
+
+    const herbalRevise = await fetch(
+      `${baseUrl}/api/projects/${herbalData.project.slug}/revise`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          instructions: 'Tambahkan promo paket imunitas diskon 20% dan badge Halal BPOM',
+          filename: 'index.html',
+        }),
+      }
+    );
+    assert.equal(herbalRevise.status, 200);
+    const herbalRevised = (await herbalRevise.json()) as {
+      ok: boolean;
+      project: {
+        buildPassed: boolean;
+        qaPassed: boolean;
+        securityPassed: boolean;
+        gitRepo?: { pullRequests: Array<{ branch: string; status: string }> };
+      };
+    };
+    assert.equal(herbalRevised.ok, true);
+    assert.equal(herbalRevised.project.buildPassed, true);
+    assert.equal(herbalRevised.project.qaPassed, true);
+    assert.equal(herbalRevised.project.securityPassed, true);
+    assert.ok(
+      herbalRevised.project.gitRepo?.pullRequests.some(
+        (pr) => pr.branch.startsWith('rev/') && pr.status === 'merged'
+      )
+    );
   } finally {
     await srv.close();
     rmSync(tmpWorkspace, { recursive: true, force: true });
