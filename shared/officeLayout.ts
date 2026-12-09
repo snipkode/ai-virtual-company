@@ -211,4 +211,13 @@ export const CCTV_CAMERAS: CctvCameraPreset[] = [
     lookAt: { x: 6.0, y: 1.0, z: -6.8 },
     fov: 52,
   },
+  {
+    id: 'cam-06',
+    code: 'CAM-06',
+    label: 'ROOFTOP & HELIPAD',
+    zone: 'overview',
+    position: { x: -22.5, y: 12.5, z: 17.5 },
+    lookAt: { x: 0, y: 4.4, z: 0 },
+    fov: 48,
+  },
 ];

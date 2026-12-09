@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   ArrowRight,
   ArrowUp,
+  Building2,
   Camera,
   Crosshair,
   Eye,
@@ -27,6 +28,7 @@ import type {
   EmployeeFollowMode,
   GhostCameraMode,
   OfficeScene3D,
+  RoofMode,
 } from '../three/OfficeScene3D';
 
 interface CctvMonitorPanelProps {
@@ -66,6 +68,7 @@ export function CctvMonitorPanel({
   const [visionFilter, setVisionFilter] = useState<VisionFilter>('rgb');
   const [scanlines, setScanlines] = useState(true);
   const [hdMode, setHdMode] = useState(true);
+  const [roofMode, setRoofMode] = useState<RoofMode>('full');
   const [showLiveLogs, setShowLiveLogs] = useState(true);
   const [followMode, setFollowMode] = useState<EmployeeFollowMode>('off');
 
@@ -168,6 +171,13 @@ export function CctvMonitorPanel({
     const next = !hdMode;
     setHdMode(next);
     sceneRef.current?.setHdMode(next);
+  };
+
+  const handleCycleRoofMode = () => {
+    const order: RoofMode[] = ['full', 'glass', 'open'];
+    const next = order[(order.indexOf(roofMode) + 1) % order.length];
+    setRoofMode(next);
+    sceneRef.current?.setRoofMode(next);
   };
 
   const handleResetCam = () => {
@@ -358,6 +368,27 @@ export function CctvMonitorPanel({
               : visionFilter === 'night'
                 ? t.nightMode
                 : t.contrastMode}
+          </span>
+        </button>
+
+        <button
+          onClick={handleCycleRoofMode}
+          className={`inline-flex items-center gap-1 rounded-xl px-2 py-1 text-[11px] font-semibold transition active:scale-95 cursor-pointer ${
+            roofMode === 'full'
+              ? 'bg-indigo-500/25 text-indigo-200'
+              : roofMode === 'glass'
+                ? 'bg-cyan-500/20 text-cyan-200'
+                : 'text-slate-400 hover:bg-white/10'
+          }`}
+          title="Cycle Roof / Rooftop Mode (Full Rooftop / Glass Roof / Open Top)"
+        >
+          <Building2 className="h-3.5 w-3.5" />
+          <span className="hidden lg:inline">
+            {roofMode === 'full'
+              ? t.roofFullBtn
+              : roofMode === 'glass'
+                ? t.roofGlassBtn
+                : t.roofOpenBtn}
           </span>
         </button>
 

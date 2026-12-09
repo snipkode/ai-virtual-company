@@ -281,12 +281,19 @@ export function buildOfficeEnvironmentHD(
       new RoundedBoxGeometry(len, 0.09, 0.28, 2, 0.02),
       frameMat
     );
-    housing.position.set(fx, 3.88, fz);
+    housing.position.set(fx, 3.45, fz);
     scene.add(housing);
 
     const diffuser = new THREE.Mesh(new THREE.BoxGeometry(len - 0.1, 0.03, 0.2), lightDiffuserMat);
-    diffuser.position.set(fx, 3.83, fz);
+    diffuser.position.set(fx, 3.4, fz);
     scene.add(diffuser);
+
+    // Suspension rods up to ceiling (y = 3.65)
+    for (const side of [-1, 1]) {
+      const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.22, 8), frameMat);
+      rod.position.set(fx + side * (len * 0.36), 3.55, fz);
+      scene.add(rod);
+    }
   }
 
   // HD Boardroom Conference Table (Beveled Walnut + Glowing Glass Inlay + Mics + Carafe)
@@ -637,11 +644,18 @@ export function buildOfficeEnvironmentHD(
     createOfficePlantHD(scene, px, pz);
   }
 
-  // Physical Dome / Bullet CCTV Security Cameras on Wall Brackets
-  for (const preset of CCTV_CAMERAS.slice(1)) {
+  // Physical Dome / Bullet CCTV Security Cameras mounted inside ceiling corners
+  for (const preset of CCTV_CAMERAS.slice(1, 5)) {
     const camGroup = new THREE.Group();
-    camGroup.position.set(preset.position.x * 0.96, 3.35, preset.position.z * 0.96);
+    camGroup.position.set(preset.position.x * 0.96, 3.28, preset.position.z * 0.96);
     camGroup.lookAt(preset.lookAt.x, preset.lookAt.y, preset.lookAt.z);
+
+    const mountStalk = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.025, 0.03, 0.35, 10),
+      frameMat
+    );
+    mountStalk.position.set(preset.position.x * 0.96, 3.47, preset.position.z * 0.96);
+    scene.add(mountStalk);
 
     const housing = new THREE.Mesh(
       new RoundedBoxGeometry(0.24, 0.2, 0.42, 2, 0.04),

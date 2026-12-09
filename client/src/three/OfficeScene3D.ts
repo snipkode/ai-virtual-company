@@ -20,8 +20,10 @@ import {
   buildGhostObserverHD,
 } from './OfficeCharacterBuilder';
 import { buildOfficeEnvironmentHD } from './OfficeEnvironmentBuilder';
+import { type RoofMode, buildOfficeRoofAndFacadeHD } from './OfficeRoofBuilder';
 import { createSpeechTexture, drawAgentScreenCanvas } from './OfficeTextures';
 
+export type { RoofMode };
 export type GhostCameraMode = 'chase' | 'first_person' | 'orbit';
 export type EmployeeFollowMode = 'off' | 'ptz' | 'chase' | 'first_person';
 
@@ -54,12 +56,16 @@ export class OfficeScene3D {
   private readonly serverLeds: THREE.Mesh[];
   private readonly cctvLeds: THREE.Mesh[];
   private readonly hologramRings: THREE.Mesh[];
+  private readonly fanRotors: THREE.Group[];
+  private readonly beaconLeds: THREE.Mesh[];
+  private readonly setRoofModeFn: (mode: RoofMode) => void;
   private readonly envTextures: THREE.Texture[];
   private readonly selectionRing: THREE.Mesh;
 
   private activeCameraId = 'cam-01';
   private quadMode = false;
   private hdMode = true;
+  private roofMode: RoofMode = 'full';
   private selectedAgentId: string | null = null;
   private followMode: EmployeeFollowMode = 'off';
   private ghostMode = false;
@@ -191,9 +197,9 @@ export class OfficeScene3D {
     this.controls.rotateSpeed = 0.72;
     this.controls.zoomSpeed = 0.85;
     this.controls.panSpeed = 0.75;
-    this.controls.maxPolarAngle = Math.PI * 0.46;
+    this.controls.maxPolarAngle = Math.PI * 0.49;
     this.controls.minDistance = 4;
-    this.controls.maxDistance = 46;
+    this.controls.maxDistance = 54;
     this.controls.target.set(
       initialPreset.lookAt.x,
       initialPreset.lookAt.y,
@@ -222,6 +228,13 @@ export class OfficeScene3D {
     this.cctvLeds = envResult.cctvLeds;
     this.hologramRings = envResult.hologramRings;
     this.envTextures = envResult.textures;
+
+    const roofResult = buildOfficeRoofAndFacadeHD(this.scene, maxAnisotropy);
+    this.fanRotors = roofResult.fanRotors;
+    this.beaconLeds = roofResult.beaconLeds;
+    this.setRoofModeFn = roofResult.setRoofMode;
+    this.envTextures.push(...roofResult.textures);
+    this.syncQuadCameraViews();
 
     this.rigs = buildCharactersHD(
       this.scene,
@@ -252,7 +265,7 @@ export class OfficeScene3D {
     this.scene.add(hemi);
 
     const keyLight = new THREE.DirectionalLight(0xf8fafc, 1.45);
-    keyLight.position.set(-14, 24, 16);
+    keyLight.position.set(-16, 28, 18);
     keyLight.castShadow = true;
     keyLight.shadow.mapSize.width = 2048;
     keyLight.shadow.mapSize.height = 2048;
@@ -410,12 +423,77 @@ export class OfficeScene3D {
     } else {
       this.controls.enabled = true;
       this.controls.minDistance = 4;
-      this.controls.maxDistance = 46;
-      this.controls.maxPolarAngle = Math.PI * 0.46;
+      this.controls.maxDistance = 54;
+      this.controls.maxPolarAngle = Math.PI * 0.49;
       const preset =
         CCTV_CAMERAS.find((c) => c.id === this.activeCameraId) ?? CCTV_CAMERAS[0];
       if (preset) {
         this.setCameraPreset(preset);
+      }
+    }
+  }
+
+  private resolveCameraView(preset: CctvCameraPreset): {
+    x: number;
+    y: number;
+    z: number;
+    lx: number;
+    ly: number;
+    lz: number;
+    fov: number;
+  } {
+    // When full roof is closed, position indoor zone CCTV cameras beneath the ceiling (y = 3.22)
+    if (this.roofMode === 'full') {
+      switch (preset.id) {
+        case 'cam-02':
+          return { x: -18.8, y: 3.22, z: -2.8, lx: -8.5, ly: 1.0, lz: -9.2, fov: 66 };
+        case 'cam-03':
+          return { x: -18.8, y: 3.22, z: 13.0, lx: -7.5, ly: 0.9, lz: 6.2, fov: 68 };
+        case 'cam-04':
+          return { x: 18.8, y: 3.22, z: 13.0, lx: 9.2, ly: 0.9, lz: 6.2, fov: 68 };
+        case 'cam-05':
+          return { x: 18.8, y: 3.22, z: -12.8, lx: 11.5, ly: 1.0, lz: -7.8, fov: 66 };
+      }
+    }
+    return {
+      x: preset.position.x,
+      y: preset.position.y,
+      z: preset.position.z,
+      lx: preset.lookAt.x,
+      ly: preset.lookAt.y,
+      lz: preset.lookAt.z,
+      fov: preset.fov,
+    };
+  }
+
+  private syncQuadCameraViews(): void {
+    const presets = CCTV_CAMERAS.slice(1, 5);
+    for (let i = 0; i < this.quadCameras.length; i++) {
+      const preset = presets[i];
+      if (!preset) continue;
+      const view = this.resolveCameraView(preset);
+      const cam = this.quadCameras[i];
+      cam.fov = view.fov;
+      cam.position.set(view.x, view.y, view.z);
+      cam.lookAt(view.lx, view.ly, view.lz);
+      cam.updateProjectionMatrix();
+    }
+  }
+
+  public setRoofMode(mode: RoofMode): void {
+    this.roofMode = mode;
+    this.setRoofModeFn(mode);
+    this.syncQuadCameraViews();
+
+    if (!this.ghostMode && !this.quadMode && this.followMode === 'off') {
+      const active = CCTV_CAMERAS.find((c) => c.id === this.activeCameraId);
+      if (active && ['cam-02', 'cam-03', 'cam-04', 'cam-05'].includes(active.id)) {
+        const view = this.resolveCameraView(active);
+        this.camGlide = {
+          pos: new THREE.Vector3(view.x, view.y, view.z),
+          target: new THREE.Vector3(view.lx, view.ly, view.lz),
+          fov: view.fov,
+        };
       }
     }
   }
@@ -533,12 +611,13 @@ export class OfficeScene3D {
       this.ghostRig.root.visible = false;
     }
     this.controls.minDistance = 4;
-    this.controls.maxDistance = 46;
-    this.controls.maxPolarAngle = Math.PI * 0.46;
+    this.controls.maxDistance = 54;
+    this.controls.maxPolarAngle = Math.PI * 0.49;
+    const view = this.resolveCameraView(preset);
     this.camGlide = {
-      pos: new THREE.Vector3(preset.position.x, preset.position.y, preset.position.z),
-      target: new THREE.Vector3(preset.lookAt.x, preset.lookAt.y, preset.lookAt.z),
-      fov: preset.fov,
+      pos: new THREE.Vector3(view.x, view.y, view.z),
+      target: new THREE.Vector3(view.lx, view.ly, view.lz),
+      fov: view.fov,
     };
   }
 
@@ -634,8 +713,8 @@ export class OfficeScene3D {
       this.camGlide = null;
       this.controls.enabled = true;
       this.controls.minDistance = 4;
-      this.controls.maxDistance = 46;
-      this.controls.maxPolarAngle = Math.PI * 0.46;
+      this.controls.maxDistance = 54;
+      this.controls.maxPolarAngle = Math.PI * 0.49;
       const preset =
         CCTV_CAMERAS.find((c) => c.id === this.activeCameraId) ?? CCTV_CAMERAS[0];
       if (preset) {
@@ -763,6 +842,12 @@ export class OfficeScene3D {
     }
     for (const led of this.cctvLeds) {
       led.visible = blinkOn;
+    }
+    for (const led of this.beaconLeds) {
+      led.visible = blinkOn;
+    }
+    for (let i = 0; i < this.fanRotors.length; i++) {
+      this.fanRotors[i].rotation.y += dt * (4.5 + (i % 2) * 1.4);
     }
     for (const ring of this.hologramRings) {
       ring.scale.setScalar(1 + Math.sin(now * 0.003) * 0.06);

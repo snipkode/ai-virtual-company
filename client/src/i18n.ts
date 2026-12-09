@@ -45,6 +45,9 @@ export interface UiTranslations {
   contrastMode: string;
   crtBtn: string;
   hdBtn: string;
+  roofFullBtn: string;
+  roofGlassBtn: string;
+  roofOpenBtn: string;
   walkingLabel: string;
   activeWorkLabel: string;
   meetingLabel: string;
@@ -220,6 +223,9 @@ export const TRANSLATIONS: Record<LanguageCode, UiTranslations> = {
     contrastMode: 'Contrast',
     crtBtn: 'CRT',
     hdBtn: 'HD',
+    roofFullBtn: 'Roof',
+    roofGlassBtn: 'Glass Roof',
+    roofOpenBtn: 'Open Top',
     walkingLabel: 'WALKING:',
     activeWorkLabel: 'ACTIVE WORK:',
     meetingLabel: 'MEETING:',
@@ -437,6 +443,9 @@ export const TRANSLATIONS: Record<LanguageCode, UiTranslations> = {
     contrastMode: 'Kontras',
     crtBtn: 'CRT',
     hdBtn: 'HD',
+    roofFullBtn: 'Atap Full',
+    roofGlassBtn: 'Atap Kaca',
+    roofOpenBtn: 'Tanpa Atap',
     walkingLabel: 'BERJALAN:',
     activeWorkLabel: 'BEKERJA:',
     meetingLabel: 'RAPAT:',
