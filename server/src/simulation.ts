@@ -637,15 +637,22 @@ export class CompanySimulation {
   // Reflect a real Agent Code task on the executor agent's 3D activity.
   // There is no simulation tick anymore: agents only act on real tasks.
   public syncAgentCodeActivity(task: AgentTaskSummary): void {
-    const agent = this.agents.find((a) => a.id === 'cto') ?? this.agents[0];
+    const agent =
+      this.agents.find((a) => a.id === (task.agent === 'plan' ? 'ceo' : 'cto')) ?? this.agents[0];
     if (!agent) return;
     if (task.status === 'running') {
       agent.activity = 'working';
       agent.currentTaskId = task.id;
-      agent.statusNote = `Agent Code: ${task.prompt.slice(0, 42)}`;
+      agent.statusNote =
+        task.agent === 'plan'
+          ? `Brain Planner: ${task.prompt.slice(0, 42)}`
+          : `Agent Code: ${task.prompt.slice(0, 42)}`;
       agent.position = { ...agent.deskPos };
       agent.targetPosition = { ...agent.deskPos };
-      agent.speechBubble = this.txt('Executing code task', 'Menjalankan task kode');
+      agent.speechBubble =
+        task.agent === 'plan'
+          ? this.txt('Planning execution', 'Menyusun rencana eksekusi')
+          : this.txt('Executing code task', 'Menjalankan task kode');
       agent.speechExpiresAt = Date.now() + 4500;
     } else {
       agent.activity = 'idle';
@@ -709,6 +716,48 @@ export class CompanySimulation {
     this.broadcast({ type: 'project_upsert', payload: project });
     this.persist();
     return project;
+  }
+
+  // Advance SDLC stages from real Agent Code outcomes: plan completion
+  // approves planning; build completion approves implementation + code review.
+  public syncSdlcForAgentTask(task: AgentTaskSummary): void {
+    if (!task.slug || task.status !== 'done') return;
+    const project = this.projects.find((p) => p.slug === task.slug);
+    if (!project) return;
+    if (task.agent === 'plan') {
+      this.recordSdlcReview(
+        project,
+        'planning',
+        'approved',
+        this.txt(
+          'Brain Planner produced the execution plan.',
+          'Brain Planner menghasilkan rencana eksekusi.'
+        ),
+        'cpo'
+      );
+    } else {
+      this.recordSdlcReview(
+        project,
+        'implementation',
+        'approved',
+        this.txt(
+          'Agent Code build completed; workspace files synced.',
+          'Build Agent Code selesai; file workspace tersinkron.'
+        ),
+        'code_reviewer'
+      );
+      this.recordSdlcReview(
+        project,
+        'code_review',
+        'approved',
+        this.txt(
+          'Build output verified by the Agent Code self-check.',
+          'Output build terverifikasi oleh self-check Agent Code.'
+        ),
+        'code_reviewer'
+      );
+    }
+    this.persist();
   }
 
   public updateControl(patch: {
@@ -1533,6 +1582,18 @@ export class CompanySimulation {
         `Audit keamanan (${project.slug}): ${res.securityPassed ? 'AMAN' : 'PERLU CEK'}`
       )
     );
+    if (res.buildPassed && res.qaPassed && res.securityPassed) {
+      this.recordSdlcReview(
+        project,
+        'qa_security',
+        'approved',
+        this.txt(
+          `Verification passed: ${res.testSummary}`,
+          `Verifikasi lulus: ${res.testSummary}`
+        ),
+        'qa'
+      );
+    }
     this.broadcast({ type: 'project_upsert', payload: project });
     this.persist();
   }

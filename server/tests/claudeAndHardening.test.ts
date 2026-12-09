@@ -191,7 +191,6 @@ test('HybridAiBrain serializes local ollama_q4 requests and yields background ch
 test('Production server enforces security headers, readiness probe, traversal guard, and rate limit', async () => {
   const srv = createVirtualCompanyServer({
     dbPath: ':memory:',
-    tickMs: 100,
     llmMode: 'offline_autopilot',
     rateLimitMax: 3,
   });
@@ -237,7 +236,6 @@ test('SQLite persists LLM settings across server restarts and enforces optional 
 
   const srv1 = createVirtualCompanyServer({
     dbPath,
-    tickMs: 100,
     boardAuthToken: 'super-secret-board-token',
     workspaceDir: tmpDir,
   });
@@ -284,7 +282,6 @@ test('SQLite persists LLM settings across server restarts and enforces optional 
   // Reboot server against same SQLite DB even with default env options -> restores saved LLM config
   const srv2 = createVirtualCompanyServer({
     dbPath,
-    tickMs: 100,
     llmMode: 'ollama_q4',
     workspaceDir: tmpDir,
   });
@@ -302,7 +299,6 @@ test('SQLite persists LLM settings across server restarts and enforces optional 
 test('Multi-role login issues signed session tokens and enforces Client Portal read-only RBAC', async () => {
   const srv = createVirtualCompanyServer({
     dbPath: ':memory:',
-    tickMs: 100,
     llmMode: 'offline_autopilot',
     boardAuthToken: 'board-secret-999',
     clientPortalToken: 'client-portal-123',

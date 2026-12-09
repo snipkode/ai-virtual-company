@@ -6,7 +6,6 @@ import { createVirtualCompanyServer } from '../src/app.js';
 test('chat messages paginate older from the latest 5', async () => {
   const srv = createVirtualCompanyServer({
     dbPath: ':memory:',
-    tickMs: 100000,
     requireHumanBoardApproval: true,
     llmMode: 'offline_autopilot',
   });

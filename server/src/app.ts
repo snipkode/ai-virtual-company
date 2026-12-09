@@ -29,9 +29,7 @@ const execFileAsync = promisify(execFile);
 
 export interface ServerOptions {
   dbPath: string;
-  tickMs?: number;
   requireHumanBoardApproval?: boolean;
-  defaultAutopilot?: boolean;
   llmMode?: LlmBrainMode;
   llmApiKey?: string;
   llmBaseUrl?: string;
@@ -375,7 +373,7 @@ export function createVirtualCompanyServer(
     broadcast,
     options.requireHumanBoardApproval ?? true,
     options.workspaceDir,
-    options.defaultAutopilot ?? false,
+    false,
     {
       mcpUrl: options.mcpDockerUrl,
       mcpToken: options.mcpDockerToken,
@@ -414,8 +412,9 @@ export function createVirtualCompanyServer(
       (process.env.AGENT_MAX_CONCURRENT ? Number(process.env.AGENT_MAX_CONCURRENT) : undefined),
     onTaskUpdate: (task) => {
       broadcast({ type: 'agent_task_upsert', payload: task });
-      if (task.status === 'done' && task.agent !== 'plan' && task.slug) {
-        simulation.syncProjectFilesFromDisk(task.slug);
+      if (task.status === 'done' && task.slug) {
+        if (task.agent !== 'plan') simulation.syncProjectFilesFromDisk(task.slug);
+        simulation.syncSdlcForAgentTask(task);
       }
       simulation.syncAgentCodeActivity(task);
     },

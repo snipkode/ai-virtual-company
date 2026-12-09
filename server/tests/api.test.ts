@@ -7,7 +7,6 @@ import { createVirtualCompanyServer } from '../src/app.js';
 test('REST API and WebSocket telemetry endpoints work end-to-end', async () => {
   const srv = createVirtualCompanyServer({
     dbPath: ':memory:',
-    tickMs: 100,
     requireHumanBoardApproval: true,
     llmMode: 'ollama_q4',
     llmBaseUrl: 'http://localhost:11434/v1',

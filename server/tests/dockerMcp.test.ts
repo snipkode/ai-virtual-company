@@ -92,7 +92,6 @@ test('AI Virtual Company deploys and stops client projects via authenticated MCP
 
   const srv = createVirtualCompanyServer({
     dbPath: ':memory:',
-    tickMs: 100,
     llmMode: 'offline_autopilot',
     workspaceDir: tmpWorkspace,
     agentBinary: fakeAgent,

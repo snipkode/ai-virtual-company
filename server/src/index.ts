@@ -4,11 +4,8 @@ import { createVirtualCompanyServer } from './app.js';
 
 const PORT = Number(process.env.PORT ?? 4000);
 const DB_PATH = process.env.DB_PATH ?? './data/virtual-company.db';
-const TICK_MS = Number(process.env.SIM_TICK_MS ?? 250);
 const REQUIRE_APPROVAL =
   (process.env.REQUIRE_HUMAN_BOARD_APPROVAL ?? 'true').toLowerCase() !== 'false';
-const DEV_AUTOPILOT =
-  (process.env.SIM_DEV_AUTOPILOT ?? 'false').toLowerCase() === 'true';
 
 const claudeKey =
   process.env.CLAUDE_API_KEY?.trim() ||
@@ -59,9 +56,7 @@ const resolvedModel =
 
 const server = createVirtualCompanyServer({
   dbPath: DB_PATH,
-  tickMs: TICK_MS,
   requireHumanBoardApproval: REQUIRE_APPROVAL,
-  defaultAutopilot: DEV_AUTOPILOT,
   llmMode: resolvedMode,
   llmApiKey: resolvedApiKey,
   llmBaseUrl: resolvedBaseUrl,

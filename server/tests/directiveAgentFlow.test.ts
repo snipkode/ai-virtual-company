@@ -14,7 +14,6 @@ test('new directive: Brain Planner plan auto-executes via Agent Code (no autonom
 
   const srv = createVirtualCompanyServer({
     dbPath: ':memory:',
-    tickMs: 100000,
     requireHumanBoardApproval: false,
     llmMode: 'offline_autopilot',
     workspaceDir: join(root, 'ws'),
@@ -133,6 +132,16 @@ test('new directive: Brain Planner plan auto-executes via Agent Code (no autonom
     const zipRes = await fetch(`${baseUrl}/api/projects/${body.project!.slug}/export.zip`);
     assert.equal(zipRes.status, 200);
     assert.ok((await zipRes.arrayBuffer()).byteLength > 0);
+
+    // SDLC stages advanced from the real agent outcomes.
+    const sdlcProject = srv.simulation
+      .getSnapshot()
+      .projects.find((p) => p.slug === body.project?.slug);
+    const reviewOf = (stage: string) =>
+      sdlcProject?.reviews?.find((r) => r.stage === stage)?.decision;
+    assert.equal(reviewOf('planning'), 'approved');
+    assert.equal(reviewOf('implementation'), 'approved');
+    assert.equal(reviewOf('code_review'), 'approved');
 
     // Executor agent (CTO) reflects the finished real task, then goes idle.
     const cto = srv.simulation.getSnapshot().agents.find((a) => a.id === 'cto');
