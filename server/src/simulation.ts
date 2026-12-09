@@ -789,6 +789,22 @@ export class CompanySimulation {
     this.persist();
   }
 
+  // Persist directive progress derived from its Agent Code tasks, so it
+  // survives page refreshes and server restarts (it is not recomputed from
+  // the runner's in-memory task list alone).
+  public syncDirectiveProgress(slug: string, pct: number): void {
+    const project = this.projects.find((p) => p.slug === slug);
+    if (!project) return;
+    const directive = this.directives.find((d) => d.id === project.directiveId);
+    if (!directive) return;
+    const clamped = Math.min(100, Math.max(0, Math.round(pct)));
+    if (directive.progressPct === clamped) return;
+    directive.progressPct = clamped;
+    if (clamped >= 100) directive.status = 'completed';
+    this.broadcast({ type: 'directive_upsert', payload: directive });
+    this.persist();
+  }
+
   public updateControl(patch: {
     paused?: boolean;
     halted?: boolean;

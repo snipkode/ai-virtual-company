@@ -120,6 +120,12 @@ test('new directive: Agent Code build auto-executes directly (no planner, no aut
       'agent-written file synced into project output'
     );
 
+    // Directive progress is persisted server-side, not just derived in the UI.
+    const persistedDirective = srv.simulation
+      .getSnapshot()
+      .directives.find((d) => d.title === 'Build Health Endpoint');
+    assert.equal(persistedDirective?.progressPct, 100);
+
     // Synced output is verifiable and exportable through the existing endpoints.
     const verifyRes = await fetch(`${baseUrl}/api/projects/${body.project!.slug}/verify`, {
       method: 'POST',

@@ -125,6 +125,7 @@ test('agent runner coalesces streaming text parts and extracts readable text', a
         'echo \'{"type":"message.part.updated","part":{"id":"p1","type":"text","text":"Hello world"}}\'',
         'echo \'{"type":"message.part.updated","part":{"id":"p2","type":"text","text":"Second part"}}\'',
         'echo \'{"type":"tool_use","part":{"id":"t1","type":"tool","tool":"bash","state":{"status":"completed","input":{"command":"npm test"}}}}\'',
+        'echo \'{"type":"tool_use","part":{"partID":"t2","toolName":"edit","state":{"status":"completed","input":{"filePath":"src/x.ts"}}}}\'',
       ].join('\n')
     );
     const streamed: string[] = [];
@@ -151,6 +152,10 @@ test('agent runner coalesces streaming text parts and extracts readable text', a
       (l) => (l.data as { part?: { id?: string } } | undefined)?.part?.id === 't1'
     );
     assert.equal(toolLine?.text, 'bash: npm test · completed');
+    const toolLine2 = detail?.lines.find(
+      (l) => (l.data as { part?: { partID?: string } } | undefined)?.part?.partID === 't2'
+    );
+    assert.equal(toolLine2?.text, 'edit: src/x.ts · completed');
     const finalText = runner.getTaskFinalText(run.task.id);
     assert.ok(finalText.includes('Hello world'));
     assert.ok(!finalText.includes('message.part.updated'));

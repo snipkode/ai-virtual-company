@@ -55,6 +55,7 @@ import { VoiceMicButton } from './VoiceMicButton';
 type SidebarTab = 'comms' | 'workflows' | 'org' | 'sdlc' | 'rpg';
 
 function formatAgentLine(line: { text: string; data?: unknown }): string {
+  if (line.text && !line.text.trim().startsWith('{')) return line.text;
   if (line.data && typeof line.data === 'object') {
     const data = line.data as {
       part?: {
@@ -68,9 +69,17 @@ function formatAgentLine(line: { text: string; data?: unknown }): string {
     if (data.part?.type === 'text' && typeof data.part.text === 'string') {
       return data.part.text;
     }
-    if (data.part?.type === 'tool' || typeof data.part?.tool === 'string') {
-      const tool = typeof data.part.tool === 'string' ? data.part.tool : 'tool';
-      const input = (data.part.state?.input ?? {}) as Record<string, unknown>;
+    if (
+      data.part?.type === 'tool' ||
+      typeof data.part?.tool === 'string' ||
+      typeof (data.part as { toolName?: unknown })?.toolName === 'string' ||
+      (data as { type?: unknown }).type === 'tool_use'
+    ) {
+      const toolRaw =
+        data.part?.tool ?? (data.part as { toolName?: unknown })?.toolName;
+      const tool = typeof toolRaw === 'string' ? toolRaw : 'tool';
+      const input = ((data.part?.state?.input ??
+        (data.part as { input?: unknown })?.input) ?? {}) as Record<string, unknown>;
       const detailRaw =
         input.command ??
         input.filePath ??
@@ -80,7 +89,9 @@ function formatAgentLine(line: { text: string; data?: unknown }): string {
         input.path;
       const detail =
         typeof detailRaw === 'string' ? (detailRaw.split('\n')[0] ?? '').slice(0, 48) : '';
-      const status = typeof data.part.state?.status === 'string' ? data.part.state.status : '';
+      const statusRaw =
+        data.part?.state?.status ?? (data.part as { status?: unknown } | undefined)?.status;
+      const status = typeof statusRaw === 'string' ? statusRaw : '';
       return [detail ? `${tool}: ${detail}` : tool, status].filter(Boolean).join(' · ');
     }
     if (typeof data.text === 'string' && data.text.trim()) return data.text;

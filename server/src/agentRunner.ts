@@ -45,17 +45,24 @@ export interface CreateAgentTaskInput {
   planAnalysis?: unknown;
 }
 
-function summarizeToolPart(part: {
-  tool?: unknown;
-  state?: { status?: unknown; input?: unknown };
-}): string {
-  const tool = typeof part.tool === 'string' ? part.tool : 'tool';
-  const input = (part.state?.input ?? {}) as Record<string, unknown>;
+function summarizeToolPart(partInput: unknown): string {
+  const part = (partInput ?? {}) as {
+    tool?: unknown;
+    toolName?: unknown;
+    name?: unknown;
+    status?: unknown;
+    input?: unknown;
+    state?: { status?: unknown; input?: unknown };
+  };
+  const toolRaw = part.tool ?? part.toolName ?? part.name;
+  const tool = typeof toolRaw === 'string' ? toolRaw : 'tool';
+  const input = (part.state?.input ?? part.input ?? {}) as Record<string, unknown>;
   const detailRaw =
     input.command ?? input.filePath ?? input.file_path ?? input.pattern ?? input.url ?? input.path;
   const detail =
     typeof detailRaw === 'string' ? (detailRaw.split('\n')[0] ?? '').slice(0, 60) : '';
-  const status = typeof part.state?.status === 'string' ? part.state.status : '';
+  const statusRaw = part.state?.status ?? part.status;
+  const status = typeof statusRaw === 'string' ? statusRaw : '';
   return [detail ? `${tool}: ${detail}` : tool, status].filter(Boolean).join(' · ');
 }
 
@@ -514,10 +521,13 @@ export class AgentRunner {
           part.text.length > MAX_LINE_CHARS
             ? `${part.text.slice(0, MAX_LINE_CHARS)}…`
             : part.text;
-      } else if (part && typeof (part as { tool?: unknown }).tool === 'string') {
-        text = summarizeToolPart(
-          part as Parameters<typeof summarizeToolPart>[0]
-        );
+      } else if (
+        part &&
+        (typeof (part as { tool?: unknown }).tool === 'string' ||
+          typeof (part as { toolName?: unknown }).toolName === 'string' ||
+          (data as { type?: unknown }).type === 'tool_use')
+      ) {
+        text = summarizeToolPart(part);
       }
     }
     return data === undefined

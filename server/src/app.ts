@@ -448,6 +448,12 @@ export function createVirtualCompanyServer(
             .catch(() => {});
         }
         simulation.syncSdlcForAgentTask(task);
+        const linked = agentRunner.list().filter((t) => t.slug === task.slug);
+        const doneCount = linked.filter((t) => t.status === 'done').length;
+        simulation.syncDirectiveProgress(
+          task.slug,
+          linked.length ? (doneCount / linked.length) * 100 : 0
+        );
       }
       let finalText = '';
       if (task.status === 'done' || task.status === 'error') {
@@ -466,30 +472,44 @@ export function createVirtualCompanyServer(
               type?: unknown;
               text?: unknown;
               tool?: unknown;
+              toolName?: unknown;
               state?: { status?: unknown; input?: unknown };
             };
           }
         | undefined;
       let text = '';
-      if (data?.part?.type === 'text' && typeof data.part.text === 'string') {
+      if (line.text && !line.text.trim().startsWith('{')) {
+        // Server already extracted readable text (text parts / tool summaries).
+        text = line.text;
+      } else if (data?.part?.type === 'text' && typeof data.part.text === 'string') {
         text = data.part.text;
-      } else if (data?.part?.type === 'tool' || typeof data?.part?.tool === 'string') {
-        const input = (data.part.state?.input ?? {}) as Record<string, unknown>;
-        const detailRaw =
-          input.command ??
-          input.filePath ??
-          input.file_path ??
-          input.pattern ??
-          input.url ??
-          input.path;
-        const detail =
-          typeof detailRaw === 'string' ? (detailRaw.split('\n')[0] ?? '').slice(0, 60) : '';
-        const toolName = typeof data.part.tool === 'string' ? data.part.tool : 'tool';
-        const status =
-          typeof data.part.state?.status === 'string' ? data.part.state.status : '';
-        text = [detail ? `${toolName}: ${detail}` : toolName, status]
-          .filter(Boolean)
-          .join(' · ');
+      } else if (data?.part) {
+        const part = data.part;
+        const toolRaw =
+          part.tool ?? part.toolName ?? (data as { tool?: unknown }).tool;
+        if (
+          part.type === 'tool' ||
+          typeof toolRaw === 'string' ||
+          (data as { type?: unknown }).type === 'tool_use'
+        ) {
+          const input = ((part.state?.input ??
+            (part as { input?: unknown }).input) ?? {}) as Record<string, unknown>;
+          const detailRaw =
+            input.command ??
+            input.filePath ??
+            input.file_path ??
+            input.pattern ??
+            input.url ??
+            input.path;
+          const detail =
+            typeof detailRaw === 'string' ? (detailRaw.split('\n')[0] ?? '').slice(0, 60) : '';
+          const toolName = typeof toolRaw === 'string' ? toolRaw : 'tool';
+          const statusRaw = part.state?.status ?? (part as { status?: unknown }).status;
+          const status = typeof statusRaw === 'string' ? statusRaw : '';
+          text = [detail ? `${toolName}: ${detail}` : toolName, status]
+            .filter(Boolean)
+            .join(' · ');
+        }
       } else if (!data) {
         text = line.text;
       }
