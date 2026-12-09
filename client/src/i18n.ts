@@ -40,6 +40,8 @@ export interface UiTranslations {
   ghostCamChase: string;
   ghostCamFirstPerson: string;
   ghostCamOrbit: string;
+  ghostLiftUpBtn: string;
+  ghostLiftDownBtn: string;
   rgbMode: string;
   nightMode: string;
   contrastMode: string;
@@ -218,6 +220,8 @@ export const TRANSLATIONS: Record<LanguageCode, UiTranslations> = {
     ghostCamChase: '3rd Follow',
     ghostCamFirstPerson: '1st POV',
     ghostCamOrbit: 'Free Orbit',
+    ghostLiftUpBtn: 'Lift → Rooftop (E)',
+    ghostLiftDownBtn: 'Lift → 1F Office (E)',
     rgbMode: 'RGB',
     nightMode: 'IR Night',
     contrastMode: 'Contrast',
@@ -438,6 +442,8 @@ export const TRANSLATIONS: Record<LanguageCode, UiTranslations> = {
     ghostCamChase: 'Ikuti 3rd',
     ghostCamFirstPerson: '1st POV',
     ghostCamOrbit: 'Orbit Bebas',
+    ghostLiftUpBtn: 'Naik Lift → Rooftop (E)',
+    ghostLiftDownBtn: 'Turun Lift → 1F (E)',
     rgbMode: 'RGB',
     nightMode: 'IR Malam',
     contrastMode: 'Kontras',

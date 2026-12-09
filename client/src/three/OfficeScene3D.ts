@@ -19,8 +19,18 @@ import {
   buildCharactersHD,
   buildGhostObserverHD,
 } from './OfficeCharacterBuilder';
+import {
+  type AnimatedGateOrDoor,
+  buildDoorsAndSecurityGatesHD,
+} from './OfficeDoorGateBuilder';
 import { buildOfficeEnvironmentHD } from './OfficeEnvironmentBuilder';
 import { type RoofMode, buildOfficeRoofAndFacadeHD } from './OfficeRoofBuilder';
+import {
+  ELEVATOR_BOUNDS,
+  ROOFTOP_FLOOR_Y,
+  buildStairAndElevatorHD,
+  resolveStaircaseElevation,
+} from './OfficeStairElevatorBuilder';
 import { createSpeechTexture, drawAgentScreenCanvas } from './OfficeTextures';
 
 export type { RoofMode };
@@ -58,6 +68,12 @@ export class OfficeScene3D {
   private readonly hologramRings: THREE.Mesh[];
   private readonly fanRotors: THREE.Group[];
   private readonly beaconLeds: THREE.Mesh[];
+  private readonly windsock: THREE.Group;
+  private readonly cabGroup: THREE.Group;
+  private readonly cabFloorLed: THREE.Mesh;
+  private readonly cabDoorLeft: THREE.Mesh;
+  private readonly cabDoorRight: THREE.Mesh;
+  private readonly doorGateItems: Array<{ item: AnimatedGateOrDoor; openAmount: number }> = [];
   private readonly setRoofModeFn: (mode: RoofMode) => void;
   private readonly envTextures: THREE.Texture[];
   private readonly selectionRing: THREE.Mesh;
@@ -66,6 +82,13 @@ export class OfficeScene3D {
   private quadMode = false;
   private hdMode = true;
   private roofMode: RoofMode = 'full';
+  private elevatorY = 0;
+  private elevatorTargetY = 0;
+  private elevatorDoorOpen = 1;
+  private ghostRidingElevator = false;
+  private justExitedElevator = false;
+  private elevatorDwellMs = 0;
+  private lastGhostOnRooftop = false;
   private selectedAgentId: string | null = null;
   private followMode: EmployeeFollowMode = 'off';
   private ghostMode = false;
@@ -107,6 +130,7 @@ export class OfficeScene3D {
   private onSelectAgentCallback?: (agentId: string | null) => void;
   private onSelectCameraCallback?: (cameraId: string) => void;
   private onGhostZoneChangeCallback?: (zoneLabel: string) => void;
+  private onGhostFloorChangeCallback?: (onRooftop: boolean) => void;
 
   constructor(
     container: HTMLElement,
@@ -114,12 +138,14 @@ export class OfficeScene3D {
       onSelectAgent?: (agentId: string | null) => void;
       onSelectCamera?: (cameraId: string) => void;
       onGhostZoneChange?: (zoneLabel: string) => void;
+      onGhostFloorChange?: (onRooftop: boolean) => void;
     }
   ) {
     this.container = container;
     this.onSelectAgentCallback = callbacks?.onSelectAgent;
     this.onSelectCameraCallback = callbacks?.onSelectCamera;
     this.onGhostZoneChangeCallback = callbacks?.onGhostZoneChange;
+    this.onGhostFloorChangeCallback = callbacks?.onGhostFloorChange;
 
     this.scene.background = new THREE.Color('#050a14');
     this.scene.fog = new THREE.FogExp2('#050a14', 0.0085);
@@ -232,8 +258,23 @@ export class OfficeScene3D {
     const roofResult = buildOfficeRoofAndFacadeHD(this.scene, maxAnisotropy);
     this.fanRotors = roofResult.fanRotors;
     this.beaconLeds = roofResult.beaconLeds;
+    this.windsock = roofResult.windsock;
     this.setRoofModeFn = roofResult.setRoofMode;
     this.envTextures.push(...roofResult.textures);
+
+    const stairElev = buildStairAndElevatorHD(this.scene, maxAnisotropy);
+    this.cabGroup = stairElev.cabGroup;
+    this.cabFloorLed = stairElev.cabFloorLed;
+    this.cabDoorLeft = stairElev.doorLeft;
+    this.cabDoorRight = stairElev.doorRight;
+    this.envTextures.push(...stairElev.textures);
+
+    const doorsResult = buildDoorsAndSecurityGatesHD(this.scene);
+    for (const item of doorsResult.items) {
+      this.doorGateItems.push({ item, openAmount: 0 });
+    }
+    this.envTextures.push(...doorsResult.textures);
+
     this.syncQuadCameraViews();
 
     this.rigs = buildCharactersHD(
@@ -301,16 +342,64 @@ export class OfficeScene3D {
     }
   }
 
-  private detectGhostZone(x: number, z: number): string {
+  private detectGhostZone(x: number, z: number, y = 0): string {
+    if (y >= 3.0) {
+      if (x >= 2.8 && x <= 6.6 && z >= -2.3 && z <= 1.6) return 'ROOFTOP PENTHOUSE';
+      if (x < -5.5 && z < 0) return 'ROOFTOP HELIPAD';
+      if (x < -4.5 && z >= 1.0) return 'ROOFTOP SOLAR FARM';
+      if (x > 7.5 && z < -1.0) return 'ROOFTOP HVAC YARD';
+      if (x > 7.5 && z >= 2.0) return 'ROOFTOP SKY GARDEN';
+      return 'ROOFTOP PROMENADE';
+    }
+    if (z > 13.8) return 'MAIN LOBBY ENTRANCE';
     const found = OFFICE_ZONES.find(
       (zn) => x >= zn.x1 && x <= zn.x2 && z >= zn.z1 && z <= zn.z2
     );
     return found ? found.label : 'CENTRAL CORRIDOR';
   }
 
+  public triggerGhostElevator(): void {
+    if (!this.ghostMode) {
+      this.setGhostMode(true);
+    }
+    const gr = this.ghostRig;
+    const onRooftop = gr.root.position.y >= 2.2;
+    const startY = onRooftop ? ROOFTOP_FLOOR_Y : 0;
+    const targetY = onRooftop ? 0 : ROOFTOP_FLOOR_Y;
+
+    const prevX = gr.root.position.x;
+    const prevY = gr.root.position.y;
+    const prevZ = gr.root.position.z;
+    const dx = ELEVATOR_BOUNDS.cx - prevX;
+    const dy = startY - prevY;
+    const dz = ELEVATOR_BOUNDS.cz - prevZ;
+
+    gr.root.position.set(ELEVATOR_BOUNDS.cx, startY, ELEVATOR_BOUNDS.cz);
+    gr.targetRotY = 0;
+    if (this.ghostCameraMode !== 'first_person') {
+      this.primaryCamera.position.x += dx;
+      this.primaryCamera.position.y += dy;
+      this.primaryCamera.position.z += dz;
+      this.controls.target.x += dx;
+      this.controls.target.y += dy;
+      this.controls.target.z += dz;
+    }
+
+    this.elevatorY = startY;
+    this.elevatorTargetY = targetY;
+    this.ghostRidingElevator = true;
+    this.justExitedElevator = false;
+    this.elevatorDwellMs = 500;
+  }
+
   private handleKeyDown = (e: KeyboardEvent): void => {
     const tag = (e.target as HTMLElement | null)?.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+    if (e.code === 'KeyE' && this.ghostMode) {
+      e.preventDefault();
+      this.triggerGhostElevator();
+      return;
+    }
     if (
       e.code === 'KeyW' ||
       e.code === 'KeyA' ||
@@ -399,8 +488,8 @@ export class OfficeScene3D {
       const behindX = Math.sin(this.ghostRig.root.rotation.y) * 4.4;
       const behindZ = Math.cos(this.ghostRig.root.rotation.y) * 4.4;
       this.camGlide = {
-        pos: new THREE.Vector3(gp.x - behindX, 2.7, gp.z - behindZ),
-        target: new THREE.Vector3(gp.x, 1.28, gp.z),
+        pos: new THREE.Vector3(gp.x - behindX, gp.y + 2.7, gp.z - behindZ),
+        target: new THREE.Vector3(gp.x, gp.y + 1.28, gp.z),
         fov: 54,
       };
     }
@@ -417,9 +506,11 @@ export class OfficeScene3D {
       this.setGhostCameraMode(this.ghostCameraMode);
 
       const gp = this.ghostRig.root.position;
-      const zone = this.detectGhostZone(gp.x, gp.z);
+      const zone = this.detectGhostZone(gp.x, gp.z, gp.y);
       this.lastGhostZone = zone;
       this.onGhostZoneChangeCallback?.(zone);
+      this.lastGhostOnRooftop = gp.y >= 3.0;
+      this.onGhostFloorChangeCallback?.(this.lastGhostOnRooftop);
     } else {
       this.controls.enabled = true;
       this.controls.minDistance = 4;
@@ -849,6 +940,7 @@ export class OfficeScene3D {
     for (let i = 0; i < this.fanRotors.length; i++) {
       this.fanRotors[i].rotation.y += dt * (4.5 + (i % 2) * 1.4);
     }
+    this.windsock.rotation.y = Math.sin(now * 0.0018) * 0.28 + 0.35;
     for (const ring of this.hologramRings) {
       ring.scale.setScalar(1 + Math.sin(now * 0.003) * 0.06);
     }
@@ -994,7 +1086,95 @@ export class OfficeScene3D {
         this.ghostVirtualInput.sprint;
 
       const gr = this.ghostRig;
-      const isInputMoving = fwd !== 0 || strafe !== 0;
+      const gx = gr.root.position.x;
+      const gy = gr.root.position.y;
+      const gz = gr.root.position.z;
+
+      // Elevator proximity & automated/manual vertical ride logic
+      const inElevatorCabXZ =
+        Math.abs(gx - ELEVATOR_BOUNDS.cx) < 0.56 &&
+        Math.abs(gz - ELEVATOR_BOUNDS.cz) < 0.6;
+      const nearElevator =
+        Math.hypot(gx - ELEVATOR_BOUNDS.cx, gz - (ELEVATOR_BOUNDS.cz + 0.7)) < 2.2 &&
+        Math.abs(this.elevatorY - gy) < 0.6;
+
+      if (!inElevatorCabXZ) {
+        this.justExitedElevator = false;
+        this.elevatorDwellMs = 0;
+      } else if (!this.ghostRidingElevator && !this.justExitedElevator) {
+        if (Math.abs(this.elevatorY - gy) < 0.45) {
+          this.elevatorDwellMs += dt * 1000;
+          if (this.elevatorDwellMs > 420) {
+            this.elevatorTargetY = gy < 2.0 ? ROOFTOP_FLOOR_Y : 0;
+            this.ghostRidingElevator = true;
+          }
+        }
+      }
+
+      // Animate Elevator Doors & Cab Position
+      const targetDoorOpen = this.ghostRidingElevator
+        ? 0
+        : nearElevator || inElevatorCabXZ
+          ? 1
+          : 0.35;
+      this.elevatorDoorOpen +=
+        (targetDoorOpen - this.elevatorDoorOpen) * dampFactor(8, dt);
+      const doorSlide = this.elevatorDoorOpen * 0.32;
+      this.cabDoorLeft.position.x = -ELEVATOR_BOUNDS.halfW * 0.44 - doorSlide;
+      this.cabDoorRight.position.x = ELEVATOR_BOUNDS.halfW * 0.44 + doorSlide;
+
+      const ledMat = this.cabFloorLed.material as THREE.MeshBasicMaterial;
+      if (this.ghostRidingElevator) {
+        ledMat.color.setHex(0xf59e0b);
+        if (this.elevatorDoorOpen < 0.12) {
+          const prevElevY = this.elevatorY;
+          const dir = Math.sign(this.elevatorTargetY - this.elevatorY);
+          const distRem = Math.abs(this.elevatorTargetY - this.elevatorY);
+          const stepY = Math.min(distRem, Math.max(0.45, Math.min(2.1, distRem * 2.5)) * dt);
+          this.elevatorY += dir * stepY;
+
+          const dy = this.elevatorY - prevElevY;
+          gr.root.position.y = this.elevatorY;
+          if (this.ghostCameraMode !== 'first_person' && !this.camGlide) {
+            this.primaryCamera.position.y += dy;
+            this.controls.target.y += dy;
+          }
+
+          if (Math.abs(this.elevatorTargetY - this.elevatorY) < 0.015) {
+            const snapDy = this.elevatorTargetY - this.elevatorY;
+            this.elevatorY = this.elevatorTargetY;
+            gr.root.position.y = this.elevatorY;
+            if (this.ghostCameraMode !== 'first_person' && !this.camGlide) {
+              this.primaryCamera.position.y += snapDy;
+              this.controls.target.y += snapDy;
+            }
+            this.ghostRidingElevator = false;
+            this.justExitedElevator = true;
+            this.elevatorDwellMs = 0;
+
+            const zone = this.detectGhostZone(gx, gz, this.elevatorY);
+            if (zone !== this.lastGhostZone) {
+              this.lastGhostZone = zone;
+              this.onGhostZoneChangeCallback?.(zone);
+            }
+            const onRoof = this.elevatorY >= 3.0;
+            if (onRoof !== this.lastGhostOnRooftop) {
+              this.lastGhostOnRooftop = onRoof;
+              this.onGhostFloorChangeCallback?.(onRoof);
+            }
+          }
+        }
+      } else {
+        ledMat.color.setHex(0x22c55e);
+        // Summon elevator smoothly if Ghost approaches elevator from a different floor
+        if (nearElevator && Math.abs(this.elevatorY - gy) > 0.5) {
+          const callTarget = gy >= 2.5 ? ROOFTOP_FLOOR_Y : 0;
+          this.elevatorY += (callTarget - this.elevatorY) * dampFactor(3.5, dt);
+        }
+      }
+      this.cabGroup.position.y = this.elevatorY + 0.02;
+
+      const isInputMoving = !this.ghostRidingElevator && (fwd !== 0 || strafe !== 0);
       if (isInputMoving) {
         this.camGlide = null;
       }
@@ -1035,28 +1215,70 @@ export class OfficeScene3D {
       this.ghostVelX += (targetVx - this.ghostVelX) * velDamp;
       this.ghostVelZ += (targetVz - this.ghostVelZ) * velDamp;
       const actualSpeed = Math.hypot(this.ghostVelX, this.ghostVelZ);
-      const isActuallyMoving = actualSpeed > 0.08;
+      const isActuallyMoving = !this.ghostRidingElevator && actualSpeed > 0.08;
 
       if (isActuallyMoving) {
         const prevX = gr.root.position.x;
+        const prevY = gr.root.position.y;
         const prevZ = gr.root.position.z;
-        const nextX = Math.max(
+        const candX = Math.max(
           OFFICE_BOUNDS.minX + 0.7,
           Math.min(OFFICE_BOUNDS.maxX - 0.7, prevX + this.ghostVelX * dt)
         );
-        const nextZ = Math.max(
+        const maxZAllow =
+          prevY < 1.0 && Math.abs(candX) < 1.75
+            ? OFFICE_BOUNDS.maxZ + 1.25
+            : OFFICE_BOUNDS.maxZ - 0.7;
+        const candZ = Math.max(
           OFFICE_BOUNDS.minZ + 0.7,
-          Math.min(OFFICE_BOUNDS.maxZ - 0.7, prevZ + this.ghostVelZ * dt)
+          Math.min(maxZAllow, prevZ + this.ghostVelZ * dt)
         );
 
+        const canWalkPoint = (tx: number, tz: number): { ok: boolean; y: number } => {
+          if (prevY >= 2.9) {
+            // Prevent falling into Boardroom Skylight Atrium on Rooftop
+            if (tx >= -3.95 && tx <= 6.55 && tz >= -12.65 && tz <= -2.35) {
+              return { ok: false, y: prevY };
+            }
+          }
+          const stair = resolveStaircaseElevation(tx, tz, prevY);
+          return { ok: stair.allowed, y: stair.y };
+        };
+
+        let nextX = prevX;
+        let nextZ = prevZ;
+        let targetY = prevY;
+        const fullCheck = canWalkPoint(candX, candZ);
+        if (fullCheck.ok) {
+          nextX = candX;
+          nextZ = candZ;
+          targetY = fullCheck.y;
+        } else {
+          const slideX = canWalkPoint(candX, prevZ);
+          if (slideX.ok) {
+            nextX = candX;
+            targetY = slideX.y;
+          } else {
+            const slideZ = canWalkPoint(prevX, candZ);
+            if (slideZ.ok) {
+              nextZ = candZ;
+              targetY = slideZ.y;
+            }
+          }
+        }
+
+        const nextY = prevY + (targetY - prevY) * dampFactor(18, dt);
         const dx = nextX - prevX;
+        const dy = nextY - prevY;
         const dz = nextZ - prevZ;
-        gr.root.position.set(nextX, 0, nextZ);
+        gr.root.position.set(nextX, nextY, nextZ);
 
         if (this.ghostCameraMode !== 'first_person' && !this.camGlide) {
           this.primaryCamera.position.x += dx;
+          this.primaryCamera.position.y += dy;
           this.primaryCamera.position.z += dz;
           this.controls.target.x += dx;
+          this.controls.target.y += dy;
           this.controls.target.z += dz;
         }
 
@@ -1073,10 +1295,15 @@ export class OfficeScene3D {
         gr.rightElbow.rotation.x = -0.3;
         gr.bodyGroup.position.y = 0.06 + Math.abs(Math.cos(gr.walkPhase)) * 0.035;
 
-        const zone = this.detectGhostZone(nextX, nextZ);
+        const zone = this.detectGhostZone(nextX, nextZ, nextY);
         if (zone !== this.lastGhostZone) {
           this.lastGhostZone = zone;
           this.onGhostZoneChangeCallback?.(zone);
+        }
+        const onRoof = nextY >= 3.0;
+        if (onRoof !== this.lastGhostOnRooftop) {
+          this.lastGhostOnRooftop = onRoof;
+          this.onGhostFloorChangeCallback?.(onRoof);
         }
       } else {
         gr.leftLeg.rotation.x *= 0.86;
@@ -1095,11 +1322,11 @@ export class OfficeScene3D {
         this.fpPitch += (this.targetFpPitch - this.fpPitch) * lookDamp;
 
         gr.root.rotation.y = this.fpYaw;
-        const eyeY = 1.54;
+        const eyeY = gr.root.position.y + 1.54;
         const cosPitch = Math.cos(this.fpPitch);
-        const gx = gr.root.position.x;
-        const gz = gr.root.position.z;
-        const desiredEye = new THREE.Vector3(gx, eyeY, gz);
+        const curGx = gr.root.position.x;
+        const curGz = gr.root.position.z;
+        const desiredEye = new THREE.Vector3(curGx, eyeY, curGz);
         this.primaryCamera.position.lerp(desiredEye, dampFactor(18, dt));
         this.primaryCamera.lookAt(
           this.primaryCamera.position.x + Math.sin(this.fpYaw) * cosPitch * 6,
@@ -1120,7 +1347,7 @@ export class OfficeScene3D {
           // Gentle, stabilized behind-shoulder chase follow
           const targetCenter = new THREE.Vector3(
             gr.root.position.x,
-            1.28,
+            gr.root.position.y + 1.28,
             gr.root.position.z
           );
           this.controls.target.lerp(targetCenter, dampFactor(7.5, dt));
@@ -1256,6 +1483,35 @@ export class OfficeScene3D {
         this.primaryCamera.updateProjectionMatrix();
         this.camGlide = null;
       }
+    }
+
+    // Proximity auto-open/close for all Doors & Security Turnstile Gates
+    const doorDamp = dampFactor(9, dt);
+    const gxDoor = this.ghostRig.root.position.x;
+    const gyDoor = this.ghostRig.root.position.y;
+    const gzDoor = this.ghostRig.root.position.z;
+    for (const entry of this.doorGateItems) {
+      const { item } = entry;
+      let shouldOpen = false;
+      if (
+        this.ghostMode &&
+        Math.abs(gyDoor - item.y) < 1.2 &&
+        Math.hypot(gxDoor - item.x, gzDoor - item.z) < item.triggerRadius
+      ) {
+        shouldOpen = true;
+      } else if (item.y < 1.0) {
+        for (const rig of this.rigs.values()) {
+          if (
+            Math.hypot(rig.root.position.x - item.x, rig.root.position.z - item.z) <
+            item.triggerRadius
+          ) {
+            shouldOpen = true;
+            break;
+          }
+        }
+      }
+      entry.openAmount += ((shouldOpen ? 1 : 0) - entry.openAmount) * doorDamp;
+      item.update(entry.openAmount, shouldOpen);
     }
 
     const w = this.container.clientWidth;

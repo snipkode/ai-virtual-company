@@ -64,6 +64,7 @@ export function CctvMonitorPanel({
   const [quadMode, setQuadMode] = useState(false);
   const [ghostMode, setGhostMode] = useState(false);
   const [ghostCamMode, setGhostCamMode] = useState<GhostCameraMode>('chase');
+  const [ghostOnRooftop, setGhostOnRooftop] = useState(false);
   const [ghostZone, setGhostZone] = useState<string>('CENTRAL CORRIDOR');
   const [visionFilter, setVisionFilter] = useState<VisionFilter>('rgb');
   const [scanlines, setScanlines] = useState(true);
@@ -88,6 +89,7 @@ export function CctvMonitorPanel({
           setFollowMode('off');
         },
         onGhostZoneChange: (zone) => setGhostZone(zone),
+        onGhostFloorChange: (onRoof) => setGhostOnRooftop(onRoof),
       });
       sceneRef.current = engine;
       engine.syncAgents(latestAgentsRef.current);
@@ -539,8 +541,16 @@ export function CctvMonitorPanel({
                   {label}
                 </button>
               ))}
+              <button
+                type="button"
+                onClick={() => sceneRef.current?.triggerGhostElevator()}
+                className="rounded-md border border-amber-400/50 bg-amber-500/20 px-2 py-0.5 font-mono text-[10px] font-semibold text-amber-200 transition hover:bg-amber-500/35 active:scale-95 cursor-pointer"
+                title="Ride Glass Elevator between 1F Office & Rooftop (Key E)"
+              >
+                {ghostOnRooftop ? t.ghostLiftDownBtn : t.ghostLiftUpBtn}
+              </button>
             </div>
-            <p className="max-w-[250px] text-[10px] leading-snug text-slate-300">
+            <p className="max-w-[270px] text-[10px] leading-snug text-slate-300">
               {t.ghostControlsHint}
             </p>
           </div>

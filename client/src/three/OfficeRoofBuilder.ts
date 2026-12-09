@@ -8,6 +8,7 @@ export interface RoofBuildResult {
   roofGroup: THREE.Group;
   fanRotors: THREE.Group[];
   beaconLeds: THREE.Mesh[];
+  windsock: THREE.Group;
   textures: THREE.Texture[];
   setRoofMode: (mode: RoofMode) => void;
 }
@@ -19,19 +20,17 @@ function createHelipadTexture(anisotropy: number): THREE.CanvasTexture {
   canvas.height = size;
   const ctx = canvas.getContext('2d')!;
 
-  ctx.fillStyle = '#1e293b';
+  ctx.fillStyle = '#1b2434';
   ctx.fillRect(0, 0, size, size);
 
-  // Asphalt grain
-  ctx.fillStyle = 'rgba(255,255,255,0.03)';
-  for (let i = 0; i < 1600; i++) {
+  ctx.fillStyle = 'rgba(255,255,255,0.025)';
+  for (let i = 0; i < 1800; i++) {
     ctx.fillRect((i * 73) % size, (i * 137) % size, 3, 3);
   }
 
   const cx = size / 2;
   const cy = size / 2;
 
-  // Outer dashed yellow safety ring
   ctx.strokeStyle = '#f59e0b';
   ctx.lineWidth = 22;
   ctx.setLineDash([48, 28]);
@@ -40,20 +39,17 @@ function createHelipadTexture(anisotropy: number): THREE.CanvasTexture {
   ctx.stroke();
   ctx.setLineDash([]);
 
-  // Inner solid aiming circle
   ctx.strokeStyle = '#f8fafc';
   ctx.lineWidth = 18;
   ctx.beginPath();
   ctx.arc(cx, cy, 330, 0, Math.PI * 2);
   ctx.stroke();
 
-  // Crisp "H" marking
   ctx.fillStyle = '#f8fafc';
   ctx.fillRect(cx - 145, cy - 175, 62, 350);
   ctx.fillRect(cx + 83, cy - 175, 62, 350);
   ctx.fillRect(cx - 145, cy - 31, 290, 62);
 
-  // Subtle weight rating label
   ctx.fillStyle = '#fbbf24';
   ctx.font = 'bold 42px monospace';
   ctx.textAlign = 'center';
@@ -114,23 +110,29 @@ function createRooftopConcreteTexture(anisotropy: number): THREE.CanvasTexture {
   canvas.height = size;
   const ctx = canvas.getContext('2d')!;
 
-  ctx.fillStyle = '#1e2636';
+  ctx.fillStyle = '#252f42';
   ctx.fillRect(0, 0, size, size);
 
   for (let y = 0; y < size; y += 128) {
     for (let x = 0; x < size; x += 128) {
-      ctx.fillStyle = ((x + y) / 128) % 2 === 0 ? '#212b3d' : '#1b2333';
-      ctx.fillRect(x + 2, y + 2, 124, 124);
-      ctx.strokeStyle = '#0f172a';
-      ctx.lineWidth = 3;
+      ctx.fillStyle = ((x + y) / 128) % 2 === 0 ? '#2b364a' : '#232d3f';
+      ctx.fillRect(x + 3, y + 3, 122, 122);
+      ctx.strokeStyle = '#141c2b';
+      ctx.lineWidth = 4;
       ctx.strokeRect(x, y, 128, 128);
     }
+  }
+
+  // Subtle concrete micro-grain
+  ctx.fillStyle = 'rgba(255,255,255,0.03)';
+  for (let i = 0; i < 900; i++) {
+    ctx.fillRect((i * 89) % size, (i * 151) % size, 2, 2);
   }
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(8, 6);
+  tex.repeat.set(9, 7);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = anisotropy;
   return tex;
@@ -193,7 +195,7 @@ export function buildOfficeRoofAndFacadeHD(
   const teakTex = trackTex(createWoodGrainTexture('#6d4427', '#3f2412', anisotropy, 3, 2));
   const signTex = trackTex(createHqSignTexture(anisotropy));
 
-  // Exterior Architectural Facade Details (always visible to frame the building)
+  // Exterior Architectural Facade Details
   const facadeGroup = new THREE.Group();
   const finMat = new THREE.MeshStandardMaterial({
     color: '#0f172a',
@@ -203,13 +205,13 @@ export function buildOfficeRoofAndFacadeHD(
   const extGlassMat = new THREE.MeshPhysicalMaterial({
     color: '#38bdf8',
     transparent: true,
-    opacity: 0.28,
+    opacity: 0.26,
     roughness: 0.08,
-    metalness: 0.25,
+    metalness: 0.2,
     clearcoat: 1.0,
+    side: THREE.DoubleSide,
   });
 
-  // Exterior vertical architectural mullions on South & North walls
   for (let x = -18; x <= 18; x += 3) {
     for (const zSign of [-1, 1]) {
       if (zSign === 1 && Math.abs(x) < 2) continue;
@@ -218,7 +220,6 @@ export function buildOfficeRoofAndFacadeHD(
       facadeGroup.add(fin);
     }
   }
-  // Exterior vertical fins on East & West walls
   for (let z = -12; z <= 12; z += 3.5) {
     for (const xSign of [-1, 1]) {
       const fin = new THREE.Mesh(new THREE.BoxGeometry(0.16, 3.65, 0.14), finMat);
@@ -227,7 +228,7 @@ export function buildOfficeRoofAndFacadeHD(
     }
   }
 
-  // Main South Entrance Glass Canopy (x = 0, z = +14.8)
+  // Main South Entrance Glass Canopy
   const canopyGlass = new THREE.Mesh(
     new RoundedBoxGeometry(4.6, 0.08, 1.8, 2, 0.02),
     extGlassMat
@@ -247,19 +248,21 @@ export function buildOfficeRoofAndFacadeHD(
   }
   scene.add(facadeGroup);
 
-  // Full Roof + Rooftop Assembly
+  // ==========================================================
+  // FULL ROOF + WALKABLE REAL ROOFTOP ASSEMBLY
+  // ==========================================================
   const roofGroup = new THREE.Group();
 
   const solidSlabMat = new THREE.MeshStandardMaterial({
-    color: '#94a3b8',
+    color: '#cbd5e1',
     map: roofMembraneTex,
     roughness: 0.72,
-    metalness: 0.16,
+    metalness: 0.14,
   });
   const glassSlabMat = new THREE.MeshPhysicalMaterial({
     color: '#0c4a6e',
     transparent: true,
-    opacity: 0.22,
+    opacity: 0.2,
     roughness: 0.08,
     metalness: 0.15,
     clearcoat: 1.0,
@@ -272,9 +275,14 @@ export function buildOfficeRoofAndFacadeHD(
   });
   const metalTrimMat = new THREE.MeshStandardMaterial({
     color: '#334155',
-    metalness: 0.82,
-    roughness: 0.25,
+    metalness: 0.84,
+    roughness: 0.24,
     envMapIntensity: 1.3,
+  });
+  const chromeRailMat = new THREE.MeshStandardMaterial({
+    color: '#cbd5e1',
+    metalness: 0.9,
+    roughness: 0.18,
   });
   const parapetMat = new THREE.MeshStandardMaterial({
     color: '#182336',
@@ -284,35 +292,35 @@ export function buildOfficeRoofAndFacadeHD(
   const skylineLedMat = new THREE.MeshStandardMaterial({
     color: '#7dd3fc',
     emissive: '#38bdf8',
-    emissiveIntensity: 1.25,
+    emissiveIntensity: 1.2,
     roughness: 0.2,
   });
 
-  // 4 Roof Slabs framing Central Glass Skylight Atrium (x: -3.8..6.4, z: -12.5..-2.5)
+  // 6 Non-overlapping Roof Slabs leaving openings for:
+  // 1) Central Skylight Atrium: x in [-3.8, 6.4], z in [-12.5, -2.5]
+  // 2) Stairwell & Elevator Shaft: x in [3.0, 6.4], z in [-2.1, 0.65]
   const slabDefs: Array<{ x: number; z: number; w: number; d: number }> = [
     { x: -12.05, z: 0, w: 16.5, d: 28.6 }, // West Wing
     { x: 13.35, z: 0, w: 13.9, d: 28.6 }, // East Wing
-    { x: 1.3, z: -13.4, w: 10.2, d: 1.8 }, // North-Center Strip
-    { x: 1.3, z: 5.9, w: 10.2, d: 16.8 }, // South-Center Slab
+    { x: 1.3, z: -13.4, w: 10.2, d: 1.8 }, // North of Skylight
+    { x: -0.4, z: 5.9, w: 6.8, d: 16.8 }, // South-Center West of Stairwell
+    { x: 4.7, z: -2.3, w: 3.4, d: 0.4 }, // Narrow bridge between Skylight & Shaft
+    { x: 4.7, z: 7.475, w: 3.4, d: 13.65 }, // South of Stairwell/Elevator
   ];
 
   const roofSlabMeshes: THREE.Mesh[] = [];
   const ceilingDetailsGroup = new THREE.Group();
 
   for (const s of slabDefs) {
-    const slab = new THREE.Mesh(
-      new THREE.BoxGeometry(s.w, 0.26, s.d),
-      solidSlabMat
-    );
+    const slab = new THREE.Mesh(new THREE.BoxGeometry(s.w, 0.26, s.d), solidSlabMat);
     slab.position.set(s.x, 3.79, s.z);
     slab.castShadow = true;
     slab.receiveShadow = true;
     roofGroup.add(slab);
     roofSlabMeshes.push(slab);
 
-    // Interior acoustic ceiling underside layer (y = 3.655)
     const ceilingTile = new THREE.Mesh(
-      new THREE.PlaneGeometry(s.w - 0.1, s.d - 0.1),
+      new THREE.PlaneGeometry(s.w - 0.08, s.d - 0.08),
       ceilingUnderMat
     );
     ceilingTile.rotation.x = Math.PI / 2;
@@ -320,7 +328,7 @@ export function buildOfficeRoofAndFacadeHD(
     ceilingDetailsGroup.add(ceilingTile);
   }
 
-  // Interior Architectural Ceiling Steel Beams & Brushed HVAC Ducts (visible from inside)
+  // Interior Architectural Ceiling Steel Beams & Brushed HVAC Ducts
   const ductMat = new THREE.MeshStandardMaterial({
     color: '#475569',
     metalness: 0.75,
@@ -336,36 +344,48 @@ export function buildOfficeRoofAndFacadeHD(
   ceilingDetailsGroup.add(mainDuct);
   roofGroup.add(ceilingDetailsGroup);
 
-  // Central Glass Skylight Atrium over Boardroom (x: 1.3, z: -7.5, 10.2m x 10.0m)
+  // Pitched / Gabled Steel & Glass Skylight Atrium over Boardroom (x=1.3, z=-7.5)
   const skylightGroup = new THREE.Group();
-  const skyGlass = new THREE.Mesh(
-    new THREE.BoxGeometry(10.0, 0.06, 9.8),
-    new THREE.MeshPhysicalMaterial({
-      color: '#bae6fd',
-      transparent: true,
-      opacity: 0.28,
-      roughness: 0.05,
-      metalness: 0.1,
-      clearcoat: 1.0,
-    })
-  );
-  skyGlass.position.set(1.3, 4.18, -7.5);
-  skylightGroup.add(skyGlass);
+  const curbMat = parapetMat;
+  for (const [cx, cz, cw, cd] of [
+    [1.3, -12.5, 10.4, 0.25],
+    [1.3, -2.5, 10.4, 0.25],
+    [-3.8, -7.5, 0.25, 10.0],
+    [6.4, -7.5, 0.25, 10.0],
+  ]) {
+    const curb = new THREE.Mesh(new THREE.BoxGeometry(cw, 0.34, cd), curbMat);
+    curb.position.set(cx, 4.08, cz);
+    skylightGroup.add(curb);
+  }
 
-  // Skylight perimeter curb & mullions
-  for (const sx of [-3.75, -0.4, 3.0, 6.35]) {
-    const mullion = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.48, 10.0), metalTrimMat);
-    mullion.position.set(sx, 4.02, -7.5);
-    skylightGroup.add(mullion);
+  // Sloped glass skylight pitches meeting at central ridge y = 4.95
+  const slopeAngle = Math.atan2(0.7, 5.1);
+  const slopeWidth = Math.hypot(5.1, 0.7);
+  for (const side of [-1, 1]) {
+    const pane = new THREE.Mesh(
+      new THREE.BoxGeometry(slopeWidth, 0.05, 9.9),
+      extGlassMat
+    );
+    pane.position.set(1.3 + side * 2.55, 4.58, -7.5);
+    pane.rotation.z = -side * slopeAngle;
+    skylightGroup.add(pane);
+
+    for (const rz of [-12.4, -9.15, -5.85, -2.6]) {
+      const rafter = new THREE.Mesh(
+        new THREE.BoxGeometry(slopeWidth, 0.1, 0.1),
+        metalTrimMat
+      );
+      rafter.position.set(1.3 + side * 2.55, 4.56, rz);
+      rafter.rotation.z = -side * slopeAngle;
+      skylightGroup.add(rafter);
+    }
   }
-  for (const sz of [-12.45, -9.15, -5.85, -2.55]) {
-    const crossBar = new THREE.Mesh(new THREE.BoxGeometry(10.2, 0.16, 0.14), metalTrimMat);
-    crossBar.position.set(1.3, 4.18, sz);
-    skylightGroup.add(crossBar);
-  }
+  const ridgeBeam = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.16, 10.1), metalTrimMat);
+  ridgeBeam.position.set(1.3, 4.94, -7.5);
+  skylightGroup.add(ridgeBeam);
   roofGroup.add(skylightGroup);
 
-  // Rooftop Perimeter Parapet Wall + Aluminum Coping + Glowing Skyline LED Strip
+  // Rooftop Perimeter Parapet Wall + Tubular Stainless Safety Railings
   const parapetDefs: Array<[number, number, number, number]> = [
     [0, -14.15, 40.7, 0.32],
     [0, 14.15, 40.7, 0.32],
@@ -373,8 +393,8 @@ export function buildOfficeRoofAndFacadeHD(
     [20.15, 0, 0.32, 28.6],
   ];
   for (const [px, pz, pw, pd] of parapetDefs) {
-    const wall = new THREE.Mesh(new THREE.BoxGeometry(pw, 0.72, pd), parapetMat);
-    wall.position.set(px, 4.28, pz);
+    const wall = new THREE.Mesh(new THREE.BoxGeometry(pw, 0.68, pd), parapetMat);
+    wall.position.set(px, 4.26, pz);
     wall.castShadow = true;
     wall.receiveShadow = true;
     roofGroup.add(wall);
@@ -383,50 +403,166 @@ export function buildOfficeRoofAndFacadeHD(
       new THREE.BoxGeometry(pw + 0.08, 0.08, pd + 0.08),
       metalTrimMat
     );
-    coping.position.set(px, 4.66, pz);
+    coping.position.set(px, 4.62, pz);
     roofGroup.add(coping);
 
     const ledStrip = new THREE.Mesh(
-      new THREE.BoxGeometry(pw + 0.04, 0.045, pd + 0.04),
+      new THREE.BoxGeometry(pw + 0.04, 0.04, pd + 0.04),
       skylineLedMat
     );
-    ledStrip.position.set(px, 4.56, pz);
+    ledStrip.position.set(px, 4.52, pz);
     roofGroup.add(ledStrip);
+
+    // Top stainless safety rail above parapet
+    const safetyRail = new THREE.Mesh(
+      new THREE.BoxGeometry(pw > pd ? pw : 0.04, 0.04, pd > pw ? pd : 0.04),
+      chromeRailMat
+    );
+    safetyRail.position.set(px, 4.96, pz);
+    roofGroup.add(safetyRail);
   }
 
-  // Rooftop Feature Group (Helipad, Solar Farm, HVAC Chillers, Sky Garden, Penthouse, Mast, Signs)
+  // Rooftop Props & Architecture
   const rooftopPropsGroup = new THREE.Group();
 
-  // 1. Rooftop Helipad (West-North Wing: x = -12.4, z = -7.6)
-  const helipadBase = new THREE.Mesh(
-    new THREE.CylinderGeometry(4.1, 4.25, 0.12, 36),
+  // ==========================================================
+  // 1. REAL ROOFTOP PENTHOUSE LOBBY (Covering Stairwell + Elevator Exit)
+  //    x in [2.95..6.45], z in [-2.15..1.45]
+  // ==========================================================
+  const pentRoof = new THREE.Mesh(
+    new RoundedBoxGeometry(4.2, 0.16, 4.3, 2, 0.03),
     metalTrimMat
   );
-  helipadBase.position.set(-12.4, 3.98, -7.6);
+  pentRoof.position.set(4.7, 6.26, -0.35);
+  pentRoof.castShadow = true;
+  rooftopPropsGroup.add(pentRoof);
+
+  const pentTrimLed = new THREE.Mesh(
+    new THREE.BoxGeometry(4.24, 0.045, 4.34),
+    skylineLedMat
+  );
+  pentTrimLed.position.set(4.7, 6.18, -0.35);
+  rooftopPropsGroup.add(pentTrimLed);
+
+  // Penthouse Lobby Corner Posts & Glass Curtain Walls
+  for (const px of [3.0, 6.4]) {
+    for (const pz of [-2.1, 1.4]) {
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.12, 2.34, 0.12), metalTrimMat);
+      post.position.set(px, 5.09, pz);
+      rooftopPropsGroup.add(post);
+    }
+  }
+  // West, North, East Glass Walls of Penthouse
+  const pentWest = new THREE.Mesh(new THREE.PlaneGeometry(3.5, 2.26), extGlassMat);
+  pentWest.rotation.y = Math.PI / 2;
+  pentWest.position.set(3.0, 5.05, -0.35);
+  rooftopPropsGroup.add(pentWest);
+
+  const pentNorth = new THREE.Mesh(new THREE.PlaneGeometry(3.4, 2.26), extGlassMat);
+  pentNorth.position.set(4.7, 5.05, -2.1);
+  rooftopPropsGroup.add(pentNorth);
+
+  const pentEast = new THREE.Mesh(new THREE.PlaneGeometry(3.5, 2.26), extGlassMat);
+  pentEast.rotation.y = -Math.PI / 2;
+  pentEast.position.set(6.4, 5.05, -0.35);
+  rooftopPropsGroup.add(pentEast);
+
+  // South Penthouse Entrance Header + Glass Guardrail around Flight 1 stairwell drop
+  const pentHeader = new THREE.Mesh(new THREE.BoxGeometry(3.48, 0.22, 0.12), metalTrimMat);
+  pentHeader.position.set(4.7, 6.1, 1.4);
+  rooftopPropsGroup.add(pentHeader);
+
+  const stairGuardGlass = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.96, 0.04), extGlassMat);
+  stairGuardGlass.position.set(3.5, 4.4, 0.66);
+  rooftopPropsGroup.add(stairGuardGlass);
+
+  // ==========================================================
+  // 2. PAINTED ROOFTOP SAFETY WALKWAYS (Connecting Penthouse -> Helipad, Solar, Terrace)
+  // ==========================================================
+  const walkwayMat = new THREE.MeshStandardMaterial({
+    color: '#334155',
+    roughness: 0.78,
+    metalness: 0.08,
+  });
+  const stripeMat = new THREE.MeshBasicMaterial({ color: '#eab308' });
+
+  const addWalkway = (cx: number, cz: number, w: number, d: number) => {
+    const path = new THREE.Mesh(new THREE.BoxGeometry(w, 0.02, d), walkwayMat);
+    path.position.set(cx, 3.93, cz);
+    path.receiveShadow = true;
+    rooftopPropsGroup.add(path);
+
+    const edges = new THREE.EdgesGeometry(new THREE.BoxGeometry(w, 0.022, d));
+    const outline = new THREE.LineSegments(edges, new THREE.LineBasicMaterial({ color: 0xfacc15 }));
+    outline.position.set(cx, 3.935, cz);
+    rooftopPropsGroup.add(outline);
+  };
+  // Main East-West Promenade in front of Penthouse (z = 1.9)
+  addWalkway(1.5, 1.95, 19.0, 1.35);
+  // Path North-West to Helipad
+  addWalkway(-6.6, -3.0, 1.35, 10.6);
+  // Path South to Sky Garden Entrance
+  addWalkway(7.8, 3.5, 1.35, 3.2);
+
+  // ==========================================================
+  // 3. ROOFTOP HELIPAD + WINDSOCK MAST (x = -12.4, z = -7.6)
+  // ==========================================================
+  const helipadBase = new THREE.Mesh(
+    new THREE.CylinderGeometry(4.15, 4.35, 0.14, 36),
+    metalTrimMat
+  );
+  helipadBase.position.set(-12.4, 3.99, -7.6);
   helipadBase.receiveShadow = true;
   rooftopPropsGroup.add(helipadBase);
 
   const helipadSurface = new THREE.Mesh(
-    new THREE.CylinderGeometry(3.95, 3.95, 0.04, 36),
-    new THREE.MeshStandardMaterial({ map: helipadTex, roughness: 0.75, metalness: 0.1 })
+    new THREE.CylinderGeometry(3.98, 3.98, 0.04, 36),
+    new THREE.MeshStandardMaterial({ map: helipadTex, roughness: 0.72, metalness: 0.1 })
   );
-  helipadSurface.position.set(-12.4, 4.05, -7.6);
+  helipadSurface.position.set(-12.4, 4.07, -7.6);
   helipadSurface.receiveShadow = true;
   rooftopPropsGroup.add(helipadSurface);
+
+  // Safety Netting Ring around Helipad
+  const safetyNet = new THREE.Mesh(
+    new THREE.TorusGeometry(4.38, 0.08, 8, 36),
+    new THREE.MeshStandardMaterial({ color: '#475569', roughness: 0.8 })
+  );
+  safetyNet.rotation.x = Math.PI / 2;
+  safetyNet.position.set(-12.4, 4.04, -7.6);
+  rooftopPropsGroup.add(safetyNet);
 
   const padBeaconMat = new THREE.MeshStandardMaterial({
     color: '#fbbf24',
     emissive: '#f59e0b',
-    emissiveIntensity: 1.6,
+    emissiveIntensity: 1.5,
   });
   for (let i = 0; i < 8; i++) {
     const a = (Math.PI * 2 * i) / 8;
     const b = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.13, 0.08, 12), padBeaconMat);
-    b.position.set(-12.4 + Math.cos(a) * 4.05, 4.06, -7.6 + Math.sin(a) * 4.05);
+    b.position.set(-12.4 + Math.cos(a) * 4.05, 4.08, -7.6 + Math.sin(a) * 4.05);
     rooftopPropsGroup.add(b);
   }
 
-  // 2. Photovoltaic Solar Panel Farm (West-South Wing: x = -17..-6.5, z = 2.8..11.2)
+  // Windsock Pole + Animated Windsock Cone
+  const sockPole = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.06, 2.4, 10), chromeRailMat);
+  sockPole.position.set(-17.8, 5.12, -12.0);
+  rooftopPropsGroup.add(sockPole);
+
+  const windsock = new THREE.Group();
+  windsock.position.set(-17.8, 6.22, -12.0);
+  const sockCone = new THREE.Mesh(
+    new THREE.ConeGeometry(0.18, 0.95, 12, 1, true),
+    new THREE.MeshStandardMaterial({ color: '#f97316', roughness: 0.7, side: THREE.DoubleSide })
+  );
+  sockCone.rotation.z = -Math.PI / 2;
+  sockCone.position.set(0.5, 0, 0);
+  windsock.add(sockCone);
+  rooftopPropsGroup.add(windsock);
+
+  // ==========================================================
+  // 4. PHOTOVOLTAIC SOLAR FARM + INVERTER CABINET (West-South)
+  // ==========================================================
   const solarMat = new THREE.MeshPhysicalMaterial({
     map: solarTex,
     roughness: 0.14,
@@ -435,9 +571,14 @@ export function buildOfficeRoofAndFacadeHD(
     clearcoatRoughness: 0.08,
   });
   for (let row = 0; row < 3; row++) {
+    // Mounting rail connecting columns
+    const rail = new THREE.Mesh(new THREE.BoxGeometry(11.6, 0.08, 0.1), metalTrimMat);
+    rail.position.set(-12.15, 4.18, 4.0 + row * 3.3);
+    rooftopPropsGroup.add(rail);
+
     for (let col = 0; col < 4; col++) {
       const sx = -16.8 + col * 3.1;
-      const sz = 3.6 + row * 3.3;
+      const sz = 4.0 + row * 3.3;
 
       const strut = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.45, 0.8), metalTrimMat);
       strut.position.set(sx, 4.14, sz);
@@ -447,7 +588,7 @@ export function buildOfficeRoofAndFacadeHD(
         new RoundedBoxGeometry(2.7, 0.07, 1.75, 2, 0.015),
         metalTrimMat
       );
-      frame.position.set(sx, 4.38, sz);
+      frame.position.set(sx, 4.4, sz);
       frame.rotation.x = 0.36;
       frame.castShadow = true;
       rooftopPropsGroup.add(frame);
@@ -459,7 +600,33 @@ export function buildOfficeRoofAndFacadeHD(
     }
   }
 
-  // 3. Server Cooling HVAC Chiller Units + Spinning Fans (East-North Wing: x = 10..17, z = -11..-5)
+  // Solar Inverter Junction Box
+  const inverter = new THREE.Mesh(
+    new RoundedBoxGeometry(0.9, 1.2, 0.6, 2, 0.03),
+    hvacTrimMat(metalTrimMat)
+  );
+  inverter.position.set(-5.6, 4.52, 7.2);
+  rooftopPropsGroup.add(inverter);
+
+  // ==========================================================
+  // 5. LOUVRED MECHANICAL HVAC YARD + PIPING (East-North)
+  // ==========================================================
+  const screenWallMat = new THREE.MeshStandardMaterial({
+    color: '#1e293b',
+    roughness: 0.45,
+    metalness: 0.65,
+  });
+  // Architectural louvre screen enclosing chillers
+  for (const [lx, lz, lw, ld] of [
+    [8.4, -8.2, 0.14, 9.2],
+    [13.2, -3.6, 9.6, 0.14],
+  ]) {
+    const scr = new THREE.Mesh(new THREE.BoxGeometry(lw, 1.55, ld), screenWallMat);
+    scr.position.set(lx, 4.7, lz);
+    scr.castShadow = true;
+    rooftopPropsGroup.add(scr);
+  }
+
   const hvacBodyMat = new THREE.MeshStandardMaterial({
     color: '#475569',
     roughness: 0.48,
@@ -504,7 +671,15 @@ export function buildOfficeRoofAndFacadeHD(
     }
   }
 
-  // 4. Rooftop Sky Garden & Lounge Terrace (East-South Wing: x = 7.8..18.5, z = 2.6..12.2)
+  // Insulated Steel Chiller Manifold Pipe
+  const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 5.8, 12), chromeRailMat);
+  pipe.rotation.z = Math.PI / 2;
+  pipe.position.set(12.5, 4.35, -8.3);
+  rooftopPropsGroup.add(pipe);
+
+  // ==========================================================
+  // 6. ROOFTOP SKY GARDEN & LOUNGE TERRACE (East-South)
+  // ==========================================================
   const deck = new THREE.Mesh(
     new RoundedBoxGeometry(10.8, 0.08, 9.6, 2, 0.02),
     new THREE.MeshStandardMaterial({ map: teakTex, roughness: 0.65, metalness: 0.05 })
@@ -513,7 +688,16 @@ export function buildOfficeRoofAndFacadeHD(
   deck.receiveShadow = true;
   rooftopPropsGroup.add(deck);
 
-  // Pergola Timber Frame over Sky Garden
+  // Glass Balustrade around Sky Garden (with entrance gap at West x=7.8, z=2.6..4.8)
+  const terraceGlass = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.95, 7.2), extGlassMat);
+  terraceGlass.position.set(7.82, 4.46, 8.6);
+  rooftopPropsGroup.add(terraceGlass);
+
+  const terraceNorthGlass = new THREE.Mesh(new THREE.BoxGeometry(9.2, 0.95, 0.05), extGlassMat);
+  terraceNorthGlass.position.set(13.9, 4.46, 2.62);
+  rooftopPropsGroup.add(terraceNorthGlass);
+
+  // Louvered Pergola + Warm Strip Lights
   const pergolaMat = new THREE.MeshStandardMaterial({ map: teakTex, roughness: 0.55 });
   for (const px of [9.0, 17.4]) {
     for (const pz of [3.8, 11.0]) {
@@ -529,8 +713,17 @@ export function buildOfficeRoofAndFacadeHD(
     slat.castShadow = true;
     rooftopPropsGroup.add(slat);
   }
+  const pergolaWarmStrip = new THREE.Mesh(
+    new THREE.BoxGeometry(7.8, 0.03, 0.06),
+    new THREE.MeshStandardMaterial({
+      color: '#fef3c7',
+      emissive: '#fbbf24',
+      emissiveIntensity: 1.3,
+    })
+  );
+  pergolaWarmStrip.position.set(13.2, 6.14, 7.4);
+  rooftopPropsGroup.add(pergolaWarmStrip);
 
-  // Rooftop Lounge Chairs + Table + Planter Boxes
   const cushionMat = new THREE.MeshStandardMaterial({ color: '#0f766e', roughness: 0.8 });
   for (const [lx, lz, rot] of [
     [11.2, 5.8, 0.4],
@@ -556,9 +749,9 @@ export function buildOfficeRoofAndFacadeHD(
 
   const bushMat = new THREE.MeshStandardMaterial({ color: '#15803d', roughness: 0.78 });
   for (const [gx, gz] of [
-    [8.6, 3.2],
+    [8.8, 3.2],
     [17.8, 3.2],
-    [8.6, 11.6],
+    [8.8, 11.6],
     [17.8, 11.6],
   ]) {
     const box = new THREE.Mesh(new RoundedBoxGeometry(1.1, 0.48, 0.7, 2, 0.03), parapetMat);
@@ -572,30 +765,19 @@ export function buildOfficeRoofAndFacadeHD(
     rooftopPropsGroup.add(shrub);
   }
 
-  // 5. Stairwell / Elevator Penthouse & 5G Satellite Mast
-  const penthouse = new THREE.Mesh(
-    new RoundedBoxGeometry(3.4, 2.15, 2.6, 2, 0.05),
-    parapetMat
-  );
-  penthouse.position.set(1.3, 5.0, 2.6);
-  penthouse.castShadow = true;
-  rooftopPropsGroup.add(penthouse);
-
-  const pentDoor = new THREE.Mesh(
-    new THREE.BoxGeometry(1.1, 1.85, 0.08),
-    extGlassMat
-  );
-  pentDoor.position.set(1.3, 4.86, 3.92);
-  rooftopPropsGroup.add(pentDoor);
-
-  // Telecom Mast + Dish + Blinking Aviation Beacon
+  // 7. 5G Satellite Mast + Aviation Beacon + Illuminated HQ Signs
   const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.14, 3.4, 12), metalTrimMat);
   mast.position.set(18.2, 5.62, -12.6);
   rooftopPropsGroup.add(mast);
 
   const dish = new THREE.Mesh(
     new THREE.SphereGeometry(0.55, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.42),
-    new THREE.MeshStandardMaterial({ color: '#e2e8f0', roughness: 0.35, metalness: 0.5, side: THREE.DoubleSide })
+    new THREE.MeshStandardMaterial({
+      color: '#e2e8f0',
+      roughness: 0.35,
+      metalness: 0.5,
+      side: THREE.DoubleSide,
+    })
   );
   dish.position.set(17.95, 5.95, -12.35);
   dish.rotation.x = Math.PI * 0.65;
@@ -610,7 +792,6 @@ export function buildOfficeRoofAndFacadeHD(
   rooftopPropsGroup.add(beacon);
   beaconLeds.push(beacon);
 
-  // 6. Illuminated HQ Parapet Signs (South & West Facing)
   const signMat = new THREE.MeshBasicMaterial({ map: signTex });
   const southSign = new THREE.Mesh(new THREE.PlaneGeometry(8.2, 1.54), signMat);
   southSign.position.set(0, 4.72, 14.34);
@@ -620,6 +801,9 @@ export function buildOfficeRoofAndFacadeHD(
   westSign.rotation.y = -Math.PI / 2;
   westSign.position.set(-20.34, 4.72, 0);
   rooftopPropsGroup.add(westSign);
+
+  // Subtle unused-var suppression for stripeMat while keeping clean helper
+  void stripeMat;
 
   roofGroup.add(rooftopPropsGroup);
   scene.add(roofGroup);
@@ -646,7 +830,12 @@ export function buildOfficeRoofAndFacadeHD(
     roofGroup,
     fanRotors,
     beaconLeds,
+    windsock,
     textures,
     setRoofMode,
   };
+}
+
+function hvacTrimMat(fallback: THREE.MeshStandardMaterial): THREE.MeshStandardMaterial {
+  return fallback;
 }
