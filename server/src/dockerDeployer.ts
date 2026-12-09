@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { createServer as createNetServer } from 'node:net';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import type { ProjectDeploymentInfo } from '../../shared/types.js';
@@ -50,6 +51,122 @@ export class DockerDeployer {
     this.nextPort += 1;
     if (this.nextPort > 3999) this.nextPort = 3100;
     return port;
+  }
+
+  private async isHostPortAvailable(port: number): Promise<boolean> {
+    return new Promise((resolve) => {
+      const srv = createNetServer();
+      srv.unref();
+      srv.once('error', () => resolve(false));
+      srv.listen(port, '0.0.0.0', () => {
+        srv.close(() => resolve(true));
+      });
+    });
+  }
+
+  private async getDockerBoundPorts(): Promise<Set<number>> {
+    const used = new Set<number>();
+    if (this.mcpUrl) return used;
+    try {
+      const { stdout } = await execFileAsync(
+        'docker',
+        ['ps', '-a', '--format', '{{.Ports}}'],
+        { timeout: 4000 }
+      );
+      for (const m of stdout.matchAll(/:(\d+)->/g)) {
+        const p = Number(m[1]);
+        if (Number.isInteger(p)) used.add(p);
+      }
+    } catch {
+      // Ignore if docker daemon is offline
+    }
+    return used;
+  }
+
+  public async findAvailablePort(preferred?: number): Promise<number> {
+    const dockerPorts = await this.getDockerBoundPorts();
+    if (
+      typeof preferred === 'number' &&
+      Number.isInteger(preferred) &&
+      preferred >= 3001 &&
+      preferred <= 65000 &&
+      !dockerPorts.has(preferred) &&
+      (await this.isHostPortAvailable(preferred))
+    ) {
+      return preferred;
+    }
+
+    const start = this.nextPort;
+    for (let offset = 0; offset < 150; offset++) {
+      const candidate = 3100 + ((start - 3100 + offset) % 900);
+      if (!dockerPorts.has(candidate) && (await this.isHostPortAvailable(candidate))) {
+        this.nextPort = candidate + 1 > 3999 ? 3100 : candidate + 1;
+        return candidate;
+      }
+    }
+    return this.allocatePort(preferred);
+  }
+
+  public async listRunningAvcContainers(): Promise<
+    Map<string, { containerName: string; hostPort: number | null }>
+  > {
+    const map = new Map<string, { containerName: string; hostPort: number | null }>();
+    if (this.mcpUrl) {
+      try {
+        const res = await this.callMcpTool('docker_list_containers', {});
+        const items = (res.containers as Array<{ containerName?: string; status?: string; ports?: string }>) ?? [];
+        for (const item of items) {
+          if (!item.containerName || !item.status?.toLowerCase().startsWith('up')) continue;
+          const m = item.ports?.match(/:(\d+)->/);
+          map.set(item.containerName, {
+            containerName: item.containerName,
+            hostPort: m ? Number(m[1]) : null,
+          });
+        }
+      } catch {
+        // Ignore if MCP unreachable
+      }
+      return map;
+    }
+
+    try {
+      const { stdout } = await execFileAsync(
+        'docker',
+        [
+          'ps',
+          '--filter',
+          'name=^avc-',
+          '--filter',
+          'status=running',
+          '--format',
+          '{{.Names}}|{{.Ports}}',
+        ],
+        { timeout: 4000 }
+      );
+      for (const line of stdout.trim().split(/\r?\n/).filter(Boolean)) {
+        const [containerName, ports] = line.split('|');
+        if (!containerName) continue;
+        const m = ports?.match(/:(\d+)->/);
+        map.set(containerName, {
+          containerName,
+          hostPort: m ? Number(m[1]) : null,
+        });
+      }
+    } catch {
+      // Ignore if docker daemon offline
+    }
+    return map;
+  }
+
+  private formatExecError(err: unknown): string {
+    if (!err || typeof err !== 'object') return String(err);
+    const e = err as { stderr?: string | Buffer; message?: string };
+    const stderr = e.stderr ? String(e.stderr).trim() : '';
+    if (stderr) {
+      return stderr.split(/\r?\n/).slice(-3).join(' ').slice(0, 260);
+    }
+    const msg = e.message ?? String(err);
+    return msg.split(/\r?\n/).slice(-3).join(' ').slice(0, 260);
   }
 
   public async checkStatus(): Promise<DockerRuntimeStatus> {
@@ -111,13 +228,13 @@ export class DockerDeployer {
       throw new Error('Invalid project slug for Docker deployment.');
     }
 
-    const hostPort = this.allocatePort(preferredPort);
     const containerName = `avc-${slug.toLowerCase()}`;
     const imageTag = `avc-client-${slug.toLowerCase()}:latest`;
     const gitBranch = gitMeta?.branch ?? 'main';
     const gitCommitSha = gitMeta?.commitSha ?? null;
 
     if (this.mcpUrl) {
+      const hostPort = await this.findAvailablePort(preferredPort);
       try {
         const files = this.collectFilesMap(projectDir);
         const result = await this.callMcpTool('docker_deploy_project', {
@@ -150,7 +267,7 @@ export class DockerDeployer {
           imageTag,
           hostPort,
           liveUrl: null,
-          lastError: err instanceof Error ? err.message : String(err),
+          lastError: this.formatExecError(err),
           gitBranch,
           gitCommitSha,
           updatedAt: Date.now(),
@@ -158,6 +275,7 @@ export class DockerDeployer {
       }
     }
 
+    let hostPort = preferredPort ?? this.nextPort;
     try {
       const buildArgs = ['build', '-t', imageTag];
       if (gitCommitSha) {
@@ -170,6 +288,7 @@ export class DockerDeployer {
         timeout: 90_000,
       });
 
+      // Remove existing container with same slug first so its old port is released cleanly
       try {
         await execFileAsync('docker', ['rm', '-f', containerName], {
           timeout: 10_000,
@@ -178,22 +297,40 @@ export class DockerDeployer {
         // Ignore if container did not previously exist
       }
 
-      const runArgs = [
-        'run',
-        '-d',
-        '--name',
-        containerName,
-        '--restart',
-        'unless-stopped',
-        '--label',
-        `avc.git.branch=${gitBranch}`,
-      ];
-      if (gitCommitSha) {
-        runArgs.push('--label', `avc.git.commit=${gitCommitSha}`);
-      }
-      runArgs.push('-p', `${hostPort}:3000`, imageTag);
+      hostPort = await this.findAvailablePort(preferredPort);
 
-      await execFileAsync('docker', runArgs, { timeout: 15_000 });
+      const startContainer = async (port: number) => {
+        const runArgs = [
+          'run',
+          '-d',
+          '--name',
+          containerName,
+          '--restart',
+          'unless-stopped',
+          '--label',
+          `avc.git.branch=${gitBranch}`,
+        ];
+        if (gitCommitSha) {
+          runArgs.push('--label', `avc.git.commit=${gitCommitSha}`);
+        }
+        runArgs.push('-p', `${port}:3000`, imageTag);
+        await execFileAsync('docker', runArgs, { timeout: 15_000 });
+      };
+
+      try {
+        await startContainer(hostPort);
+      } catch (firstErr) {
+        // Retry once with a newly scanned free port if a race or name/port collision occurred
+        try {
+          await execFileAsync('docker', ['rm', '-f', containerName], { timeout: 10_000 });
+        } catch {
+          // Ignore cleanup failure
+        }
+        hostPort = await this.findAvailablePort();
+        await startContainer(hostPort).catch(() => {
+          throw firstErr;
+        });
+      }
 
       return {
         target: 'docker_cli',
@@ -215,10 +352,7 @@ export class DockerDeployer {
         imageTag,
         hostPort,
         liveUrl: null,
-        lastError:
-          err instanceof Error
-            ? err.message.split('\n').slice(0, 2).join(' ')
-            : String(err),
+        lastError: this.formatExecError(err),
         gitBranch,
         gitCommitSha,
         updatedAt: Date.now(),

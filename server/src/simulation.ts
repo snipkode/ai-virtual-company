@@ -83,6 +83,7 @@ export class CompanySimulation {
   public readonly gitManager = new GitWorkspaceManager();
   private readonly verifier = new ProjectSandboxVerifier();
   private readonly inFlightDialogues = new Set<string>();
+  private readonly inFlightDeploys = new Map<string, Promise<RealProjectState | null>>();
   private nextDialogueAllowedTick = 4;
   private disposed = false;
 
@@ -175,6 +176,7 @@ export class CompanySimulation {
       this.tickets = saved.tickets;
       this.kpis = saved.kpis;
       this.projects = saved.projects ?? [];
+      this.reconcileDockerDeploymentsAsync();
     } else {
       this.config = {
         paused: false,
@@ -2073,6 +2075,22 @@ export class CompanySimulation {
     slug: string,
     preferredPort?: number
   ): Promise<RealProjectState | null> {
+    const existingDeploy = this.inFlightDeploys.get(slug);
+    if (existingDeploy) {
+      return existingDeploy;
+    }
+
+    const deployPromise = this.executeDockerDeploy(slug, preferredPort).finally(() => {
+      this.inFlightDeploys.delete(slug);
+    });
+    this.inFlightDeploys.set(slug, deployPromise);
+    return deployPromise;
+  }
+
+  private async executeDockerDeploy(
+    slug: string,
+    preferredPort?: number
+  ): Promise<RealProjectState | null> {
     const project = this.projects.find((p) => p.slug === slug);
     if (!project) return null;
 
@@ -2145,6 +2163,38 @@ export class CompanySimulation {
     this.broadcast({ type: 'project_upsert', payload: project });
     this.persist();
     return project;
+  }
+
+  private reconcileDockerDeploymentsAsync(): void {
+    if (this.disposed || this.projects.length === 0) return;
+    const job = this.docker
+      .listRunningAvcContainers()
+      .then((running) => {
+        if (this.disposed || running.size === 0) return;
+        let updated = false;
+        for (const project of this.projects) {
+          const cName = `avc-${project.slug.toLowerCase()}`;
+          const active = running.get(cName);
+          if (active && active.hostPort) {
+            project.deployment = {
+              target: this.docker.getMode(),
+              status: 'running',
+              containerName: active.containerName,
+              imageTag: `avc-client-${project.slug.toLowerCase()}:latest`,
+              hostPort: active.hostPort,
+              liveUrl: `http://localhost:${active.hostPort}`,
+              lastError: null,
+              gitBranch: project.gitRepo?.defaultBranch ?? 'main',
+              gitCommitSha: project.gitRepo?.latestCommitSha ?? null,
+              updatedAt: Date.now(),
+            };
+            updated = true;
+          }
+        }
+        if (updated) this.persist();
+      })
+      .finally(() => this.pendingPromises.delete(job));
+    this.pendingPromises.add(job);
   }
 
   private buildCompanyContextSummary(): string {
@@ -2248,7 +2298,12 @@ export class CompanySimulation {
         this.broadcast({ type: 'project_upsert', payload: project });
 
         // Integrate directly with installed local Docker if project is live/verified & daemon is reachable
-        if (task.domain === 'frontend' && !project.deployment?.liveUrl) {
+        if (
+          task.domain === 'frontend' &&
+          !this.inFlightDeploys.has(project.slug) &&
+          project.deployment?.status !== 'running' &&
+          project.deployment?.status !== 'deploying'
+        ) {
           const dockerState = await this.docker.checkStatus();
           if (dockerState.available && !this.disposed) {
             await this.deployProjectToDocker(project.slug);
