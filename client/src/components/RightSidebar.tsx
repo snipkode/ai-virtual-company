@@ -63,6 +63,7 @@ interface RightSidebarProps {
   onInspectProjectFile: (slug: string, filename: string) => void;
   onInspectPullRequest: (slug: string, ref: string, branch: string) => void;
   onInspectBuildStream: (slug: string) => void;
+  onCreateCheckoutInvoice: (slug: string) => Promise<void>;
   onPushGitRemote: (slug: string, existingRemote?: string | null) => Promise<void>;
   onInspectDockerLogs: (slug: string) => void;
   onRemoveDockerContainer: (containerName: string) => Promise<void>;
@@ -95,6 +96,7 @@ export function RightSidebar({
   onInspectProjectFile,
   onInspectPullRequest,
   onInspectBuildStream,
+  onCreateCheckoutInvoice,
   onPushGitRemote,
   onInspectDockerLogs,
   onRemoveDockerContainer,
@@ -777,6 +779,28 @@ export function RightSidebar({
                             <FileCode2 className="h-3.5 w-3.5" />
                             {t.invoiceBtn}
                           </a>
+                          {prj.latestInvoice?.status === 'paid' ? (
+                            <span className="inline-flex items-center rounded border border-emerald-400/50 bg-emerald-500/20 px-2 py-1.5 font-mono text-[10px] font-bold text-emerald-300">
+                              ✓ {t.invoicePaidLabel}
+                            </span>
+                          ) : prj.latestInvoice?.paymentUrl ? (
+                            <a
+                              href={prj.latestInvoice.paymentUrl}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-1 rounded border border-sky-400/50 bg-sky-500/20 px-2 py-1.5 font-mono text-[10px] font-bold text-sky-200 hover:bg-sky-500/30 transition"
+                            >
+                              {t.payInvoiceBtn}
+                            </a>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => void onCreateCheckoutInvoice(prj.slug)}
+                              className="inline-flex items-center gap-1 rounded border border-sky-400/50 bg-sky-500/15 px-2 py-1.5 font-mono text-[10px] font-bold text-sky-200 hover:bg-sky-500/25 cursor-pointer"
+                            >
+                              {t.payInvoiceBtn}
+                            </button>
+                          )}
                         </div>
 
                         <div className="flex items-center gap-1.5">
@@ -823,6 +847,11 @@ export function RightSidebar({
                             </button>
                           ) : null}
                         </div>
+                        {prj.deployment?.domainUrl && (
+                          <div className="font-mono text-[9px] text-cyan-300/90">
+                            SSL Proxy (Caddy/Nginx/Traefik): {prj.deployment.domainUrl}
+                          </div>
+                        )}
                         {prj.deployment?.lastError && (
                           <div className="text-[10px] text-rose-400 font-mono">
                             Docker: {prj.deployment.lastError}

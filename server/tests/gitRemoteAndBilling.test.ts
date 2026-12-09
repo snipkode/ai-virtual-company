@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
+import { createHmac } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -23,6 +24,8 @@ test('Git remote push pushes main branch to a bare Git remote and generates loca
     requireHumanBoardApproval: false,
     llmMode: 'offline_autopilot',
     workspaceDir,
+    proxyBaseDomain: 'clients.example.com',
+    billingWebhookSecret: 'webhook-hmac-secret',
   });
 
   await new Promise<void>((resolve) => srv.httpServer.listen(0, '127.0.0.1', resolve));
@@ -106,6 +109,54 @@ test('Git remote push pushes main branch to a bare Git remote and generates loca
     const usdJson = (await invUsd.json()) as { currency: string; totalFormatted: string };
     assert.equal(usdJson.currency, 'USD');
     assert.match(usdJson.totalFormatted, /^\$/);
+
+    // Issue persistent checkout invoice -> verify /pay/:id + reverse proxy files + HMAC webhook settlement
+    const cashBefore = srv.simulation.getSnapshot().financials.cashBalanceUsd;
+    const chkRes = await fetch(`${baseUrl}/api/projects/${slug}/invoice/checkout`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ currency: 'IDR', provider: 'midtrans' }),
+    });
+    assert.equal(chkRes.status, 201);
+    const checkoutInv = (await chkRes.json()) as {
+      id: string;
+      amountUsd: number;
+      status: string;
+      paymentUrl: string;
+    };
+    assert.equal(checkoutInv.status, 'unpaid');
+
+    const payPageRes = await fetch(`${baseUrl}${checkoutInv.paymentUrl}`);
+    assert.equal(payPageRes.status, 200);
+    assert.match(await payPageRes.text(), /Complete Payment Now/);
+
+    // Invalid webhook signature rejected cleanly
+    const badHook = await fetch(`${baseUrl}/api/billing/webhook`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-avc-signature': 'invalid-sig' },
+      body: JSON.stringify({ invoiceId: checkoutInv.id, status: 'paid' }),
+    });
+    assert.equal(badHook.status, 401);
+
+    // Valid HMAC webhook settles invoice & credits company cash balance
+    const sig = createHmac('sha256', 'webhook-hmac-secret')
+      .update(`${checkoutInv.id}:paid`)
+      .digest('hex');
+    const okHook = await fetch(`${baseUrl}/api/billing/webhook`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-avc-signature': sig },
+      body: JSON.stringify({ invoiceId: checkoutInv.id, status: 'paid' }),
+    });
+    assert.equal(okHook.status, 200);
+    const cashAfter = srv.simulation.getSnapshot().financials.cashBalanceUsd;
+    assert.equal(cashAfter, cashBefore + checkoutInv.amountUsd);
+
+    // Triggering verify generates deploy/Caddyfile & deploy/nginx.conf reverse proxy specs
+    await fetch(`${baseUrl}/api/projects/${slug}/verify`, { method: 'POST' });
+    const caddyRes = await fetch(`${baseUrl}/api/projects/${slug}/files/deploy/Caddyfile`);
+    assert.equal(caddyRes.status, 200);
+    const caddyJson = (await caddyRes.json()) as { content: string };
+    assert.match(caddyJson.content, /clients\.example\.com/);
   } finally {
     await srv.close();
     rmSync(tmpDir, { recursive: true, force: true });

@@ -57,6 +57,8 @@ const server = createVirtualCompanyServer({
   clientAllowedSlugs: process.env.AVC_CLIENT_PROJECTS
     ? process.env.AVC_CLIENT_PROJECTS.split(',').map((s) => s.trim()).filter(Boolean)
     : undefined,
+  proxyBaseDomain: process.env.AVC_PROXY_DOMAIN,
+  billingWebhookSecret: process.env.AVC_WEBHOOK_SECRET,
 });
 
 server.httpServer.listen(PORT, () => {

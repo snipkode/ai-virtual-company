@@ -504,6 +504,23 @@ export function App() {
     });
   };
 
+  const handleCreateCheckoutInvoice = async (slug: string) => {
+    const res = await apiMutate(
+      `/api/projects/${encodeURIComponent(slug)}/invoice/checkout`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ currency, provider: 'midtrans' }),
+      }
+    );
+    if (res.ok) {
+      const inv = (await res.json()) as { paymentUrl?: string };
+      if (inv.paymentUrl) {
+        window.open(inv.paymentUrl, '_blank', 'noopener,noreferrer');
+      }
+    }
+  };
+
   useEffect(() => {
     const onFsChange = () => {
       const fsActive = Boolean(document.fullscreenElement);
@@ -693,6 +710,7 @@ export function App() {
             onInspectProjectFile={handleInspectProjectFile}
             onInspectPullRequest={handleInspectPullRequest}
             onInspectBuildStream={(slug) => setInspectedBuildStreamSlug(slug)}
+            onCreateCheckoutInvoice={handleCreateCheckoutInvoice}
             onPushGitRemote={handlePushGitRemote}
             onInspectDockerLogs={handleInspectDockerLogs}
             onRemoveDockerContainer={handleRemoveDockerContainer}

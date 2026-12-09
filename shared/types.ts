@@ -322,10 +322,24 @@ export interface ProjectDeploymentInfo {
   imageTag: string | null;
   hostPort: number | null;
   liveUrl: string | null;
+  domainUrl?: string | null;
   lastError: string | null;
   gitBranch?: string | null;
   gitCommitSha?: string | null;
   updatedAt: number | null;
+}
+
+export interface ProjectInvoiceRecord {
+  id: string;
+  projectSlug: string;
+  projectTitle: string;
+  amountUsd: number;
+  currency: CurrencyCode;
+  status: 'unpaid' | 'paid';
+  provider: 'midtrans' | 'xendit' | 'stripe' | 'manual';
+  paymentUrl: string;
+  createdAt: number;
+  paidAt: number | null;
 }
 
 export interface ProjectPullRequest {
@@ -382,6 +396,7 @@ export interface RealProjectState {
   securityPassed: boolean;
   testSummary: string | null;
   buildLogs?: string[];
+  latestInvoice?: ProjectInvoiceRecord | null;
   gitRepo?: ProjectGitRepoInfo;
   deployment?: ProjectDeploymentInfo;
   deployedAt: number | null;

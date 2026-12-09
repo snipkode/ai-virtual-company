@@ -149,6 +149,8 @@ export interface UiTranslations {
   loginBtn: string;
   logoutBtn: string;
   clientReadOnlyHint: string;
+  payInvoiceBtn: string;
+  invoicePaidLabel: string;
   controlsBtn: string;
   hideTopBar: string;
   showTopBar: string;
@@ -334,6 +336,8 @@ export const TRANSLATIONS: Record<LanguageCode, UiTranslations> = {
     loginBtn: 'Sign In',
     logoutBtn: 'Sign Out',
     clientReadOnlyHint: 'Client Portal (Read-Only) — live previews, PR builds, logs & invoices',
+    payInvoiceBtn: 'Pay Link',
+    invoicePaidLabel: 'PAID',
     taskStatusLabels: {
       backlog: 'Backlog',
       in_progress: 'In Progress',
@@ -543,6 +547,8 @@ export const TRANSLATIONS: Record<LanguageCode, UiTranslations> = {
     loginBtn: 'Masuk Portal',
     logoutBtn: 'Keluar',
     clientReadOnlyHint: 'Portal Klien (Read-Only) — live preview, progress build, log & invoice',
+    payInvoiceBtn: 'Bayar',
+    invoicePaidLabel: 'LUNAS',
     taskStatusLabels: {
       backlog: 'Antrean',
       in_progress: 'Dikerjakan',

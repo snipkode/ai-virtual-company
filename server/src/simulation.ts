@@ -20,6 +20,7 @@ import {
   type DeliverableArtifact,
   type FinancialSnapshot,
   type LanguageCode,
+  type ProjectInvoiceRecord,
   type ProjectLeadRecord,
   type RealProjectState,
   type SimulationConfig,
@@ -85,6 +86,7 @@ export class CompanySimulation {
   private readonly inFlightDialogues = new Set<string>();
   private readonly inFlightDeploys = new Map<string, Promise<RealProjectState | null>>();
   private readonly repairAttempted = new Set<string>();
+  private readonly proxyBaseDomain: string | null;
   private nextDialogueAllowedTick = 4;
   private disposed = false;
 
@@ -111,11 +113,12 @@ export class CompanySimulation {
     defaultRequireApproval = true,
     workspaceDir?: string,
     defaultAutopilot = false,
-    dockerOptions?: { mcpUrl?: string; mcpToken?: string; publicHost?: string }
+    dockerOptions?: { mcpUrl?: string; mcpToken?: string; publicHost?: string; proxyBaseDomain?: string }
   ) {
     this.db = db;
     this.brain = brain;
     this.broadcast = broadcast;
+    this.proxyBaseDomain = dockerOptions?.proxyBaseDomain?.trim() || null;
     this.workspace = new RealProjectWorkspace(workspaceDir);
     this.docker = new DockerDeployer(dockerOptions);
 
@@ -2013,6 +2016,7 @@ export class CompanySimulation {
           'GitHub Actions CI'
         );
       }
+      this.writeProxySpecFiles(project);
       return;
     }
 
@@ -2155,18 +2159,51 @@ export class CompanySimulation {
         'GitHub Actions CI'
       );
     }
+    this.writeProxySpecFiles(project);
+  }
+
+  private resolveProxyDomain(slug: string, customDomain?: string): string | null {
+    const cleanCustom = customDomain?.trim();
+    if (cleanCustom) return cleanCustom;
+    if (this.proxyBaseDomain) return `${slug}.${this.proxyBaseDomain}`;
+    return `${slug}.avc.local`;
+  }
+
+  private writeProxySpecFiles(
+    project: RealProjectState,
+    customDomain?: string,
+    hostPort = 3100
+  ): string {
+    const domain = this.resolveProxyDomain(project.slug, customDomain) ?? `${project.slug}.avc.local`;
+    const proxy = this.workspace.generateProxyConfigs(project.slug, domain, hostPort);
+    this.workspace.writeProjectFile(
+      project,
+      'deploy/Caddyfile',
+      proxy.caddyfile,
+      'devops',
+      'Caddy SSL Proxy'
+    );
+    this.workspace.writeProjectFile(
+      project,
+      'deploy/nginx.conf',
+      proxy.nginxConf,
+      'devops',
+      'Nginx SSL Proxy'
+    );
+    return domain;
   }
 
   public async deployProjectToDocker(
     slug: string,
-    preferredPort?: number
+    preferredPort?: number,
+    customDomain?: string
   ): Promise<RealProjectState | null> {
     const existingDeploy = this.inFlightDeploys.get(slug);
     if (existingDeploy) {
       return existingDeploy;
     }
 
-    const deployPromise = this.executeDockerDeploy(slug, preferredPort).finally(() => {
+    const deployPromise = this.executeDockerDeploy(slug, preferredPort, customDomain).finally(() => {
       this.inFlightDeploys.delete(slug);
     });
     this.inFlightDeploys.set(slug, deployPromise);
@@ -2175,12 +2212,14 @@ export class CompanySimulation {
 
   private async executeDockerDeploy(
     slug: string,
-    preferredPort?: number
+    preferredPort?: number,
+    customDomain?: string
   ): Promise<RealProjectState | null> {
     const project = this.projects.find((p) => p.slug === slug);
     if (!project) return null;
 
     this.ensureFullstackProjectFiles(project);
+    const proxyDomain = this.writeProxySpecFiles(project, customDomain, preferredPort ?? 3100);
     const projectDir = this.workspace.getProjectDir(project.slug);
     const syncedSha = await this.gitManager.syncMainWorkspace(
       projectDir,
@@ -2221,7 +2260,7 @@ export class CompanySimulation {
       project.slug,
       projectDir,
       preferredPort,
-      { branch: gitBranch, commitSha: gitCommitSha },
+      { branch: gitBranch, commitSha: gitCommitSha, proxyDomain },
       (stream, line) => {
         if (!this.disposed) {
           this.appendProjectBuildLog(project, 'docker_build', stream, line);
@@ -2229,6 +2268,9 @@ export class CompanySimulation {
       }
     );
     project.deployment = result;
+    if (result.status === 'running' && result.hostPort) {
+      this.writeProxySpecFiles(project, customDomain, result.hostPort);
+    }
     if (result.status === 'running') {
       project.stage = 'live';
       project.deployedAt = Date.now();
@@ -2805,6 +2847,90 @@ export class CompanySimulation {
       totalFormatted,
       markdown: lines.join('\n'),
     };
+  }
+
+  public createProjectCheckoutInvoice(
+    slug: string,
+    currencyOverride?: CurrencyCode,
+    provider: ProjectInvoiceRecord['provider'] = 'midtrans'
+  ): ProjectInvoiceRecord | null {
+    const project = this.projects.find((p) => p.slug === slug);
+    if (!project) return null;
+    const summary = this.buildProjectInvoiceMarkdown(slug, currencyOverride);
+    if (!summary) return null;
+
+    const id = `inv-${randomUUID().slice(0, 8)}`;
+    const record: ProjectInvoiceRecord = {
+      id,
+      projectSlug: project.slug,
+      projectTitle: project.title,
+      amountUsd: summary.totalBilledUsd,
+      currency: summary.currency,
+      status: 'unpaid',
+      provider,
+      paymentUrl: `/pay/${id}`,
+      createdAt: Date.now(),
+      paidAt: null,
+    };
+    this.db.insertProjectInvoice(record);
+    project.latestInvoice = record;
+    this.appendAgentLog(
+      'cfo',
+      'comms',
+      this.txt(
+        `Issued checkout invoice ${id} (${summary.totalFormatted}) for "${project.title}"`,
+        `Menerbitkan link pembayaran invoice ${id} (${summary.totalFormatted}) untuk "${project.title}"`
+      )
+    );
+    this.broadcast({ type: 'project_upsert', payload: project });
+    this.persist();
+    return record;
+  }
+
+  public getProjectInvoiceRecord(invoiceId: string): ProjectInvoiceRecord | null {
+    return this.db.getProjectInvoice(invoiceId);
+  }
+
+  public settleInvoicePayment(invoiceId: string): ProjectInvoiceRecord | null {
+    const existing = this.db.getProjectInvoice(invoiceId);
+    if (!existing) return null;
+    const wasPaid = existing.status === 'paid';
+    const settled = this.db.markInvoicePaid(invoiceId);
+    if (!settled) return null;
+
+    const project = this.projects.find((p) => p.slug === settled.projectSlug);
+    if (project) {
+      project.latestInvoice = settled;
+      this.broadcast({ type: 'project_upsert', payload: project });
+    }
+
+    if (!wasPaid) {
+      this.financials.cashBalanceUsd += settled.amountUsd;
+      this.financials.monthlyRevenueUsd += settled.amountUsd;
+      const amtFmt = formatMoneyValue(settled.amountUsd, this.config.currency);
+      this.postMessage(
+        'cfo',
+        'all',
+        'executive',
+        this.txt(
+          `PAYMENT RECEIVED (${settled.provider.toUpperCase()}): Invoice ${settled.id} for "${settled.projectTitle}" settled (+${amtFmt}). Cash & MRR updated.`,
+          `PEMBAYARAN DITERIMA (${settled.provider.toUpperCase()}): Invoice ${settled.id} untuk "${settled.projectTitle}" LUNAS (+${amtFmt}). Saldo kas & MRR diperbarui.`
+        )
+      );
+      this.appendAgentLog(
+        'cfo',
+        'comms',
+        this.txt(
+          `Settled invoice ${settled.id} (+${amtFmt}) via ${settled.provider}`,
+          `Pelunasan invoice ${settled.id} (+${amtFmt}) lewat ${settled.provider}`
+        )
+      );
+      this.db.appendAudit('billing', `Invoice ${settled.id} paid (+$${settled.amountUsd})`);
+      this.broadcast({ type: 'snapshot', payload: this.getSnapshot() });
+      this.persist();
+    }
+
+    return settled;
   }
 
   private appendProjectBuildLog(

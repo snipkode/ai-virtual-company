@@ -5,15 +5,17 @@ import { resolve } from 'node:path';
 import cors from 'cors';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { WebSocket, WebSocketServer } from 'ws';
-import type {
-  AuthStatusResponse,
-  CompanyStateSnapshot,
-  CurrencyCode,
-  LanguageCode,
-  LlmBrainMode,
-  PortalRole,
-  TaskPriority,
-  WsServerEvent,
+import {
+  formatMoneyValue,
+  type AuthStatusResponse,
+  type CompanyStateSnapshot,
+  type CurrencyCode,
+  type LanguageCode,
+  type LlmBrainMode,
+  type PortalRole,
+  type ProjectInvoiceRecord,
+  type TaskPriority,
+  type WsServerEvent,
 } from '../../shared/types.js';
 import { CompanyDatabase } from './database.js';
 import { HybridAiBrain } from './llmProvider.js';
@@ -38,6 +40,8 @@ export interface ServerOptions {
   boardAuthToken?: string;
   clientPortalToken?: string;
   clientAllowedSlugs?: string[];
+  proxyBaseDomain?: string;
+  billingWebhookSecret?: string;
 }
 
 export interface VirtualCompanyServer {
@@ -352,8 +356,13 @@ export function createVirtualCompanyServer(
       mcpUrl: options.mcpDockerUrl,
       mcpToken: options.mcpDockerToken,
       publicHost: options.dockerPublicHost,
+      proxyBaseDomain: options.proxyBaseDomain,
     }
   );
+  const webhookSecret =
+    options.billingWebhookSecret?.trim() ??
+    process.env.AVC_WEBHOOK_SECRET?.trim() ??
+    '';
 
   wss.on('connection', (socket, req) => {
     const parsedUrl = new URL(req.url ?? '/ws', 'http://localhost');
@@ -790,6 +799,133 @@ export function createVirtualCompanyServer(
     res.send(invoice.markdown);
   });
 
+  app.post(
+    '/api/projects/:slug/invoice/checkout',
+    writeLimiter,
+    requireReadAuth,
+    (req, res) => {
+      const slug = paramStr(req.params.slug);
+      const auth = (req as Request & { auth?: AuthStatusResponse }).auth!;
+      if (!canAccessProject(auth, slug)) {
+        res.status(403).json({ error: 'Forbidden: project outside client scope.' });
+        return;
+      }
+      if (!SAFE_SLUG_RE.test(slug)) {
+        res.status(400).json({ error: 'Invalid project slug.' });
+        return;
+      }
+      const { currency, provider } = (req.body ?? {}) as {
+        currency?: CurrencyCode;
+        provider?: ProjectInvoiceRecord['provider'];
+      };
+      const record = simulation.createProjectCheckoutInvoice(
+        slug,
+        currency === 'USD' ? 'USD' : currency === 'IDR' ? 'IDR' : undefined,
+        provider
+      );
+      if (!record) {
+        res.status(404).json({ error: 'Project not found.' });
+        return;
+      }
+      res.status(201).json(record);
+    }
+  );
+
+  app.get('/pay/:invoiceId', (req, res) => {
+    const invoiceId = paramStr(req.params.invoiceId);
+    if (!/^inv-[a-z0-9-]+$/i.test(invoiceId)) {
+      res.status(400).send('Invalid invoice ID.');
+      return;
+    }
+    const inv = simulation.getProjectInvoiceRecord(invoiceId);
+    if (!inv) {
+      res.status(404).send('Invoice not found.');
+      return;
+    }
+    const formatted = formatMoneyValue(inv.amountUsd, inv.currency);
+    const esc = (s: string) =>
+      s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.send(`<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Pay Invoice ${esc(inv.id)}</title>
+  <style>
+    body{margin:0;font-family:system-ui,sans-serif;background:#020617;color:#e2e8f0;display:flex;align-items:center;justify-content:center;min-height:100vh;padding:20px}
+    .card{max-width:440px;width:100%;background:#0f172a;border:1px solid #334155;border-radius:16px;padding:24px;box-shadow:0 20px 50px rgba(0,0,0,.5)}
+    .badge{display:inline-block;padding:4px 10px;border-radius:999px;font-size:11px;font-weight:700;text-transform:uppercase;background:${inv.status === 'paid' ? '#065f46' : '#78350f'};color:${inv.status === 'paid' ? '#6ee7b7' : '#fde68a'}}
+    .amt{font-size:28px;font-weight:800;margin:14px 0;color:#38bdf8}
+    button{width:100%;padding:12px;border:none;border-radius:10px;font-weight:700;cursor:pointer;background:#06b6d4;color:#020617;font-size:14px;margin-top:12px}
+    button:disabled{opacity:.5;cursor:not-allowed}
+  </style>
+</head>
+<body>
+  <div class="card">
+    <span class="badge" id="statusBadge">${esc(inv.status)}</span>
+    <h1 style="font-size:18px;margin:12px 0 4px;">${esc(inv.projectTitle)}</h1>
+    <p style="font-size:12px;color:#94a3b8;margin:0;">Invoice ${esc(inv.id)} · Gateway: ${esc(inv.provider.toUpperCase())}</p>
+    <div class="amt">${esc(formatted)}</div>
+    <button id="payBtn" ${inv.status === 'paid' ? 'disabled' : ''}>
+      ${inv.status === 'paid' ? 'Payment Completed' : 'Complete Payment Now'}
+    </button>
+    <p id="msg" style="font-size:12px;color:#34d399;margin-top:12px;"></p>
+  </div>
+  <script>
+    const btn = document.getElementById('payBtn');
+    const msg = document.getElementById('msg');
+    const badge = document.getElementById('statusBadge');
+    btn?.addEventListener('click', async () => {
+      btn.disabled = true;
+      const r = await fetch('/api/billing/webhook', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ invoiceId: '${esc(inv.id)}', status: 'paid' })
+      });
+      if (r.ok) {
+        badge.textContent = 'PAID';
+        btn.textContent = 'Payment Completed';
+        msg.textContent = 'Payment verified! AI Virtual Company cash & MRR credited.';
+      } else {
+        const j = await r.json().catch(() => ({}));
+        msg.style.color = '#fb7185';
+        msg.textContent = j.error || 'Webhook signature verification required.';
+        btn.disabled = false;
+      }
+    });
+  </script>
+</body>
+</html>`);
+  });
+
+  app.post('/api/billing/webhook', writeLimiter, (req, res) => {
+    const { invoiceId, status } = (req.body ?? {}) as {
+      invoiceId?: string;
+      status?: string;
+    };
+    if (webhookSecret) {
+      const provided = String(req.headers['x-avc-signature'] ?? '').trim();
+      const expected = createHmac('sha256', webhookSecret)
+        .update(`${invoiceId ?? ''}:${status ?? ''}`)
+        .digest('hex');
+      if (!provided || !safeEqual(provided, expected)) {
+        res.status(401).json({ error: 'Invalid webhook HMAC signature.' });
+        return;
+      }
+    }
+    if (!invoiceId?.trim() || status !== 'paid') {
+      res.status(400).json({ error: 'invoiceId and status="paid" required.' });
+      return;
+    }
+    const settled = simulation.settleInvoicePayment(invoiceId.trim());
+    if (!settled) {
+      res.status(404).json({ error: 'Invoice not found.' });
+      return;
+    }
+    res.json({ ok: true, invoice: settled });
+  });
+
   app.get('/api/docker/status', async (_req, res, next) => {
     try {
       const status = await simulation.docker.checkStatus();
@@ -843,8 +979,8 @@ export function createVirtualCompanyServer(
         res.status(400).json({ error: 'Invalid project slug.' });
         return;
       }
-      const { port } = (req.body ?? {}) as { port?: number };
-      const updated = await simulation.deployProjectToDocker(slug, port);
+      const { port, domain } = (req.body ?? {}) as { port?: number; domain?: string };
+      const updated = await simulation.deployProjectToDocker(slug, port, domain);
       if (!updated) {
         res.status(404).json({ error: 'Project not found.' });
         return;

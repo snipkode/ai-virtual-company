@@ -268,7 +268,7 @@ export class DockerDeployer {
     slug: string,
     projectDir: string,
     preferredPort?: number,
-    gitMeta?: { branch?: string | null; commitSha?: string | null },
+    gitMeta?: { branch?: string | null; commitSha?: string | null; proxyDomain?: string | null },
     onBuildLog?: (stream: 'stdout' | 'stderr', line: string) => void
   ): Promise<ProjectDeploymentInfo> {
     if (!SAFE_SLUG_RE.test(slug)) {
@@ -279,6 +279,10 @@ export class DockerDeployer {
     const imageTag = `avc-client-${slug.toLowerCase()}:latest`;
     const gitBranch = gitMeta?.branch ?? 'main';
     const gitCommitSha = gitMeta?.commitSha ?? null;
+    const rawDomain = gitMeta?.proxyDomain?.trim();
+    const cleanDomain =
+      rawDomain && /^[a-zA-Z0-9.-]{3,120}$/.test(rawDomain) ? rawDomain : null;
+    const domainUrl = cleanDomain ? `https://${cleanDomain}` : null;
 
     if (this.mcpUrl) {
       const hostPort = await this.findAvailablePort(preferredPort);
@@ -362,6 +366,17 @@ export class DockerDeployer {
         if (gitCommitSha) {
           runArgs.push('--label', `avc.git.commit=${gitCommitSha}`);
         }
+        if (cleanDomain) {
+          const router = slug.toLowerCase().replace(/[^a-z0-9]/g, '');
+          runArgs.push(
+            '--label',
+            'traefik.enable=true',
+            '--label',
+            `traefik.http.routers.${router}.rule=Host(\`${cleanDomain}\`)`,
+            '--label',
+            `traefik.http.services.${router}.loadbalancer.server.port=3000`
+          );
+        }
         runArgs.push('-p', `${port}:3000`, imageTag);
         onBuildLog?.('stdout', `$ docker run -d --name ${containerName} -p ${port}:3000 ${imageTag}`);
         await execFileAsync('docker', runArgs, { timeout: 15_000 });
@@ -390,6 +405,7 @@ export class DockerDeployer {
         imageTag,
         hostPort,
         liveUrl: `http://${this.publicHost}:${hostPort}`,
+        domainUrl,
         lastError: null,
         gitBranch,
         gitCommitSha,

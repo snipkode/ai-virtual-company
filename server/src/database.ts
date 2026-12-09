@@ -7,8 +7,10 @@ import type {
   ApprovalRequest,
   CompanyDirective,
   CompanyKpis,
+  CurrencyCode,
   FinancialSnapshot,
   LlmBrainMode,
+  ProjectInvoiceRecord,
   ProjectLeadRecord,
   RealProjectState,
   SimulationConfig,
@@ -76,6 +78,19 @@ export class CompanyDatabase {
         api_key TEXT NOT NULL,
         updated_at INTEGER NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS project_invoices (
+        id TEXT PRIMARY KEY,
+        project_slug TEXT NOT NULL,
+        project_title TEXT NOT NULL,
+        amount_usd REAL NOT NULL,
+        currency TEXT NOT NULL,
+        status TEXT NOT NULL,
+        provider TEXT NOT NULL,
+        payment_url TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        paid_at INTEGER
+      );
+      CREATE INDEX IF NOT EXISTS idx_invoices_slug ON project_invoices(project_slug);
     `);
   }
 
@@ -160,8 +175,49 @@ export class CompanyDatabase {
     return row ?? null;
   }
 
+  public insertProjectInvoice(record: ProjectInvoiceRecord): void {
+    const stmt = this.db.prepare(`
+      INSERT INTO project_invoices (
+        id, project_slug, project_title, amount_usd, currency, status, provider, payment_url, created_at, paid_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+    stmt.run(
+      record.id,
+      record.projectSlug,
+      record.projectTitle,
+      record.amountUsd,
+      record.currency,
+      record.status,
+      record.provider,
+      record.paymentUrl,
+      record.createdAt,
+      record.paidAt
+    );
+  }
+
+  public getProjectInvoice(invoiceId: string): ProjectInvoiceRecord | null {
+    const stmt = this.db.prepare(`
+      SELECT id, project_slug AS projectSlug, project_title AS projectTitle,
+             amount_usd AS amountUsd, currency, status, provider,
+             payment_url AS paymentUrl, created_at AS createdAt, paid_at AS paidAt
+      FROM project_invoices WHERE id = ?
+    `);
+    return (stmt.get(invoiceId) as ProjectInvoiceRecord | undefined) ?? null;
+  }
+
+  public markInvoicePaid(invoiceId: string): ProjectInvoiceRecord | null {
+    const existing = this.getProjectInvoice(invoiceId);
+    if (!existing) return null;
+    if (existing.status === 'paid') return existing;
+    const paidAt = Date.now();
+    this.db
+      .prepare('UPDATE project_invoices SET status = ?, paid_at = ? WHERE id = ?')
+      .run('paid', paidAt, invoiceId);
+    return { ...existing, status: 'paid', paidAt };
+  }
+
   public resetState(): void {
-    this.db.exec('DELETE FROM company_state; DELETE FROM event_audit; DELETE FROM project_leads;');
+    this.db.exec('DELETE FROM company_state; DELETE FROM event_audit; DELETE FROM project_leads; DELETE FROM project_invoices;');
   }
 
   public isReady(): boolean {
