@@ -7,7 +7,7 @@ import { CompanyDatabase } from '../src/database.js';
 import { HybridAiBrain } from '../src/llmProvider.js';
 import { CompanySimulation } from '../src/simulation.js';
 
-test('CompanySimulation starts clean with zero hardcoded tasks and executes Board Directives', async () => {
+test('CompanySimulation records directives and plans them for Agent Code (no autonomous tick)', async () => {
   const db = new CompanyDatabase(':memory:');
   const brain = new HybridAiBrain({ mode: 'offline_autopilot' });
   const tmpWorkspace = mkdtempSync(join(tmpdir(), 'avc-sim-'));
@@ -66,22 +66,16 @@ test('CompanySimulation starts clean with zero hardcoded tasks and executes Boar
     assert.ok(project.files.some((f) => f.filename === 'db/init.sql'));
     assert.ok(project.files.some((f) => f.filename === '.env.example'));
 
-    // Speed up and advance ticks until an approval gate appears or tasks complete
-    sim.updateControl({ speed: 4 });
-    for (let i = 0; i < 120; i++) {
-      sim.step(0.25);
-    }
+    // No autonomous simulation anymore: there is no tick loop to advance.
+    assert.equal((sim as unknown as { step?: unknown }).step, undefined);
 
-    const mid = sim.getSnapshot();
-    assert.ok(events.includes('tick'));
-    assert.ok(mid.config.tickCount >= 120);
-
-    // Check if any pending approval was generated and approve it
-    const pending = mid.approvals.find((a) => a.status === 'pending');
-    if (pending) {
-      const decided = sim.decideApproval(pending.id, 'approved', 'Test Board');
-      assert.equal(decided?.status, 'approved');
-    }
+    // The Brain Planner produces the text plan (offline fallback in this
+    // mode) and publishes it to the comms feed for Agent Code to execute.
+    const planned = await sim.planDirective(afterDirective.directives[0]!.id);
+    assert.ok(planned.analysis.includes('Build Customer Invoice Portal'));
+    assert.equal(planned.slug, project.slug);
+    const comms = sim.getMessagesPage({ limit: 10 });
+    assert.ok(comms.messages.some((m) => m.content.includes('Brain Planner')));
 
     // Test direct employee chat in offline autopilot mode, active currency, and real-time work logs
     const chatRes = await sim.chatWithAgent('ceo', 'What is our current status?');

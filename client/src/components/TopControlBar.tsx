@@ -7,13 +7,10 @@ import {
   Minimize2,
   PanelRightClose,
   PanelRightOpen,
-  Pause,
-  Play,
   Plus,
   RotateCcw,
   ShieldCheck,
   SlidersHorizontal,
-  Square,
   UserCheck,
 } from 'lucide-react';
 import { useState } from 'react';
@@ -55,7 +52,7 @@ interface TopControlBarProps {
   onLogout: () => void;
   onOpenDirectiveModal: () => void;
   onOpenLlmModal: () => void;
-  onOpenAgentModal?: () => void;
+
   onToggleSidebar: () => void;
   onHideTopBar: () => void;
   onToggleFullscreen: () => void;
@@ -88,7 +85,6 @@ export function TopControlBar({
   onLogout,
   onOpenDirectiveModal,
   onOpenLlmModal,
-  onOpenAgentModal,
   onToggleSidebar,
   onHideTopBar,
   onToggleFullscreen,
@@ -167,57 +163,6 @@ export function TopControlBar({
 
           {activeRole === 'board_admin' && (
             <>
-              {/* Unified Play/Pause + Speed Segmented Pill */}
-              <div className="flex items-center rounded-xl border border-white/10 bg-white/[0.05] p-0.5">
-            <button
-              onClick={() => onControl({ paused: !config.paused })}
-              className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium transition active:scale-95 cursor-pointer ${
-                config.paused
-                  ? 'bg-amber-500/25 text-amber-200'
-                  : 'text-slate-200 hover:bg-white/10'
-              }`}
-              title={config.paused ? t.resume : t.pause}
-            >
-              {config.paused ? (
-                <Play className="h-3 w-3" />
-              ) : (
-                <Pause className="h-3 w-3" />
-              )}
-              <span className="hidden lg:inline">
-                {config.paused ? t.resume : t.pause}
-              </span>
-            </button>
-            <div className="mx-0.5 h-3.5 w-px bg-white/10" />
-            {([1, 2, 4] as const).map((spd) => (
-              <button
-                key={spd}
-                onClick={() => onControl({ speed: spd })}
-                className={`hidden sm:block rounded-lg px-1.5 py-1 font-mono text-[10px] font-semibold transition active:scale-95 cursor-pointer ${
-                  config.speed === spd
-                    ? 'bg-cyan-400 text-slate-950 shadow-sm'
-                    : 'text-slate-400 hover:text-white'
-                }`}
-              >
-                {spd}x
-              </button>
-            ))}
-          </div>
-
-          <button
-            onClick={() => onControl({ halted: !config.halted })}
-            className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium transition active:scale-95 cursor-pointer ${
-              config.halted
-                ? 'border-rose-400/50 bg-rose-500/25 text-rose-100'
-                : 'border-white/10 bg-white/[0.05] text-slate-200 hover:bg-rose-500/15 hover:text-rose-200'
-            }`}
-            title={config.halted ? t.resumeWork : t.haltWork}
-          >
-            <Square className={`h-3 w-3 ${config.halted ? 'fill-current' : ''}`} />
-            <span className="hidden lg:inline">
-              {config.halted ? t.resumeWork : t.haltWork}
-            </span>
-          </button>
-
           {/* AI Brain Config Pill */}
           <button
             onClick={onOpenLlmModal}
@@ -232,7 +177,7 @@ export function TopControlBar({
                       ? 'border-cyan-400/40 bg-cyan-500/15 text-cyan-300'
                       : 'border-white/10 bg-white/[0.05] text-slate-300 hover:bg-white/10'
             }`}
-            title={`AI Brain: ${llmStatus.mode} (${llmStatus.model})`}
+            title={`Brain Planner: ${llmStatus.mode} (${llmStatus.model})`}
           >
             <Cpu className="h-3.5 w-3.5" />
             <span className="hidden lg:inline max-w-[140px] truncate">
@@ -241,24 +186,12 @@ export function TopControlBar({
                 : llmStatus.mode === 'claude_api'
                   ? `Claude · ${llmStatus.model}`
                   : llmStatus.mode === 'opencode_ai'
-                    ? `OpenCode · ${llmStatus.model}`
+                    ? `OpenCode Zen · ${llmStatus.model}`
                     : llmStatus.mode === 'live_llm'
                       ? t.liveLlm
                       : t.offlineRules}
             </span>
           </button>
-
-          {/* Agentic Codegen (spawns local OpenCode agent with MCP tools) */}
-          {onOpenAgentModal && (
-            <button
-              onClick={onOpenAgentModal}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-violet-400/40 bg-violet-500/15 px-2.5 py-1.5 text-[11px] font-medium text-violet-200 transition hover:bg-violet-500/25 active:scale-95 cursor-pointer"
-              title={t.agentModalTitle}
-            >
-              <Bot className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">{t.agentBtn}</span>
-            </button>
-          )}
 
           {/* Primary Action: Issue Directive */}
           <button

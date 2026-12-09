@@ -59,9 +59,6 @@ const BuildStreamModal = lazy(() =>
 const ProjectDetailModal = lazy(() =>
   import('./components/Modals').then((m) => ({ default: m.ProjectDetailModal }))
 );
-const AgentTaskPanel = lazy(() =>
-  import('./components/AgentTaskPanel').then((m) => ({ default: m.AgentTaskPanel }))
-);
 
 function mergeMessages(existing: AgentMessage[], incoming: AgentMessage[]): AgentMessage[] {
   const byId = new Map<string, AgentMessage>();
@@ -104,8 +101,7 @@ export function App() {
   } | null>(null);
   const [showDirectiveModal, setShowDirectiveModal] = useState(false);
   const [showLlmModal, setShowLlmModal] = useState(false);
-  const [showAgentModal, setShowAgentModal] = useState(false);
-  const [lastAgentTask, setLastAgentTask] = useState<AgentTaskSummary | null>(null);
+  const [agentTasksById, setAgentTasksById] = useState<Record<string, AgentTaskSummary>>({});
   const [topBarHidden, setTopBarHidden] = useState(false);
   const [sidebarHidden, setSidebarHidden] = useState(false);
   const [rpgTabNonce, setRpgTabNonce] = useState(0);
@@ -183,6 +179,15 @@ export function App() {
     if (res.ok) {
       const snap = (await res.json()) as CompanyStateSnapshot;
       setState(snap);
+      void fetch('/api/agent/tasks', { headers: authHeaders() })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data) => {
+          const list = (data as { tasks?: AgentTaskSummary[] } | null)?.tasks;
+          if (Array.isArray(list)) {
+            setAgentTasksById(Object.fromEntries(list.map((task) => [task.id, task])));
+          }
+        })
+        .catch(() => {});
     }
   }, [authHeaders]);
 
@@ -231,7 +236,7 @@ export function App() {
       socket.onmessage = (evt) => {
         const msg = JSON.parse(evt.data as string) as WsServerEvent;
         if (msg.type === 'agent_task_upsert') {
-          setLastAgentTask(msg.payload);
+          setAgentTasksById((prev) => ({ ...prev, [msg.payload.id]: msg.payload }));
         }
         setState((prev) => {
           if (msg.type === 'snapshot') {
@@ -756,7 +761,6 @@ export function App() {
           onLogout={handleLogout}
           onOpenDirectiveModal={() => setShowDirectiveModal(true)}
           onOpenLlmModal={() => setShowLlmModal(true)}
-          onOpenAgentModal={() => setShowAgentModal(true)}
           onToggleSidebar={() => setSidebarHidden((v) => !v)}
           onHideTopBar={() => setTopBarHidden(true)}
           onToggleFullscreen={() => void handleToggleFullscreen()}
@@ -857,6 +861,7 @@ export function App() {
             agents={state.agents}
             messages={state.messages}
             onLoadOlderMessages={loadOlderMessages}
+            agentTasks={Object.values(agentTasksById).sort((a, b) => b.startedAt - a.startedAt)}
             directives={state.directives}
             tasks={state.tasks}
             approvals={state.approvals}
@@ -920,16 +925,6 @@ export function App() {
             t={t}
             onClose={() => setShowLlmModal(false)}
             onSave={handleSaveLlm}
-          />
-        )}
-
-        {showAgentModal && (
-          <AgentTaskPanel
-            projects={state.projects ?? []}
-            authToken={authToken}
-            t={t}
-            lastAgentTask={lastAgentTask}
-            onClose={() => setShowAgentModal(false)}
           />
         )}
 

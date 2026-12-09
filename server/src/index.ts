@@ -78,7 +78,10 @@ const server = createVirtualCompanyServer({
     : undefined,
   proxyBaseDomain: process.env.AVC_PROXY_DOMAIN,
   billingWebhookSecret: process.env.AVC_WEBHOOK_SECRET,
-  agentRunnerEnabled: process.env.AGENT_RUNNER_ENABLED?.trim().toLowerCase() === 'true',
+  agentRunnerEnabled:
+    process.env.AGENT_RUNNER_ENABLED === undefined
+      ? undefined
+      : process.env.AGENT_RUNNER_ENABLED.trim().toLowerCase() !== 'false',
   agentBinary: process.env.OPENCODE_BIN?.trim() || undefined,
   agentWorkspaceRoot: process.env.AGENT_WORKSPACE_ROOT?.trim() || undefined,
   agentModel: process.env.AGENT_MODEL?.trim() || undefined,
@@ -98,7 +101,6 @@ server.httpServer.listen(PORT, () => {
   console.log(
     `[AI-VIRTUAL-COMPANY] Server listening on http://localhost:${PORT} (mode: ${status.mode}, model: ${status.model})`
   );
-  server.startLoop();
 });
 
 let shuttingDown = false;

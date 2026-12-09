@@ -13,10 +13,9 @@ export type { AgentTaskSummary } from '../../shared/types.js';
 // (opencode.json in parent dirs) exactly like an interactive OpenCode
 // session. Output lines are streamed to subscribers (SSE in app.ts).
 //
-// Safety posture: DISABLED unless explicitly enabled by the operator
-// (AGENT_RUNNER_ENABLED=true). Tasks run with the server process's
-// environment and user, so only enable on a host where running a local
-// coding agent is acceptable.
+// Safety posture: enabled by default (the Brain Planner plans, the code
+// agent executes). Set AGENT_RUNNER_ENABLED=false to disable. Tasks run with
+// the server process's environment and user.
 
 export type AgentTaskStatus = 'running' | 'done' | 'error' | 'cancelled';
 
@@ -34,6 +33,37 @@ export interface AgentRunnerOptions {
   maxConcurrent?: number;
   /** Called on task created/finished/cancelled (e.g. WS broadcast in app.ts). */
   onTaskUpdate?: (task: AgentTaskSummary) => void;
+}
+
+export interface CreateAgentTaskInput {
+  prompt?: unknown;
+  slug?: unknown;
+  model?: unknown;
+  agent?: unknown;
+  planAnalysis?: unknown;
+}
+
+function extractAgentLineText(
+  line: AgentLine,
+  partTexts: Map<string, string>
+): string | null {
+  if (line.data && typeof line.data === 'object') {
+    const data = line.data as {
+      part?: { id?: unknown; type?: unknown; text?: unknown };
+      text?: unknown;
+    };
+    if (
+      data.part?.type === 'text' &&
+      typeof data.part.text === 'string' &&
+      typeof data.part.id === 'string'
+    ) {
+      partTexts.set(data.part.id, data.part.text);
+      return null;
+    }
+    if (typeof data.text === 'string' && data.text.trim()) return data.text;
+    return null;
+  }
+  return line.text?.trim() ? line.text : null;
 }
 
 export interface AgentLine {
@@ -60,6 +90,8 @@ export class AgentTaskError extends Error {
 interface TaskRecord {
   id: string;
   prompt: string;
+  planAnalysis: string | null;
+  agent: string | null;
   slug: string | null;
   cwd: string;
   status: AgentTaskStatus;
@@ -97,7 +129,7 @@ export class AgentRunner {
   private readonly tasks = new Map<string, TaskRecord>();
 
   constructor(options: AgentRunnerOptions) {
-    this.enabled = options.enabled === true;
+    this.enabled = options.enabled ?? true;
     this.binary = options.binary?.trim() || process.env.OPENCODE_BIN?.trim() || 'opencode';
     this.workspaceRoot = resolve(options.workspaceRoot);
     this.timeoutMs =
@@ -154,12 +186,7 @@ export class AgentRunner {
     return task ? { task: this.summarize(task), lines: [...task.lines] } : null;
   }
 
-  createTask(input: {
-    prompt?: unknown;
-    slug?: unknown;
-    model?: unknown;
-    agent?: unknown;
-  }): AgentTaskSummary {
+  createTask(input: CreateAgentTaskInput): AgentTaskSummary {
     if (!this.enabled) {
       throw new AgentTaskError(
         503,
@@ -208,6 +235,11 @@ export class AgentRunner {
     const record: TaskRecord = {
       id,
       prompt,
+      planAnalysis:
+        typeof input.planAnalysis === 'string' && input.planAnalysis.trim()
+          ? input.planAnalysis.trim().slice(0, 6000)
+          : null,
+      agent: agent ?? null,
       slug,
       cwd: resolvedCwd,
       status: 'running',
@@ -284,6 +316,55 @@ export class AgentRunner {
     return this.summarize(record);
   }
 
+  // Run a task (e.g. the built-in OpenCode `plan` agent) and collect its
+  // textual output once it finishes. Used for the Brain Planner step.
+  public async runTaskAndCollect(
+    input: CreateAgentTaskInput,
+    options: { timeoutMs?: number } = {}
+  ): Promise<{ task: AgentTaskSummary; output: string }> {
+    const task = this.createTask(input);
+    const partTexts = new Map<string, string>();
+    const plainLines: string[] = [];
+    const collectLine = (line: AgentLine) => {
+      const text = extractAgentLineText(line, partTexts);
+      if (text) plainLines.push(text);
+    };
+    const buildOutput = () =>
+      partTexts.size > 0 ? [...partTexts.values()].join('\n') : plainLines.join('\n');
+    return await new Promise((resolve) => {
+      let settled = false;
+      let unsubscribe: (() => void) | null = null;
+      const finish = (finalTask: AgentTaskSummary) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        unsubscribe?.();
+        resolve({ task: finalTask, output: buildOutput().trim() });
+      };
+      const timer = setTimeout(
+        () => {
+          this.cancel(task.id);
+        },
+        Math.max(1000, Math.floor(options.timeoutMs ?? Math.min(this.timeoutMs, 180_000)))
+      );
+      timer.unref?.();
+      unsubscribe =
+        this.subscribe(task.id, (event) => {
+          if (event.type === 'snapshot') {
+            for (const line of event.lines) collectLine(line);
+            if (event.task.status !== 'running') finish(event.task);
+          } else if (event.type === 'line') {
+            collectLine(event.line);
+          } else if (event.type === 'status') {
+            finish(event.task);
+          }
+        }) ?? (() => {});
+      if (settled) unsubscribe();
+      const current = this.get(task.id);
+      if (current && current.status !== 'running') finish(current);
+    });
+  }
+
   cancel(id: string): AgentTaskSummary | null {
     const record = this.tasks.get(id);
     if (!record) return null;
@@ -335,6 +416,8 @@ export class AgentRunner {
       endedAt: record.endedAt,
       exitCode: record.exitCode,
       error: record.error,
+      planAnalysis: record.planAnalysis ?? undefined,
+      agent: record.agent ?? undefined,
       lineCount: record.lines.length,
     };
   }
@@ -360,7 +443,7 @@ export class AgentRunner {
   }
 
   private toLine(stream: 'stdout' | 'stderr', raw: string): AgentLine {
-    const text = raw.length > MAX_LINE_CHARS ? `${raw.slice(0, MAX_LINE_CHARS)}…` : raw;
+    let text = raw.length > MAX_LINE_CHARS ? `${raw.slice(0, MAX_LINE_CHARS)}…` : raw;
     let data: unknown;
     if (stream === 'stdout') {
       try {
@@ -369,12 +452,40 @@ export class AgentRunner {
         data = undefined;
       }
     }
+    // OpenCode --format json streams cumulative text-part snapshots; surface
+    // the readable text instead of the raw JSON envelope.
+    if (data && typeof data === 'object') {
+      const part = (data as { part?: { type?: unknown; text?: unknown } }).part;
+      if (part?.type === 'text' && typeof part.text === 'string' && part.text.trim()) {
+        text =
+          part.text.length > MAX_LINE_CHARS
+            ? `${part.text.slice(0, MAX_LINE_CHARS)}…`
+            : part.text;
+      }
+    }
     return data === undefined
       ? { stream, text, at: Date.now() }
       : { stream, text, data, at: Date.now() };
   }
 
   private pushLine(record: TaskRecord, line: AgentLine): void {
+    // Coalesce cumulative text-part snapshots (same part id): replace the
+    // previous snapshot instead of appending growing duplicates.
+    const part = (line.data as { part?: { id?: unknown; type?: unknown } } | undefined)?.part;
+    if (part?.type === 'text' && typeof part.id === 'string') {
+      for (let i = record.lines.length - 1; i >= 0; i--) {
+        const prev = record.lines[i]?.data as { part?: { id?: unknown } } | undefined;
+        if (prev?.part?.id === part.id) {
+          record.lines[i] = line;
+          record.emitter.emit('event', {
+            type: 'line',
+            taskId: record.id,
+            line,
+          } satisfies AgentTaskEvent);
+          return;
+        }
+      }
+    }
     record.lines.push(line);
     if (record.lines.length > MAX_STORED_LINES) {
       record.lines.splice(0, record.lines.length - MAX_STORED_LINES);

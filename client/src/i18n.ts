@@ -53,6 +53,11 @@ export interface UiTranslations {
   settingsBtn: string;
   loadOlderMessages: string;
   loadingOlderMessages: string;
+  taskViewAll: string;
+  agentExecutorLabel: string;
+  newAgentTaskBtn: string;
+  legacyTasksBtn: string;
+  directivesReadOnlyHint: string;
   liveLlm: string;
   offlineRules: string;
   resetTooltip: string;
@@ -305,8 +310,13 @@ export const TRANSLATIONS: Record<LanguageCode, UiTranslations> = {
     settingsBtn: 'Settings',
     loadOlderMessages: 'Load older messages',
     loadingOlderMessages: 'Loading older messages…',
+    taskViewAll: 'All',
+    agentExecutorLabel: 'Code Executor',
+    newAgentTaskBtn: 'New task',
+    legacyTasksBtn: 'Legacy simulation tasks',
+    directivesReadOnlyHint: 'Read-only · progress from Agent Code',
     liveLlm: 'Live LLM',
-    offlineRules: 'Offline Rules',
+    offlineRules: 'Brain Planner · Offline',
     resetTooltip: 'Reset Virtual Company State',
     loadingTelemetry: 'INITIALIZING CCTV SURVEILLANCE & AI WORKFORCE TELEMETRY...',
 
@@ -617,8 +627,13 @@ export const TRANSLATIONS: Record<LanguageCode, UiTranslations> = {
     settingsBtn: 'Pengaturan',
     loadOlderMessages: 'Muat pesan lebih lama',
     loadingOlderMessages: 'Memuat pesan lebih lama…',
+    taskViewAll: 'Semua',
+    agentExecutorLabel: 'Pelaksana Kode',
+    newAgentTaskBtn: 'Task baru',
+    legacyTasksBtn: 'Tugas simulasi lama',
+    directivesReadOnlyHint: 'Read-only · progres dari Agent Code',
     liveLlm: 'LLM Aktif',
-    offlineRules: 'Aturan Offline',
+    offlineRules: 'Brain Planner · Offline',
     resetTooltip: 'Reset Status Perusahaan Virtual',
     loadingTelemetry: 'MENYIAPKAN PENGAWASAN CCTV & TELEMETRI KARYAWAN AI...',
 

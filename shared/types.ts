@@ -481,6 +481,8 @@ export interface CompanyStateSnapshot {
 export interface AgentTaskSummary {
   id: string;
   prompt: string;
+  planAnalysis?: string;
+  agent?: string;
   slug: string | null;
   cwd: string;
   status: 'running' | 'done' | 'error' | 'cancelled';

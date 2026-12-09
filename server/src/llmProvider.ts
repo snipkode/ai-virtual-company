@@ -35,7 +35,6 @@ export const DEFAULT_OPENAI_MODEL = 'gpt-4o-mini';
 export class HybridAiBrain {
   private settings: LlmRuntimeSettings;
   private activeCalls = 0;
-  private codegenActive = false;
   private readonly maxConcurrentCalls = 2;
   private localQueue: Promise<void> = Promise.resolve();
   private localQueueDepth = 0;
@@ -484,9 +483,6 @@ export class HybridAiBrain {
     }
 
     if (!isInteractive) {
-      if (this.codegenActive) {
-        return null;
-      }
       if (isLocal && (this.activeCalls >= 1 || this.localQueueDepth >= 1)) {
         return null;
       }
@@ -579,40 +575,6 @@ export class HybridAiBrain {
     return executeRequest();
   }
 
-  public async generateDeliverable(
-    agent: AgentRuntimeState,
-    task: WorkTask,
-    kind: DeliverableArtifact['kind'],
-    language: LanguageCode = 'en',
-    currency: CurrencyCode = 'IDR'
-  ): Promise<{ title: string; content: string; tokens: number }> {
-    const langHint =
-      language === 'id'
-        ? 'Write prose explanations in natural Bahasa Indonesia (keep code identifiers in English/TypeScript).'
-        : 'Write in concise professional English.';
-    const currHint =
-      currency === 'IDR'
-        ? 'Express any monetary/financial values in Indonesian Rupiah (Rp, 1 USD = Rp 16.000).'
-        : 'Express any monetary/financial values in US Dollars (USD / $).';
-
-    const live = await this.callChatCompletion(
-      `You are ${agent.name}, ${agent.title} in an autonomous AI Virtual Company. ${langHint} ${currHint} Responsibilities: ${agent.responsibilities.join('; ')}. Produce a concise, concrete production-grade ${kind} artifact.`,
-      `Task: ${task.title}\nDomain: ${task.domain}\nDetails: ${task.description}`,
-      280,
-      false
-    );
-
-    if (live) {
-      return {
-        title: `${agent.title} ${kind.replace('_', ' ').toUpperCase()}: ${task.title}`,
-        content: live.text,
-        tokens: live.tokens,
-      };
-    }
-
-    return this.buildOfflineDeliverable(agent, task, kind, language, currency);
-  }
-
   public async generateAgentReply(
     agent: AgentRuntimeState,
     userMessage: string,
@@ -647,452 +609,53 @@ export class HybridAiBrain {
     };
   }
 
-  public async generatePeerDialogueTurn(
-    speaker: AgentRuntimeState,
-    listener: AgentRuntimeState,
-    topic: string,
-    previousUtterance: string | null,
-    companyContext: string,
-    language: LanguageCode = 'en',
-    currency: CurrencyCode = 'IDR'
-  ): Promise<{ reply: string; tokens: number; source: 'llm' | 'fallback' }> {
-    const langInstruction =
+  public async generateExecutionPlan(input: {
+    title: string;
+    description: string;
+    language?: LanguageCode;
+  }): Promise<{ plan: string; source: 'llm' | 'fallback' }> {
+    const language = input.language ?? 'en';
+    const system =
       language === 'id'
-        ? 'Speak naturally in Bahasa Indonesia as a colleague talking inside the office.'
-        : 'Speak concisely in natural English as a colleague collaborating inside the office.';
-    const currencyInstruction =
-      currency === 'IDR'
-        ? 'Express any financial/budget figures in Indonesian Rupiah (Rp).'
-        : 'Express any financial/budget figures in USD ($).';
-
-    const prompt = previousUtterance
-      ? `Colleague ${listener.name} (${listener.title}) just said to you: "${previousUtterance}"\nTopic context: ${topic}\nReply directly to ${listener.name}'s point in 1-2 concrete sentences (reference PR/code/test/Docker/metrics if relevant).`
-      : `You are initiating a quick, concrete 1-2 sentence work conversation with ${listener.name} (${listener.title}) about: ${topic}.\nSpeak directly to ${listener.name} with specific technical/business context.`;
-
+        ? 'Anda adalah arsitek solusi untuk perusahaan AI virtual. Hasilkan rencana eksekusi yang konkret untuk coding agent: langkah implementasi berurutan (file/modul yang disentuh, logika inti, pengujian), singkat dan dapat langsung dieksekusi. Gunakan Bahasa Indonesia.'
+        : 'You are a solutions architect for an AI virtual company. Produce a concrete execution plan for a coding agent: ordered implementation steps (files/modules to touch, core logic, tests), concise and directly executable.';
     const live = await this.callChatCompletion(
-      `You are ${speaker.name}, ${speaker.title} (${speaker.department}) inside an autonomous AI Virtual Company. ${langInstruction} ${currencyInstruction} Keep it concise (1-2 sentences, natural teammate dialogue, no markdown bullet lists). Responsibilities: ${speaker.responsibilities.join('; ')}. Company snapshot: ${companyContext}`,
-      prompt,
-      140,
-      false
+      system,
+      `Board directive title: ${input.title}\nDirective description: ${input.description}`,
+      700,
+      true
     );
-
-    if (live) {
-      return { reply: live.text, tokens: live.tokens, source: 'llm' };
+    if (live?.text?.trim()) {
+      return { plan: live.text.trim(), source: 'llm' };
     }
-
     return {
-      reply: this.buildOfflinePeerTurn(
-        speaker,
-        listener,
-        topic,
-        previousUtterance,
-        companyContext,
-        language
-      ),
-      tokens: 72,
+      plan: this.buildOfflineExecutionPlan(input.title, input.description, language),
       source: 'fallback',
     };
   }
 
-  public async generateProjectCopy(
+  private buildOfflineExecutionPlan(
     title: string,
     description: string,
-    language: LanguageCode = 'en'
-  ): Promise<{
-    headline: string;
-    subheadline: string;
-    cta: string;
-    features: Array<{ title: string; detail: string }>;
-  }> {
-    const langHint =
-      language === 'id'
-        ? 'Write all JSON string values in natural Bahasa Indonesia.'
-        : 'Write all JSON string values in crisp English.';
-
-    const live = await this.callChatCompletion(
-      `You are AI CMO & UI/UX Copywriter. ${langHint} Return ONLY valid JSON with keys: headline (string), subheadline (string), cta (string), features (array of 3 objects with title and detail).`,
-      `Project Title: ${title}\nObjectives: ${description}`,
-      360,
-      true
-    );
-
-    if (live) {
-      try {
-        const jsonMatch = live.text.match(/\{[\s\S]*\}/);
-        if (jsonMatch) {
-          const parsed = JSON.parse(jsonMatch[0]) as {
-            headline?: string;
-            subheadline?: string;
-            cta?: string;
-            features?: Array<{ title?: string; detail?: string }>;
-          };
-          if (
-            parsed.headline &&
-            parsed.subheadline &&
-            Array.isArray(parsed.features) &&
-            parsed.features.length >= 3
-          ) {
-            return {
-              headline: parsed.headline,
-              subheadline: parsed.subheadline,
-              cta: parsed.cta || (language === 'id' ? 'Mulai Sekarang' : 'Get Started'),
-              features: parsed.features.slice(0, 3).map((f, idx) => ({
-                title: f.title || `Module ${idx + 1}`,
-                detail: f.detail || description.slice(0, 90),
-              })),
-            };
-          }
-        }
-      } catch {
-        // Fall through to deterministic structured copy below
-      }
-    }
-
-    if (language === 'id') {
-      return {
-        headline: `${title} — Solusi Digital Terintegrasi`,
-        subheadline: description,
-        cta: 'Daftar Akses Awal',
-        features: [
-          {
-            title: 'Arsitektur Siap Produksi',
-            detail: `Dirancang oleh AI Software Architect & Backend Developer khusus untuk "${title}".`,
-          },
-          {
-            title: 'Terverifikasi QA & Keamanan',
-            detail: 'Lolos code review otomatis, regression test, dan audit keamanan siber.',
-          },
-          {
-            title: 'Analitik & Prospek Real-Time',
-            detail: 'Terhubung langsung ke dashboard CFO, CMO, dan KPI perusahaan secara live.',
-          },
-        ],
-      };
-    }
-
-    return {
-      headline: `${title} — Built Autonomously`,
-      subheadline: description,
-      cta: 'Get Early Access',
-      features: [
-        {
-          title: 'Production Architecture',
-          detail: `Engineered by AI Software Architect & Fullstack specialists for "${title}".`,
-        },
-        {
-          title: 'QA & Security Cleared',
-          detail: 'Automated code review, DOM verification, and static security scanning on every build.',
-        },
-        {
-          title: 'Real-Time Lead & KPI Telemetry',
-          detail: 'Connected directly to the company backend CRM, CFO revenue tracker, and BI pulse.',
-        },
-      ],
-    };
-  }
-
-  public async generateFullProjectBundle(
-    slug: string,
-    title: string,
-    description: string,
-    language: LanguageCode = 'en'
-  ): Promise<{
-    source: 'claude_api' | 'ollama_q4' | 'opencode_ai' | 'live_llm';
-    techStack: 'nodejs' | 'python';
-    files: Record<string, string>;
-  } | null> {
-    if (this.settings.mode === 'offline_autopilot') return null;
-
-    const isLocal = this.isLocalUrl(this.settings.baseUrl);
-    const uiLang = language === 'id' ? 'Bahasa Indonesia' : 'English';
-    const isLocalOllama = this.settings.mode === 'ollama_q4';
-    const preferPython = /\b(python|fastapi|flask|chatbot|llm|ml|ai|nlp|bot|data)\b/i.test(
-      `${title} ${description}`
-    );
-    const stackGuidance = preferPython
-      ? `Use Python 3.12 stdlib (http.server, json, sqlite3, urllib) so it runs in python:3.12-alpine container with ZERO pip install needed. Emit the UI files FIRST, then backend. Required files:
-- index.html, styles.css, app.js (complete interactive UI; never omit these)
-- Dockerfile (FROM python:3.12-alpine, WORKDIR /app, COPY . ., EXPOSE 3000, CMD ["python", "src/server.py"])
-- src/server.py (HTTP server on PORT env default 3000, serving GET / -> index.html, /styles.css, /app.js, GET /api/health, plus domain APIs)
-- tests/test_app.py (unittest.TestCase testing domain logic & health)`
-      : isLocal
-        ? `The verified Node.js 22 backend API, tests, and Docker Compose stack are attached automatically by the platform.
-Focus 100% on crafting a unique, rich, responsive frontend UI in EXACTLY these 3 files (emit them in order):
-- index.html (complete semantic HTML5 document with <meta name="viewport" ...> and unique brand <title>)
-- styles.css (polished domain-tailored visual palette, typography, cards, and responsive layout)
-- app.js (interactive vanilla JS behavior; never omit index.html, styles.css, or app.js)
-Do NOT output backend, test, or Docker files.`
-        : `Use Node.js 22 ESM stdlib (node:http, node:fs, node:path) or Python 3.12 stdlib. Emit the UI files FIRST, then backend. Required files:
-- index.html, styles.css, app.js (complete interactive UI; never omit these)
-- Dockerfile
-- src/server.mjs (exporting createProductServer() serving GET /api/health + domain APIs + static files)
-- tests/app.test.mjs (node:test + node:assert/strict)`;
-
-    const systemPrompt = `You are an autonomous Senior Fullstack Engineering team building a REAL, bespoke, containerized application for the Directive.
-Build 100% around the requested business topic and domain (e.g. if a Landing Page for an Herbal Store is requested, design an authentic botanical/herbal showcase with unique products, benefits, interactive consultation/order UI, and domain copy — NEVER emit generic SaaS/AI boilerplate).
-${stackGuidance}
-Safety rules: in app.js use textContent/createElement (NEVER innerHTML =, NEVER eval()).
-Write UI text in ${uiLang}.
-Output every file completely using this delimiter format (no extra commentary outside file blocks). Always finish each block with ===END_FILE===:
-===FILE: index.html===
-...content...
-===END_FILE===`;
-
-    const userPrompt = `Directive Title: ${title}
-Directive Details: ${description}
-Project Slug: ${slug}
-Generate all required project files using ===FILE: <path>=== ... ===END_FILE=== blocks.`;
-
-    this.codegenActive = true;
-    let live: { text: string; tokens: number } | null = null;
-    try {
-      live = await this.callChatCompletion(
-        systemPrompt,
-        userPrompt,
-        isLocal && !preferPython ? 3600 : 7000,
-        true
-      );
-    } finally {
-      this.codegenActive = false;
-    }
-    if (!live) return null;
-
-    const files = this.parseDelimitedFiles(live.text);
-    const htmlContent = files['index.html'] ?? '';
-    const hasHtml =
-      htmlContent.length > 120 && /(<html|<!doctype)/i.test(htmlContent);
-
-    if (!hasHtml) {
-      const summary = Object.entries(files)
-        .map(([name, body]) => `${name}:${body.length}`)
-        .join(', ');
-      console.warn(
-        `[codegen] LLM bundle failed validation (html=${hasHtml}); files=[${summary || 'none'}]; rawChars=${live.text.length}`
-      );
-      return null;
-    }
-
-    const techStack: 'nodejs' | 'python' =
-      files['src/server.py'] || files['Dockerfile']?.includes('python:')
-        ? 'python'
-        : preferPython && !isLocalOllama
-          ? 'python'
-          : 'nodejs';
-
-    return {
-      source: this.settings.mode,
-      techStack,
-      files,
-    };
-  }
-
-  private buildProjectContextBundle(
-    currentFiles: Record<string, string>,
-    targetFilename?: string,
-    maxFiles = 16,
-    maxTotalChars = 36000,
-    maxPerFileChars = 8000
-  ): { fileTree: string; fileBundleText: string } {
-    const allNames = Object.keys(currentFiles);
-    const fileTree = allNames
-      .map((name) => `- ${name} (${currentFiles[name].length} chars)`)
-      .join('\n');
-
-    const priorityRank = (name: string): number => {
-      if (targetFilename && name === targetFilename) return 0;
-      if (name === 'index.html' || name === 'app.js' || name === 'styles.css') return 1;
-      if (name.startsWith('src/')) return 2;
-      if (name.startsWith('tests/') || name === 'schema.sql' || name === 'db/init.sql') return 3;
-      if (name === 'package.json' || name === '01-product-spec.md' || name === '02-marketing-copy.json') return 4;
-      return 5;
-    };
-
-    const orderedNames = [...allNames]
-      .sort((a, b) => priorityRank(a) - priorityRank(b))
-      .slice(0, maxFiles);
-
-    const blocks: string[] = [];
-    let usedChars = 0;
-    for (const name of orderedNames) {
-      const remaining = maxTotalChars - usedChars;
-      if (remaining < 400) break;
-      const body = currentFiles[name];
-      const cap = Math.min(maxPerFileChars, remaining);
-      const snippet =
-        body.length > cap
-          ? `${body.slice(0, cap)}\n/* ...[truncated ${body.length - cap} chars]... */`
-          : body;
-      blocks.push(`===FILE: ${name}===\n${snippet}\n===END_FILE===`);
-      usedChars += snippet.length;
-    }
-
-    return {
-      fileTree: fileTree || '(none)',
-      fileBundleText: blocks.join('\n\n'),
-    };
-  }
-
-  public async repairFailedProjectFiles(
-    slug: string,
-    title: string,
-    techStack: 'nodejs' | 'python',
-    currentFiles: Record<string, string>,
-    diagnostics: string
-  ): Promise<Record<string, string> | null> {
-    if (this.settings.mode === 'offline_autopilot') return null;
-
-    const { fileTree, fileBundleText } = this.buildProjectContextBundle(
-      currentFiles,
-      undefined,
-      12,
-      28000,
-      6000
-    );
-
-    const systemPrompt = `You are a Principal Debugging Engineer fixing a broken ${techStack} project so ALL syntax checks, automated tests, and static security rules pass.
-Return ONLY fixed files using strict delimiters:
-===FILE: <path>===
-<complete file content>
-===END_FILE===
-Rules: in app.js NEVER use innerHTML = or eval(); use textContent/createElement cleanly. Serve GET /api/health with HTTP 200 JSON.`;
-
-    const userPrompt = `Project: ${title} (${slug})
-Stack: ${techStack}
-Verification Diagnostics That Failed:
-${diagnostics.slice(0, 2200)}
-
-Project File Tree:
-${fileTree}
-
-Current Project Files:
-${fileBundleText}
-
-Return corrected complete files using ===FILE: <path>=== ... ===END_FILE=== blocks.`;
-
-    const live = await this.callChatCompletion(systemPrompt, userPrompt, 6000, true);
-    if (!live) return null;
-
-    const repaired = this.parseDelimitedFiles(live.text);
-    return Object.keys(repaired).length > 0 ? repaired : null;
-  }
-
-  public async reviseProjectFiles(
-    slug: string,
-    title: string,
-    techStack: 'nodejs' | 'python',
-    currentFiles: Record<string, string>,
-    instructions: string,
-    targetFilename?: string,
-    language: LanguageCode = 'en'
-  ): Promise<{
-    source: 'claude_api' | 'ollama_q4' | 'opencode_ai' | 'live_llm';
-    files: Record<string, string>;
-  } | null> {
-    if (this.settings.mode === 'offline_autopilot') return null;
-
-    const uiLang = language === 'id' ? 'Bahasa Indonesia' : 'English';
-    const { fileTree, fileBundleText } = this.buildProjectContextBundle(
-      currentFiles,
-      targetFilename,
-      16,
-      36000,
-      8000
-    );
-
-    const systemPrompt = `You are an autonomous Senior Fullstack Engineering team continuing development (revision) on an existing ${techStack} project.
-Apply the Board's revision request cleanly while keeping ALL syntax checks, automated tests, and security rules passing.
-Important: output ONLY the modified or added file(s)${targetFilename ? ` (focus on ${targetFilename})` : ''} — NEVER repeat unchanged files.
-Safety rules: in app.js NEVER use innerHTML =, eval(), or new Function; use textContent/createElement.
-Write UI copy in ${uiLang}.
-Return ONLY the modified/added complete files using strict delimiters:
-===FILE: <path>===
-<complete file content>
-===END_FILE===`;
-
-    const userPrompt = `Project: ${title} (${slug})
-Stack: ${techStack}
-${targetFilename ? `Primary Focus File: ${targetFilename}\n` : ''}Revision Instructions:
-${instructions}
-
-Project File Tree:
-${fileTree}
-
-Current Project Files:
-${fileBundleText}
-
-Return updated complete files using ===FILE: <path>=== ... ===END_FILE=== blocks.`;
-
-    const live = await this.callChatCompletion(systemPrompt, userPrompt, 7000, true);
-    if (!live) return null;
-
-    const revised = this.parseDelimitedFiles(live.text);
-    return Object.keys(revised).length > 0
-      ? { source: this.settings.mode, files: revised }
-      : null;
-  }
-
-  private parseDelimitedFiles(rawText: string): Record<string, string> {
-    const out: Record<string, string> = {};
-    const regex = /===FILE:\s*([^\n=]+?)===\s*\r?\n([\s\S]*?)===END_FILE===/g;
-    let match: RegExpExecArray | null;
-    while ((match = regex.exec(rawText)) !== null) {
-      const relPath = match[1]
-        .trim()
-        .replace(/\\/g, '/')
-        .split('/')
-        .filter((s) => s && s !== '.' && s !== '..')
-        .join('/');
-      if (!relPath) continue;
-      let content = match[2].trim();
-      // Strip accidental markdown code fences inside file block
-      content = content
-        .replace(/^```[a-zA-Z0-9_-]*\r?\n/, '')
-        .replace(/\r?\n```$/, '');
-      out[relPath] = content;
-    }
-    return out;
-  }
-
-  private buildOfflineDeliverable(
-    agent: AgentRuntimeState,
-    task: WorkTask,
-    kind: DeliverableArtifact['kind'],
-    language: LanguageCode = 'en',
-    currency: CurrencyCode = 'IDR'
-  ): { title: string; content: string; tokens: number } {
-    const slug = task.title.toLowerCase().replace(/[^a-z0-9]+/g, '_').slice(0, 28);
-    const formattedCost = formatMoneyValue(task.estimatedCostUsd, currency);
-
-    const templates: Record<DeliverableArtifact['kind'], string> =
-      language === 'id'
-        ? {
-            plan: `## Blueprint Arsitektur & Eksekusi\n- **Penanggung Jawab**: ${agent.name} (${agent.title})\n- **Cakupan**: ${task.title}\n- **Antarmuka**: Kontrak REST + WebSocket bertipe ketat dengan idempotency key\n- **Target SLO**: p95 < 120ms, nol mutasi state tanpa validasi`,
-            code: `// Dibuat oleh ${agent.name} (${agent.title})\nexport async function execute_${slug}(payload: Record<string, unknown>) {\n  const startedAt = Date.now();\n  if (!payload || typeof payload !== 'object') throw new Error('Payload tidak valid');\n  return { ok: true, module: '${task.domain}', elapsedMs: Date.now() - startedAt };\n}`,
-            review: `## Persetujuan Review Kode (${agent.name})\n- Memeriksa kompleksitas kode, error boundary, dan tipe TypeScript strict.\n- Tidak ada duplikasi logika.\n- **Keputusan**: DISETUJUI untuk tahap QA & Keamanan.`,
-            qa_report: `## Verifikasi QA Otomatis (${agent.name})\n- Asersi unit & integrasi: **18/18 LULUS**\n- Suite regresi (${task.domain}): **0 gagal**\n- Skenario diuji: payload kosong, pembaruan konkuren, pemulihan timeout.`,
-            security_audit: `## Audit Keamanan & Kepatuhan (${agent.name})\n- Validasi input & kontrol akses RBAC terverifikasi.\n- Pemindaian kebocoran rahasia: **BERSIH** | Kerentanan kritis: **0**\n- **Izin**: Layak masuk gate deployment produksi.`,
-            compliance_audit: `## Laporan Audit Kepatuhan & Privasi (${agent.name})\n- **Regulasi**: UU PDP / GDPR & kontrol akses ISO 27001.\n- **Kebijakan & Lisensi**: Privasi data, retensi log audit, dan lisensi dependensi terverifikasi.\n- **Status Kepatuhan**: PATUH & disetujui untuk rilis produksi.`,
-            campaign: `## Ringkasan Kampanye & Pertumbuhan (${agent.name})\n- **Kanal**: SEO Teknis + Konten LinkedIn + Funnel Demo Produk\n- **Target KPI**: +24% prospek berkualitas, payback CAC < 3,2 bulan.`,
-            financial_report: `## Catatan Keuangan & Unit Ekonomi (${agent.name})\n- **Estimasi Biaya Compute**: ${formattedCost}\n- **Proyeksi ROI**: 3,8x dalam 2 kuartal\n- **Kepatuhan Anggaran**: Sesuai alokasi kuartalan departemen.`,
-            hr_eval: `## Evaluasi Kinerja Tim (${agent.name})\n- Meninjau kecepatan penyelesaian tugas, rasio lolos QA, dan keseimbangan energi tim.\n- Efisiensi kerja terjaga dengan penjadwalan istirahat otomatis.`,
-          }
-        : {
-            plan: `## Architecture & Execution Blueprint\n- **Owner**: ${agent.name} (${agent.title})\n- **Scope**: ${task.title}\n- **Interfaces**: Typed REST + WebSocket event contract with idempotency keys\n- **SLO Target**: p95 < 120ms, zero unguarded state mutations`,
-            code: `// Generated by ${agent.name} (${agent.title})\nexport async function execute_${slug}(payload: Record<string, unknown>) {\n  const startedAt = Date.now();\n  if (!payload || typeof payload !== 'object') throw new Error('Invalid payload');\n  return { ok: true, module: '${task.domain}', elapsedMs: Date.now() - startedAt };\n}`,
-            review: `## Code Review Sign-off (${agent.name})\n- Checked cyclomatic complexity, error boundaries, and strict TypeScript types.\n- Verified zero duplicated helper paths and clean early returns.\n- **Verdict**: APPROVED for QA & Security gate.`,
-            qa_report: `## Automated QA Verification (${agent.name})\n- Unit & integration assertions: **18/18 PASSED**\n- Regression suite (${task.domain}): **0 failures**\n- Edge cases tested: empty payload, concurrent updates, timeout recovery.`,
-            security_audit: `## Security & Compliance Audit (${agent.name})\n- Input validation & RBAC scope verified.\n- Secret leakage scan: **CLEAN** | Dependency advisory check: **0 critical**.\n- **Clearance**: Cleared for production deployment gate.`,
-            compliance_audit: `## Regulatory & Privacy Compliance Audit (${agent.name})\n- **Frameworks**: GDPR / PDP Law & ISO 27001 access controls.\n- **Policy & Licensing**: Privacy notices, audit trail retention, and OSS licenses verified.\n- **Compliance Verdict**: COMPLIANT & cleared for production release.`,
-            campaign: `## Growth & Campaign Brief (${agent.name})\n- **Channel Mix**: Technical SEO + LinkedIn Thought Leadership + Product Demo Funnel\n- **Target KPI**: +24% qualified pipeline leads, CAC payback < 3.2 months.`,
-            financial_report: `## Financial & Unit Economics Note (${agent.name})\n- **Task Compute Cost**: ${formattedCost}\n- **Projected ROI**: 3.8x over 2 quarters\n- **Budget Compliance**: Within quarterly department allocation.`,
-            hr_eval: `## Workforce Performance Snapshot (${agent.name})\n- Evaluated delivery velocity, quality gate pass rate, and energy balance.\n- Team efficiency remains healthy with automated break scheduling active.`,
-          };
-
-    return {
-      title: `${agent.title} · ${kind.replace('_', ' ').toUpperCase()}`,
-      content: templates[kind],
-      tokens: 140 + Math.floor(Math.random() * 80),
-    };
+    language: LanguageCode
+  ): string {
+    return language === 'id'
+      ? [
+          `Rencana eksekusi untuk "${title}":`,
+          `1. Pahami kebutuhan: ${description}`,
+          '2. Siapkan struktur project di workspace yang ditentukan (entrypoint, modul inti, dependensi minimal).',
+          '3. Implementasikan fitur inti sesuai deskripsi, dengan pemisahan modul yang jelas.',
+          '4. Tambahkan test yang relevan dan pastikan project ter-build tanpa error.',
+          '5. Dokumentasikan cara menjalankan di README singkat bila relevan.',
+        ].join('\n')
+      : [
+          `Execution plan for "${title}":`,
+          `1. Clarify the requirement: ${description}`,
+          '2. Scaffold the project structure in the designated workspace (entrypoint, core modules, minimal dependencies).',
+          '3. Implement the core feature per the description with clear module boundaries.',
+          '4. Add relevant tests and ensure the project builds cleanly.',
+          '5. Document how to run it in a short README if relevant.',
+        ].join('\n');
   }
 
   private buildOfflineReply(
@@ -1131,24 +694,4 @@ Return updated complete files using ===FILE: <path>=== ... ===END_FILE=== blocks
     return `Understood — ${agent.name} (${agent.title}) here. I'm ${statusDesc}. I'll factor your note ("${userMessage.slice(0, 70)}") directly into our ${agent.department} workflow and coordinate with ${agent.reportsTo ? agent.reportsTo.toUpperCase() : 'the C-Suite'}.`;
   }
 
-  private buildOfflinePeerTurn(
-    speaker: AgentRuntimeState,
-    listener: AgentRuntimeState,
-    topic: string,
-    previousUtterance: string | null,
-    companyContext: string,
-    language: LanguageCode = 'en'
-  ): string {
-    const firstName = listener.name.split(' ')[0];
-    if (language === 'id') {
-      if (!previousUtterance) {
-        return `${firstName}, terkait ${topic} — saya sedang ${speaker.statusNote}. Bagaimana pengecekan dari sisi ${listener.title}? (${companyContext})`;
-      }
-      return `Siap, poin soal "${previousUtterance.slice(0, 55)}" saya tangkap. Saya langsung sinkronkan branch/tugas saya supaya alur kerja ke ${speaker.department} dan Docker tetap aman.`;
-    }
-    if (!previousUtterance) {
-      return `${firstName}, quick sync on ${topic} — I'm currently handling "${speaker.statusNote}". How does it look from ${listener.title}'s side? (${companyContext})`;
-    }
-    return `Got it — noted on "${previousUtterance.slice(0, 55)}". I'll align my ${speaker.department} deliverables and local repo/Docker checks right away.`;
-  }
 }

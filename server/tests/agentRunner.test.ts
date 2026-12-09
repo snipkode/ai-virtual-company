@@ -35,9 +35,11 @@ function throwsStatus(fn: () => unknown, status: number): void {
   assert.throws(fn, (err: unknown) => err instanceof AgentTaskError && err.status === status);
 }
 
-test('agent runner is disabled unless explicitly enabled', () => {
+test('agent runner is enabled by default and disabled only when explicitly off', () => {
   const root = mkdtempSync(join(tmpdir(), 'avc-agent-'));
   try {
+    const defaultRunner = new AgentRunner({ binary: '/bin/echo', workspaceRoot: root });
+    assert.equal(defaultRunner.enabled, true);
     const runner = new AgentRunner({ enabled: false, binary: '/bin/echo', workspaceRoot: root });
     assert.equal(runner.enabled, false);
     throwsStatus(() => runner.createTask({ prompt: 'hello' }), 503);
@@ -76,7 +78,13 @@ test('agent runner spawns the binary, streams lines and completes', async () => 
       workspaceRoot: root,
       onTaskUpdate: (task) => updates.push({ status: task.status }),
     });
-    const task = runner.createTask({ prompt: 'build a demo', slug: 'demo' });
+    const task = runner.createTask({
+      prompt: 'build a demo',
+      slug: 'demo',
+      planAnalysis: 'PLAN-XYZ: scaffold then implement',
+    });
+    assert.equal(task.planAnalysis, 'PLAN-XYZ: scaffold then implement');
+    assert.equal(task.agent, undefined);
     assert.equal(task.status, 'running');
     assert.ok(existsSync(join(root, 'demo')), 'slug workspace dir created');
 
@@ -101,6 +109,36 @@ test('agent runner spawns the binary, streams lines and completes', async () => 
     assert.ok(events.some((e) => e.type === 'snapshot'));
     assert.equal(updates[0]?.status, 'running');
     assert.equal(updates[updates.length - 1]?.status, 'done');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('agent runner coalesces streaming text parts and extracts readable text', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'avc-agent-'));
+  try {
+    const fake = makeFakeAgent(
+      root,
+      'stream-agent',
+      [
+        'echo \'{"type":"message.part.updated","part":{"id":"p1","type":"text","text":"Hello "}}\'',
+        'echo \'{"type":"message.part.updated","part":{"id":"p1","type":"text","text":"Hello world"}}\'',
+        'echo \'{"type":"message.part.updated","part":{"id":"p2","type":"text","text":"Second part"}}\'',
+      ].join('\n')
+    );
+    const runner = new AgentRunner({ enabled: true, binary: fake, workspaceRoot: root });
+    const run = await runner.runTaskAndCollect({ prompt: 'stream please', slug: 'demo' });
+    assert.equal(run.task.status, 'done');
+    assert.ok(run.output.includes('Hello world'), `output: ${run.output}`);
+    assert.ok(run.output.includes('Second part'));
+    assert.ok(!run.output.includes('message.part.updated'), 'no raw JSON envelopes in output');
+    const detail = runner.getDetail(run.task.id);
+    const p1Lines = (detail?.lines ?? []).filter(
+      (l) =>
+        (l.data as { part?: { id?: string } } | undefined)?.part?.id === 'p1'
+    );
+    assert.equal(p1Lines.length, 1);
+    assert.equal(p1Lines[0]?.text, 'Hello world');
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

@@ -1,5 +1,6 @@
 import {
   BarChart3,
+  Bot,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
@@ -12,6 +13,7 @@ import {
   GitBranch,
   GitPullRequest,
   Layers,
+  Lock,
   Maximize2,
   MessageSquare,
   Plus,
@@ -23,12 +25,14 @@ import {
   Trash2,
   Users,
   Workflow,
+  X,
   XCircle,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type {
   AgentMessage,
   AgentRuntimeState,
+  AgentTaskSummary,
   ApprovalRequest,
   CompanyDirective,
   CompanyKpis,
@@ -51,6 +55,40 @@ import { VoiceMicButton } from './VoiceMicButton';
 
 type SidebarTab = 'comms' | 'workflows' | 'approvals' | 'org' | 'sdlc' | 'rpg';
 
+function formatAgentLine(line: { text: string; data?: unknown }): string {
+  if (line.data && typeof line.data === 'object') {
+    const data = line.data as {
+      part?: { type?: unknown; text?: unknown; tool?: unknown; state?: { status?: unknown } };
+      text?: unknown;
+    };
+    if (data.part?.type === 'text' && typeof data.part.text === 'string') {
+      return data.part.text;
+    }
+    if (data.part?.type === 'tool') {
+      const tool = typeof data.part.tool === 'string' ? data.part.tool : 'tool';
+      const status = typeof data.part.state?.status === 'string' ? data.part.state.status : '';
+      return status ? `${tool} · ${status}` : tool;
+    }
+    if (typeof data.text === 'string' && data.text.trim()) return data.text;
+    return line.text;
+  }
+  if (typeof line.data === 'string') return line.data;
+  return line.text;
+}
+
+function agentStatusBadgeClass(status: AgentTaskSummary['status']): string {
+  switch (status) {
+    case 'running':
+      return 'bg-cyan-500/15 text-cyan-300 border-cyan-500/30';
+    case 'done':
+      return 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30';
+    case 'cancelled':
+      return 'bg-amber-500/15 text-amber-300 border-amber-500/30';
+    default:
+      return 'bg-rose-500/15 text-rose-300 border-rose-500/30';
+  }
+}
+
 interface RightSidebarProps {
   agents: AgentRuntimeState[];
   messages: AgentMessage[];
@@ -58,6 +96,7 @@ interface RightSidebarProps {
     beforeId?: string | null;
     channel?: string;
   }) => Promise<MessagesPage>;
+  agentTasks?: AgentTaskSummary[];
   directives: CompanyDirective[];
   tasks: WorkTask[];
   approvals: ApprovalRequest[];
@@ -99,6 +138,7 @@ export function RightSidebar({
   agents,
   messages,
   onLoadOlderMessages,
+  agentTasks = [],
   directives,
   tasks,
   approvals,
@@ -146,7 +186,21 @@ export function RightSidebar({
       return next;
     });
   const [showDirectives, setShowDirectives] = useState(false);
-  const [showTasks, setShowTasks] = useState(true);
+  const [expandedAgentId, setExpandedAgentId] = useState<string | null>(null);
+  const [agentLines, setAgentLines] = useState<Record<string, string[]>>({});
+  const [agentDetailMeta, setAgentDetailMeta] = useState<
+    Record<
+      string,
+      {
+        techStack: string | null;
+        git: { branch: string | null; clean: boolean | null; changedFiles: string[]; error?: string };
+      }
+    >
+  >({});
+  const [agentPromptInput, setAgentPromptInput] = useState('');
+  const [agentSlugInput, setAgentSlugInput] = useState('');
+  const [submittingAgentTask, setSubmittingAgentTask] = useState(false);
+  const [agentFormError, setAgentFormError] = useState<string | null>(null);
 
   useEffect(() => {
     if (isClientPortal && (tab === 'approvals' || tab === 'org' || tab === 'comms')) {
@@ -169,6 +223,7 @@ export function RightSidebar({
   const commsEndRef = useRef<HTMLDivElement | null>(null);
   const commsScrollRef = useRef<HTMLDivElement | null>(null);
   const pendingScrollPreserveRef = useRef<{ height: number; top: number } | null>(null);
+  const prevRunningCountRef = useRef(0);
   const { isLive, markComplete } = useLiveTypingIds(messages);
   const [dockerStatus, setDockerStatus] = useState<{
     mode: string;
@@ -212,6 +267,47 @@ export function RightSidebar({
   );
 
   const agentLookup = new Map(agents.map((a) => [a.id, a]));
+  const linkedTasksByDirectiveId = new Map<string, AgentTaskSummary[]>();
+  const renderedAgentTaskIds = new Set<string>();
+  for (const dir of directives.slice(0, 4)) {
+    const prj = projects.find((p) => p.directiveId === dir.id);
+    const linked = prj ? agentTasks.filter((task) => task.slug === prj.slug) : [];
+    linkedTasksByDirectiveId.set(dir.id, linked);
+    linked.forEach((task) => renderedAgentTaskIds.add(task.id));
+  }
+  const orphanAgentTasks = agentTasks.filter((task) => !renderedAgentTaskIds.has(task.id));
+  const selectedAgentTask = expandedAgentId
+    ? agentTasks.find((task) => task.id === expandedAgentId) ?? null
+    : null;
+  const selectedAgentProject = selectedAgentTask?.slug
+    ? projects.find((p) => p.slug === selectedAgentTask.slug)
+    : undefined;
+  const selectedExecutor = agentLookup.get('cto');
+  const selectedPlanner = agentLookup.get('ceo');
+  const selectedTitle = selectedAgentTask
+    ? (
+        selectedAgentTask.prompt
+          .split('\n')
+          .map((l) => l.trim())
+          .find(
+            (l) =>
+              l &&
+              !l.startsWith('Implement this board directive') &&
+              !l.startsWith('Work in the directory')
+          ) ?? selectedAgentTask.prompt
+      ).replace(/^Title:\s*/, '')
+    : '';
+  const selectedLines: string[] = [];
+  if (expandedAgentId) {
+    for (const line of agentLines[expandedAgentId] ?? []) {
+      const prevLine = selectedLines[selectedLines.length - 1];
+      if (prevLine && (line.startsWith(prevLine) || prevLine.startsWith(line))) {
+        if (line.length >= prevLine.length) selectedLines[selectedLines.length - 1] = line;
+      } else {
+        selectedLines.push(line);
+      }
+    }
+  }
   const getAgentLabel = (id: string) => {
     if (id === 'board_user') return t.boardObserver;
     if (id === 'all') return t.allDepartments;
@@ -273,6 +369,173 @@ export function RightSidebar({
     }
   };
 
+  const fetchAgentDetail = async (id: string) => {
+    try {
+      const res = await fetch(`/api/agent/tasks/${encodeURIComponent(id)}`, {
+        headers: authToken ? { Authorization: `Bearer ${authToken}` } : {},
+      });
+      if (!res.ok) return;
+      const detail = (await res.json()) as {
+        lines?: Array<{ text: string; data?: unknown }>;
+        techStack?: string | null;
+        git?: { branch: string | null; clean: boolean | null; changedFiles: string[]; error?: string };
+      };
+      setAgentLines((prev) => ({
+        ...prev,
+        [id]: (detail.lines ?? []).map(formatAgentLine),
+      }));
+      if (detail.techStack !== undefined || detail.git) {
+        setAgentDetailMeta((prev) => ({
+          ...prev,
+          [id]: {
+            techStack: detail.techStack ?? null,
+            git: detail.git ?? { branch: null, clean: null, changedFiles: [] },
+          },
+        }));
+      }
+    } catch { /* keep previous lines */ }
+  };
+
+  useEffect(() => {
+    if (!expandedAgentId) return;
+    void fetchAgentDetail(expandedAgentId);
+    const task = agentTasks.find((task) => task.id === expandedAgentId);
+    if (task?.status !== 'running') return;
+    const timer = window.setInterval(() => void fetchAgentDetail(expandedAgentId), 2000);
+    return () => window.clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [expandedAgentId, agentTasks]);
+
+  // Keep a live last-line preview for running queue cards.
+  useEffect(() => {
+    const runningIds = agentTasks.filter((task) => task.status === 'running').map((task) => task.id);
+    if (runningIds.length === 0) return;
+    runningIds.forEach((id) => void fetchAgentDetail(id));
+    const timer = window.setInterval(
+      () => runningIds.forEach((id) => void fetchAgentDetail(id)),
+      2500
+    );
+    return () => window.clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [agentTasks]);
+
+  // Auto-open the directives section when an Agent Code task starts, so its
+  // live sub-rows are visible without hunting for the collapsed section.
+  useEffect(() => {
+    const running = agentTasks.filter((task) => task.status === 'running').length;
+    if (running > 0 && prevRunningCountRef.current === 0) {
+      setShowDirectives(true);
+    }
+    prevRunningCountRef.current = running;
+  }, [agentTasks]);
+
+  const handleRunAgentTask = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const prompt = agentPromptInput.trim();
+    if (!prompt || submittingAgentTask) return;
+    setSubmittingAgentTask(true);
+    setAgentFormError(null);
+    try {
+      const res = await fetch('/api/agent/tasks', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
+        },
+        body: JSON.stringify({
+          prompt,
+          slug: agentSlugInput.trim() || undefined,
+        }),
+      });
+      const out = (await res.json().catch(() => null)) as {
+        task?: AgentTaskSummary;
+        error?: string;
+      } | null;
+      if (!res.ok || !out?.task) {
+        setAgentFormError(out?.error || `HTTP ${res.status}`);
+        return;
+      }
+      setAgentPromptInput('');
+      setExpandedAgentId(out.task.id);
+    } catch (err) {
+      setAgentFormError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSubmittingAgentTask(false);
+    }
+  };
+
+  const handleCancelAgentTask = async (id: string) => {
+    try {
+      await fetch(`/api/agent/tasks/${encodeURIComponent(id)}/cancel`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
+        },
+        body: JSON.stringify({}),
+      });
+    } catch { /* WS status update will reconcile */ }
+  };
+
+  const renderAgentTaskRow = (task: AgentTaskSummary) => {
+    const taskLines = agentLines[task.id] ?? [];
+    const lastLine = taskLines.length ? taskLines[taskLines.length - 1] : '';
+    const previewLine = lastLine.length > 140 ? lastLine.slice(-140) : lastLine;
+    const executor = agentLookup.get('cto');
+    const rowTitle = (
+      task.prompt
+        .split('\n')
+        .map((l) => l.trim())
+        .find(
+          (l) =>
+            l &&
+            !l.startsWith('Implement this board directive') &&
+            !l.startsWith('Work in the directory')
+        ) ?? task.prompt
+    ).replace(/^Title:\s*/, '');
+    return (
+      <div
+        key={task.id}
+        onClick={() => setExpandedAgentId(task.id)}
+        className="flex cursor-pointer items-center gap-2 rounded-lg border border-slate-800 bg-slate-950/70 px-2 py-1.5 transition hover:border-violet-500/40"
+        title={task.prompt}
+      >
+        <AgentAvatarFace agent={executor} size={22} />
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-[11px] font-medium text-slate-100">{rowTitle}</span>
+          {task.status === 'running' && lastLine && (
+            <span className="block truncate font-mono text-[9px] text-slate-500" title={lastLine}>
+              {previewLine}
+            </span>
+          )}
+        </span>
+        <span className="shrink-0 rounded bg-violet-500/20 px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase text-violet-200">
+          {task.agent === 'plan' ? 'Plan' : 'Build'}
+        </span>
+        <span
+          className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-px font-mono text-[9px] font-bold uppercase ${agentStatusBadgeClass(task.status)}`}
+        >
+          {task.status === 'running' && (
+            <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-current" />
+          )}
+          {task.status}
+        </span>
+        {task.status === 'running' && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              void handleCancelAgentTask(task.id);
+            }}
+            className="shrink-0 cursor-pointer rounded border border-rose-500/40 bg-rose-500/15 px-1.5 py-0.5 text-[9px] font-semibold text-rose-200 transition hover:bg-rose-500/25"
+          >
+            {t.agentCancelBtn}
+          </button>
+        )}
+      </div>
+    );
+  };
+
   const handleCommsSend = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!onSendMessage || !chatInput.trim() || chatSending) return;
@@ -296,6 +559,7 @@ export function RightSidebar({
   );
 
   return (
+    <>
     <aside className="flex @container h-[44dvh] md:h-full w-full md:w-[330px] lg:w-[390px] xl:w-[430px] min-h-0 shrink-0 flex-col border-t md:border-t-0 md:border-l border-white/10 bg-slate-950/90 backdrop-blur-xl">
       {/* Apple-Style Segmented Tab Navigation */}
       {isClientPortal ? (
@@ -657,7 +921,7 @@ export function RightSidebar({
         {tab === 'workflows' && (
           <div className="space-y-4">
             {/* Real Digital Product / Landing Page Outputs */}
-            <div className="space-y-2.5 rounded-xl border border-emerald-500/25 bg-gradient-to-b from-emerald-950/20 to-slate-950/60 p-3">
+            <div className="space-y-2 rounded-xl border border-slate-800 bg-slate-950/60 p-2.5">
               <div className="flex items-center justify-between gap-2">
                 <h3 className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-emerald-300">
                   <FolderCode className="h-3.5 w-3.5 shrink-0" />
@@ -777,365 +1041,351 @@ export function RightSidebar({
                 const hasHtml = prj.files.some((f) => f.filename === 'index.html');
                 const visibleFiles = prj.files.slice(0, 6);
                 const hiddenFileCount = Math.max(0, prj.files.length - visibleFiles.length);
+                const expanded = expandedProjects.has(prj.slug);
+                const busy =
+                  prj.codegenStatus === 'generating' || prj.deployment?.status === 'deploying';
+                const buildLogs = prj.buildLogs ?? [];
+                const lastBuildLine = buildLogs.length ? buildLogs[buildLogs.length - 1] : '';
+                const dot = (ok: boolean) => (
+                  <span
+                    className={`inline-block h-1.5 w-1.5 rounded-full ${
+                      ok ? 'bg-emerald-400' : 'bg-slate-600'
+                    }`}
+                  />
+                );
                 return (
                   <div
                     key={prj.id}
-                    className="overflow-hidden rounded-xl border border-slate-800/90 bg-slate-950/90 p-2.5 space-y-2 shadow-sm"
+                    className="space-y-2 rounded-xl border border-slate-800/90 bg-slate-950/90 p-2.5 shadow-sm"
                   >
-                    <div className="space-y-1.5">
-                      <div className="flex items-start justify-between gap-2">
-                        <span className="min-w-0 flex-1 text-xs font-semibold text-white leading-snug break-words">
+                    <div className="flex items-start gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => toggleProject(prj.slug)}
+                        className="min-w-0 flex-1 cursor-pointer text-left"
+                        title={expanded ? t.detailsHideBtn : t.detailsShowBtn}
+                      >
+                        <span className="block truncate text-xs font-semibold text-white">
                           {prj.title}
                         </span>
-                        {onOpenProjectModal && (
-                          <button
-                            type="button"
-                            onClick={() => onOpenProjectModal(prj.slug)}
-                            className="inline-flex shrink-0 items-center gap-1 rounded border border-cyan-500/40 bg-cyan-500/15 px-1.5 py-0.5 font-mono text-[9px] font-semibold text-cyan-200 hover:bg-cyan-500/25 cursor-pointer whitespace-nowrap"
-                            title={t.openFullPopupBtn}
-                          >
-                            <Maximize2 className="h-2.5 w-2.5 shrink-0" />
-                            <span className="hidden @sm:inline">{t.openFullPopupBtn}</span>
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => toggleProject(prj.slug)}
-                          className="inline-flex shrink-0 items-center gap-1 rounded border border-slate-600 bg-white/[0.05] px-1.5 py-0.5 font-mono text-[9px] font-semibold text-slate-200 hover:bg-white/10 cursor-pointer whitespace-nowrap"
-                          title={expandedProjects.has(prj.slug) ? t.detailsHideBtn : t.detailsShowBtn}
-                        >
-                          {expandedProjects.has(prj.slug) ? (
-                            <ChevronUp className="h-2.5 w-2.5 shrink-0" />
-                          ) : (
-                            <ChevronDown className="h-2.5 w-2.5 shrink-0" />
+                        <span className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 font-mono text-[9px] text-slate-500">
+                          {prj.techStack && (
+                            <span className="font-bold text-amber-300">{prj.techStack}</span>
                           )}
-                          <span>{expandedProjects.has(prj.slug) ? t.detailsHideBtn : t.detailsShowBtn}</span>
-                        </button>
-                      </div>
-
-                      <div className="flex flex-wrap items-center gap-1">
-                        {prj.techStack && (
-                          <span className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[9px] uppercase text-amber-300">
-                            {prj.techStack}
+                          <span className="inline-flex items-center gap-1">
+                            {dot(prj.buildPassed)}BUILD
                           </span>
-                        )}
-                        {prj.generationSource && (
-                          <span className="rounded bg-indigo-500/20 px-1.5 py-0.5 font-mono text-[9px] uppercase text-indigo-300">
-                            {prj.codegenStatus === 'generating'
-                              ? 'AI WRITING...'
-                              : prj.generationSource.replace('_', ' ')}
+                          <span className="inline-flex items-center gap-1">
+                            {dot(prj.qaPassed)}
+                            {t.qaBadge}
                           </span>
-                        )}
-                        <span
-                          className={`rounded-full px-2 py-0.5 font-mono text-[9px] font-semibold uppercase ${
-                            prj.stage === 'live'
-                              ? 'bg-emerald-500/20 text-emerald-300'
-                              : 'bg-cyan-500/20 text-cyan-300'
-                          }`}
-                        >
-                          {t.projectStageLabels[prj.stage] ?? prj.stage.replace('_', ' ')}
-                        </span>
-                        {prj.sdlcStage && (
-                          <span className="rounded bg-violet-500/20 px-1.5 py-0.5 font-mono text-[9px] uppercase text-violet-300">
-                            {t.sdlcStageLabels[prj.sdlcStage] ?? prj.sdlcStage}
+                          <span className="inline-flex items-center gap-1">
+                            {dot(prj.securityPassed)}
+                            {t.secBadge}
                           </span>
-                        )}
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-4 gap-1.5 font-mono text-[9px]">
-                      <div
-                        className={`rounded-md border px-1.5 py-1 text-center ${
-                          prj.buildPassed
-                            ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-300'
-                            : 'border-slate-800 bg-slate-900/70 text-slate-500'
-                        }`}
-                      >
-                        BUILD · {prj.buildPassed ? 'OK' : '...'}
-                      </div>
-                      <div
-                        className={`rounded-md border px-1.5 py-1 text-center ${
-                          prj.qaPassed
-                            ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-300'
-                            : 'border-slate-800 bg-slate-900/70 text-slate-500'
-                        }`}
-                      >
-                        {t.qaBadge} · {prj.qaPassed ? 'OK' : '...'}
-                      </div>
-                      <div
-                        className={`rounded-md border px-1.5 py-1 text-center ${
-                          prj.securityPassed
-                            ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-300'
-                            : 'border-slate-800 bg-slate-900/70 text-slate-500'
-                        }`}
-                      >
-                        {t.secBadge} · {prj.securityPassed ? 'OK' : '...'}
-                      </div>
-                      <div className="rounded-md border border-cyan-500/25 bg-cyan-500/10 px-1.5 py-1 text-center text-cyan-300">
-                        LEADS · {prj.leadsCaptured}
-                      </div>
-                    </div>
-                    {prj.testSummary && (
-                      <div className="rounded-md border border-emerald-500/25 bg-emerald-950/30 px-2 py-1 font-mono text-[10px] text-emerald-300">
-                        Test: {prj.testSummary}
-                      </div>
-                    )}
-
-                    {expandedProjects.has(prj.slug) && (
-                      <>
-                    {/* Live Build / Codegen / Docker Streaming Ticker */}
-                    <div className="rounded border border-slate-800 bg-[#050b16] p-2 space-y-1">
-                      <div className="flex items-center justify-between font-mono text-[9px]">
-                        <span className="inline-flex items-center gap-1.5 text-emerald-300 font-semibold">
+                          <span>LEADS {prj.leadsCaptured}</span>
                           <span
-                            className={`h-1.5 w-1.5 rounded-full ${
-                              prj.codegenStatus === 'generating' || prj.deployment?.status === 'deploying'
-                                ? 'bg-emerald-400 animate-pulse'
-                                : 'bg-cyan-400'
-                            }`}
-                          />
-                          {t.buildConsoleBtn} ({prj.buildLogs?.length ?? 0})
+                            className={
+                              prj.stage === 'live' ? 'text-emerald-300' : 'text-cyan-300'
+                            }
+                          >
+                            {t.projectStageLabels[prj.stage] ?? prj.stage.replace('_', ' ')}
+                          </span>
+                          {prj.sdlcStage && (
+                            <span className="text-violet-300">
+                              {t.sdlcStageLabels[prj.sdlcStage] ?? prj.sdlcStage}
+                            </span>
+                          )}
                         </span>
+                        {busy && lastBuildLine && (
+                          <span className="mt-0.5 block truncate font-mono text-[9px] text-emerald-300/90">
+                            {lastBuildLine}
+                          </span>
+                        )}
+                      </button>
+                      {onOpenProjectModal && (
                         <button
                           type="button"
-                          onClick={() => onInspectBuildStream(prj.slug)}
-                          className="text-cyan-400 hover:text-cyan-300 cursor-pointer"
+                          onClick={() => onOpenProjectModal(prj.slug)}
+                          className="inline-flex shrink-0 cursor-pointer items-center rounded border border-cyan-500/40 bg-cyan-500/15 p-1 text-cyan-200 transition hover:bg-cyan-500/25"
+                          title={t.openFullPopupBtn}
                         >
-                          Console ↗
+                          <Maximize2 className="h-3 w-3" />
                         </button>
-                      </div>
-                      {(prj.buildLogs ?? []).slice(-2).map((line, i) => (
-                        <div
-                          key={i}
-                          className="truncate font-mono text-[9px] text-slate-300"
-                        >
-                          {line}
-                        </div>
-                      ))}
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => toggleProject(prj.slug)}
+                        className="inline-flex shrink-0 cursor-pointer items-center rounded border border-slate-600 bg-white/[0.05] p-1 text-slate-200 transition hover:bg-white/10"
+                        title={expanded ? t.detailsHideBtn : t.detailsShowBtn}
+                      >
+                        {expanded ? (
+                          <ChevronUp className="h-3 w-3" />
+                        ) : (
+                          <ChevronDown className="h-3 w-3" />
+                        )}
+                      </button>
                     </div>
 
-                    {/* Local Git Repository & Pull Requests linked to Docker Deploy */}
-                    {prj.gitRepo && (
-                      <div className="rounded border border-slate-800 bg-slate-900/70 p-2 space-y-1">
-                        <div className="flex flex-wrap items-center justify-between gap-1 font-mono text-[10px]">
-                          <span className="inline-flex min-w-0 items-center gap-1 text-sky-300 font-semibold">
-                            <GitBranch className="h-3 w-3 shrink-0" />
-                            <span className="truncate">{prj.gitRepo.defaultBranch}</span>
-                            {prj.gitRepo.latestCommitSha && (
-                              <span className="truncate text-slate-400">
-                                @{prj.gitRepo.latestCommitSha}
-                              </span>
-                            )}
-                          </span>
-                          <div className="flex shrink-0 items-center gap-1.5">
-                            <span className="text-[9px] text-slate-400">
-                              PR ({prj.gitRepo.pullRequests.length})
+                    {expanded && (
+                      <div className="space-y-2.5 border-t border-slate-800/80 pt-2">
+                        {prj.testSummary && (
+                          <div className="rounded-md border border-emerald-500/25 bg-emerald-950/30 px-2 py-1 font-mono text-[10px] text-emerald-300">
+                            Test: {prj.testSummary}
+                          </div>
+                        )}
+
+                        <div>
+                          <div className="mb-1 flex items-center justify-between font-mono text-[9px]">
+                            <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-300">
+                              <span
+                                className={`h-1.5 w-1.5 rounded-full ${
+                                  busy ? 'bg-emerald-400 animate-pulse' : 'bg-cyan-400'
+                                }`}
+                              />
+                              {t.buildConsoleBtn} ({buildLogs.length})
                             </span>
-                            {!isClientPortal && (
-                              <button
-                                type="button"
-                                onClick={() => void onPushGitRemote(prj.slug, prj.gitRepo?.remoteUrl)}
-                                className="rounded border border-sky-500/40 bg-sky-500/15 px-1.5 py-0.2 text-[9px] font-semibold text-sky-200 hover:bg-sky-500/25 cursor-pointer whitespace-nowrap"
+                            <button
+                              type="button"
+                              onClick={() => onInspectBuildStream(prj.slug)}
+                              className="cursor-pointer text-cyan-400 hover:text-cyan-300"
+                            >
+                              Console ↗
+                            </button>
+                          </div>
+                          <div className="space-y-0.5 rounded border border-slate-800 bg-[#050b16] p-2">
+                            {buildLogs.slice(-3).map((line, i) => (
+                              <div
+                                key={i}
+                                className="truncate font-mono text-[9px] text-slate-300"
                               >
-                                {t.pushRemoteBtn}
-                              </button>
-                            )}
+                                {line}
+                              </div>
+                            ))}
                           </div>
                         </div>
-                        {prj.gitRepo.pullRequests.slice(-2).map((pr) => (
-                          <button
-                            key={pr.id}
-                            type="button"
-                            onClick={() =>
-                              onInspectPullRequest(
-                                prj.slug,
-                                pr.commitSha ?? pr.mergeCommitSha ?? pr.branch,
-                                pr.branch
-                              )
-                            }
-                            className="flex w-full items-center justify-between gap-1.5 rounded bg-slate-950/75 px-1.5 py-0.5 font-mono text-[9px] hover:bg-slate-800/80 transition cursor-pointer"
-                            title={pr.diffSummary}
-                          >
-                            <span className="inline-flex items-center gap-1 truncate text-slate-300">
-                              <GitPullRequest className="h-2.5 w-2.5 shrink-0 text-purple-400" />
-                              <span className="truncate">
-                                {pr.branch} → {pr.baseBranch}
+
+                        {prj.gitRepo && (
+                          <div className="space-y-1 rounded border border-slate-800 bg-slate-900/70 p-2">
+                            <div className="flex flex-wrap items-center justify-between gap-1 font-mono text-[10px]">
+                              <span className="inline-flex min-w-0 items-center gap-1 font-semibold text-sky-300">
+                                <GitBranch className="h-3 w-3 shrink-0" />
+                                <span className="truncate">{prj.gitRepo.defaultBranch}</span>
+                                {prj.gitRepo.latestCommitSha && (
+                                  <span className="truncate text-slate-400">
+                                    @{prj.gitRepo.latestCommitSha}
+                                  </span>
+                                )}
                               </span>
-                            </span>
-                            <span
-                              className={`shrink-0 rounded px-1 font-bold uppercase ${
-                                pr.status === 'merged'
-                                  ? 'bg-purple-500/20 text-purple-300'
-                                  : 'bg-emerald-500/20 text-emerald-300'
-                              }`}
-                            >
-                              {pr.status}
-                            </span>
-                          </button>
-                        ))}
-                      </div>
-                    )}
-
-                    {prj.files.length > 0 && (
-                      <div>
-                        <div className="mb-1 flex items-center justify-between gap-2">
-                          <span className="text-[10px] text-slate-400">
-                            {t.generatedFilesLabel} ({prj.files.length})
-                          </span>
-                          {!isClientPortal && onOpenProjectModal && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                onOpenProjectModal(prj.slug, { openRevision: true })
-                              }
-                              className="inline-flex shrink-0 items-center gap-1 rounded border border-fuchsia-500/45 bg-fuchsia-500/15 px-1.5 py-0.5 font-mono text-[9px] font-bold text-fuchsia-200 hover:bg-fuchsia-500/25 cursor-pointer whitespace-nowrap"
-                              title={t.continueDevTitle}
-                            >
-                              <Sparkles className="h-2.5 w-2.5" />
-                              {t.revisionBtn}
-                            </button>
-                          )}
-                        </div>
-                        <div className="flex flex-wrap gap-1">
-                          {visibleFiles.map((f) => (
-                            <button
-                              key={f.filename}
-                              onClick={() =>
-                                onInspectProjectFile(prj.slug, f.filename)
-                              }
-                              className="max-w-full truncate rounded border border-slate-700/80 bg-slate-900/90 px-1.5 py-0.5 font-mono text-[9px] leading-tight text-cyan-300 hover:border-cyan-400 cursor-pointer"
-                            >
-                              {f.filename}
-                            </button>
-                          ))}
-                          {hiddenFileCount > 0 && onOpenProjectModal && (
-                            <button
-                              type="button"
-                              onClick={() => onOpenProjectModal(prj.slug)}
-                              className="rounded border border-cyan-500/35 bg-cyan-500/10 px-1.5 py-0.5 font-mono text-[9px] leading-tight text-cyan-200 hover:bg-cyan-500/20 cursor-pointer"
-                            >
-                              +{hiddenFileCount} {language === 'id' ? 'lainnya' : 'more'}
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                    )}
-
-                    {hasHtml && (
-                      <div className="space-y-1">
-                        <div className="flex flex-wrap items-center gap-1">
-                          <a
-                            href={prj.previewUrl}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="inline-flex items-center justify-center gap-1 rounded bg-cyan-500 px-2 py-1 text-[10px] leading-none font-bold text-slate-950 hover:bg-cyan-400 transition whitespace-nowrap"
-                          >
-                            <ExternalLink className="h-3 w-3" />
-                            {t.openLivePreview}
-                          </a>
-                          <a
-                            href={`/api/projects/${encodeURIComponent(prj.slug)}/export.zip${authToken ? `?token=${encodeURIComponent(authToken)}` : ''}`}
-                            className="inline-flex items-center justify-center gap-1 rounded border border-emerald-500/50 bg-emerald-500/15 px-2 py-1 text-[10px] leading-none font-semibold text-emerald-300 hover:bg-emerald-500/25 transition whitespace-nowrap"
-                          >
-                            <Download className="h-3 w-3" />
-                            {t.downloadZip}
-                          </a>
-                          <a
-                            href={`/api/projects/${encodeURIComponent(prj.slug)}/invoice?currency=${currency}${authToken ? `&token=${encodeURIComponent(authToken)}` : ''}`}
-                            className="inline-flex items-center justify-center gap-1 rounded border border-amber-500/50 bg-amber-500/15 px-2 py-1 text-[10px] leading-none font-semibold text-amber-200 hover:bg-amber-500/25 transition whitespace-nowrap"
-                            title="Download Client Delivery Statement & Invoice"
-                          >
-                            <FileCode2 className="h-3 w-3" />
-                            {t.invoiceBtn}
-                          </a>
-                          {prj.latestInvoice?.status === 'paid' ? (
-                            <span className="inline-flex items-center rounded border border-emerald-400/50 bg-emerald-500/20 px-1.5 py-1 font-mono text-[9px] leading-none font-bold text-emerald-300 whitespace-nowrap">
-                              ✓ {t.invoicePaidLabel}
-                            </span>
-                          ) : prj.latestInvoice?.paymentUrl ? (
-                            <a
-                              href={prj.latestInvoice.paymentUrl}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="inline-flex items-center gap-1 rounded border border-sky-400/50 bg-sky-500/20 px-2 py-1 font-mono text-[10px] leading-none font-bold text-sky-200 hover:bg-sky-500/30 transition whitespace-nowrap"
-                            >
-                              {t.payInvoiceBtn}
-                            </a>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => void onCreateCheckoutInvoice(prj.slug)}
-                              className="inline-flex items-center gap-1 rounded border border-sky-400/50 bg-sky-500/15 px-2 py-1 font-mono text-[10px] leading-none font-bold text-sky-200 hover:bg-sky-500/25 cursor-pointer whitespace-nowrap"
-                            >
-                              {t.payInvoiceBtn}
-                            </button>
-                          )}
-                        </div>
-
-                        <div className="flex flex-wrap items-center gap-1">
-                          {prj.deployment?.status === 'running' && prj.deployment.liveUrl ? (
-                            <>
-                              <a
-                                href={prj.deployment.liveUrl}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="inline-flex flex-1 items-center justify-center gap-1 rounded border border-sky-400/50 bg-sky-500/20 px-2 py-1 text-[10px] leading-none font-semibold text-sky-200 hover:bg-sky-500/30 transition whitespace-nowrap"
-                              >
-                                <Container className="h-3 w-3" />
-                                {t.openContainer} (:{prj.deployment.hostPort})
-                              </a>
+                              <div className="flex shrink-0 items-center gap-1.5">
+                                <span className="text-[9px] text-slate-400">
+                                  PR ({prj.gitRepo.pullRequests.length})
+                                </span>
+                                {!isClientPortal && (
+                                  <button
+                                    type="button"
+                                    onClick={() => void onPushGitRemote(prj.slug, prj.gitRepo?.remoteUrl)}
+                                    className="cursor-pointer whitespace-nowrap rounded border border-sky-500/40 bg-sky-500/15 px-1.5 py-0.2 text-[9px] font-semibold text-sky-200 transition hover:bg-sky-500/25"
+                                  >
+                                    {t.pushRemoteBtn}
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                            {prj.gitRepo.pullRequests.slice(-2).map((pr) => (
                               <button
+                                key={pr.id}
                                 type="button"
-                                onClick={() => onInspectDockerLogs(prj.slug)}
-                                className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-900 px-1.5 py-1 text-[10px] leading-none font-mono text-slate-300 hover:border-sky-400 hover:text-sky-200 cursor-pointer whitespace-nowrap"
-                                title="Inspect container logs"
+                                onClick={() =>
+                                  onInspectPullRequest(
+                                    prj.slug,
+                                    pr.commitSha ?? pr.mergeCommitSha ?? pr.branch,
+                                    pr.branch
+                                  )
+                                }
+                                className="flex w-full cursor-pointer items-center justify-between gap-1.5 rounded bg-slate-950/75 px-1.5 py-0.5 font-mono text-[9px] transition hover:bg-slate-800/80"
+                                title={pr.diffSummary}
                               >
-                                <Terminal className="h-2.5 w-2.5" />
-                                {t.viewLogsBtn}
-                              </button>
-                              {!isClientPortal && (
-                                <button
-                                  onClick={() => void onStopDocker(prj.slug)}
-                                  className="inline-flex items-center gap-1 rounded border border-rose-500/50 bg-rose-500/15 px-2 py-1 text-[10px] leading-none font-semibold text-rose-300 hover:bg-rose-500/25 cursor-pointer whitespace-nowrap"
+                                <span className="inline-flex min-w-0 items-center gap-1 truncate text-slate-300">
+                                  <GitPullRequest className="h-2.5 w-2.5 shrink-0 text-purple-400" />
+                                  <span className="truncate">
+                                    {pr.branch} → {pr.baseBranch}
+                                  </span>
+                                </span>
+                                <span
+                                  className={`shrink-0 rounded px-1 font-bold uppercase ${
+                                    pr.status === 'merged'
+                                      ? 'bg-purple-500/20 text-purple-300'
+                                      : 'bg-emerald-500/20 text-emerald-300'
+                                  }`}
                                 >
-                                  <Square className="h-2.5 w-2.5" />
-                                  {t.stopDocker}
+                                  {pr.status}
+                                </span>
+                              </button>
+                            ))}
+                          </div>
+                        )}
+
+                        {prj.files.length > 0 && (
+                          <div>
+                            <div className="mb-1 flex items-center justify-between gap-2">
+                              <span className="text-[10px] text-slate-400">
+                                {t.generatedFilesLabel} ({prj.files.length})
+                              </span>
+                              {!isClientPortal && onOpenProjectModal && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    onOpenProjectModal(prj.slug, { openRevision: true })
+                                  }
+                                  className="inline-flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded border border-fuchsia-500/45 bg-fuchsia-500/15 px-1.5 py-0.5 font-mono text-[9px] font-bold text-fuchsia-200 transition hover:bg-fuchsia-500/25"
+                                  title={t.continueDevTitle}
+                                >
+                                  <Sparkles className="h-2.5 w-2.5" />
+                                  {t.revisionBtn}
                                 </button>
                               )}
-                            </>
-                          ) : !isClientPortal ? (
-                            <button
-                              disabled={prj.deployment?.status === 'deploying'}
-                              onClick={() => void onDeployDocker(prj.slug)}
-                              className="inline-flex w-full items-center justify-center gap-1 rounded border border-indigo-500/50 bg-indigo-500/15 px-2 py-1 text-[10px] leading-none font-semibold text-indigo-200 hover:bg-indigo-500/25 disabled:opacity-50 cursor-pointer whitespace-nowrap"
-                            >
-                              <Container className="h-3 w-3" />
-                              {prj.deployment?.status === 'deploying'
-                                ? t.deployingDocker
-                                : t.deployDocker}
-                            </button>
-                          ) : null}
+                            </div>
+                            <div className="flex flex-wrap gap-1">
+                              {visibleFiles.map((f) => (
+                                <button
+                                  key={f.filename}
+                                  onClick={() =>
+                                    onInspectProjectFile(prj.slug, f.filename)
+                                  }
+                                  className="max-w-full cursor-pointer truncate rounded border border-slate-700/80 bg-slate-900/90 px-1.5 py-0.5 font-mono text-[9px] leading-tight text-cyan-300 transition hover:border-cyan-400"
+                                >
+                                  {f.filename}
+                                </button>
+                              ))}
+                              {hiddenFileCount > 0 && onOpenProjectModal && (
+                                <button
+                                  type="button"
+                                  onClick={() => onOpenProjectModal(prj.slug)}
+                                  className="cursor-pointer rounded border border-cyan-500/35 bg-cyan-500/10 px-1.5 py-0.5 font-mono text-[9px] leading-tight text-cyan-200 transition hover:bg-cyan-500/20"
+                                >
+                                  +{hiddenFileCount} {language === 'id' ? 'lainnya' : 'more'}
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        )}
+
+                        <div className="space-y-1.5">
+                          {hasHtml && (
+                            <div className="flex flex-wrap items-center gap-1">
+                              <a
+                                href={prj.previewUrl}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="inline-flex items-center justify-center gap-1 whitespace-nowrap rounded bg-cyan-500 px-2 py-1 text-[10px] leading-none font-bold text-slate-950 transition hover:bg-cyan-400"
+                              >
+                                <ExternalLink className="h-3 w-3" />
+                                {t.openLivePreview}
+                              </a>
+                              <a
+                                href={`/api/projects/${encodeURIComponent(prj.slug)}/export.zip${authToken ? `?token=${encodeURIComponent(authToken)}` : ''}`}
+                                className="inline-flex items-center justify-center gap-1 whitespace-nowrap rounded border border-emerald-500/50 bg-emerald-500/15 px-2 py-1 text-[10px] leading-none font-semibold text-emerald-300 transition hover:bg-emerald-500/25"
+                              >
+                                <Download className="h-3 w-3" />
+                                {t.downloadZip}
+                              </a>
+                              <a
+                                href={`/api/projects/${encodeURIComponent(prj.slug)}/invoice?currency=${currency}${authToken ? `&token=${encodeURIComponent(authToken)}` : ''}`}
+                                className="inline-flex items-center justify-center gap-1 whitespace-nowrap rounded border border-amber-500/50 bg-amber-500/15 px-2 py-1 text-[10px] leading-none font-semibold text-amber-200 transition hover:bg-amber-500/25"
+                                title="Download Client Delivery Statement & Invoice"
+                              >
+                                <FileCode2 className="h-3 w-3" />
+                                {t.invoiceBtn}
+                              </a>
+                              {prj.latestInvoice?.status === 'paid' ? (
+                                <span className="inline-flex items-center whitespace-nowrap rounded border border-emerald-400/50 bg-emerald-500/20 px-1.5 py-1 font-mono text-[9px] leading-none font-bold text-emerald-300">
+                                  ✓ {t.invoicePaidLabel}
+                                </span>
+                              ) : prj.latestInvoice?.paymentUrl ? (
+                                <a
+                                  href={prj.latestInvoice.paymentUrl}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="inline-flex items-center gap-1 whitespace-nowrap rounded border border-sky-400/50 bg-sky-500/20 px-2 py-1 font-mono text-[10px] leading-none font-bold text-sky-200 transition hover:bg-sky-500/30"
+                                >
+                                  {t.payInvoiceBtn}
+                                </a>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => void onCreateCheckoutInvoice(prj.slug)}
+                                  className="inline-flex cursor-pointer items-center gap-1 whitespace-nowrap rounded border border-sky-400/50 bg-sky-500/15 px-2 py-1 font-mono text-[10px] leading-none font-bold text-sky-200 transition hover:bg-sky-500/25"
+                                >
+                                  {t.payInvoiceBtn}
+                                </button>
+                              )}
+                            </div>
+                          )}
+
+                            <div className="flex flex-wrap items-center gap-1">
+                              {prj.deployment?.status === 'running' && prj.deployment.liveUrl ? (
+                                <>
+                                  <a
+                                    href={prj.deployment.liveUrl}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="inline-flex flex-1 items-center justify-center gap-1 whitespace-nowrap rounded border border-sky-400/50 bg-sky-500/20 px-2 py-1 text-[10px] leading-none font-semibold text-sky-200 transition hover:bg-sky-500/30"
+                                  >
+                                    <Container className="h-3 w-3" />
+                                    {t.openContainer} (:{prj.deployment.hostPort})
+                                  </a>
+                                  <button
+                                    type="button"
+                                    onClick={() => onInspectDockerLogs(prj.slug)}
+                                    className="inline-flex cursor-pointer items-center gap-1 whitespace-nowrap rounded border border-slate-700 bg-slate-900 px-1.5 py-1 font-mono text-[10px] leading-none text-slate-300 transition hover:border-sky-400 hover:text-sky-200"
+                                    title="Inspect container logs"
+                                  >
+                                    <Terminal className="h-2.5 w-2.5" />
+                                    {t.viewLogsBtn}
+                                  </button>
+                                  {!isClientPortal && (
+                                    <button
+                                      onClick={() => void onStopDocker(prj.slug)}
+                                      className="inline-flex cursor-pointer items-center gap-1 whitespace-nowrap rounded border border-rose-500/50 bg-rose-500/15 px-2 py-1 text-[10px] leading-none font-semibold text-rose-300 transition hover:bg-rose-500/25"
+                                    >
+                                      <Square className="h-2.5 w-2.5" />
+                                      {t.stopDocker}
+                                    </button>
+                                  )}
+                                </>
+                              ) : !isClientPortal ? (
+                                <button
+                                  disabled={prj.deployment?.status === 'deploying'}
+                                  onClick={() => void onDeployDocker(prj.slug)}
+                                  className="inline-flex w-full cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded border border-indigo-500/50 bg-indigo-500/15 px-2 py-1 text-[10px] leading-none font-semibold text-indigo-200 transition hover:bg-indigo-500/25 disabled:opacity-50"
+                                >
+                                  <Container className="h-3 w-3" />
+                                  {prj.deployment?.status === 'deploying'
+                                    ? t.deployingDocker
+                                    : t.deployDocker}
+                                </button>
+                              ) : null}
+                            </div>
+                            {prj.deployment?.domainUrl && (
+                              <div className="font-mono text-[9px] text-cyan-300/90">
+                                SSL Proxy (Caddy/Nginx/Traefik): {prj.deployment.domainUrl}
+                              </div>
+                            )}
+                            {prj.deployment?.lastError && (
+                              <div className="font-mono text-[10px] text-rose-400">
+                                Docker: {prj.deployment.lastError}
+                              </div>
+                            )}
                         </div>
-                        {prj.deployment?.domainUrl && (
-                          <div className="font-mono text-[9px] text-cyan-300/90">
-                            SSL Proxy (Caddy/Nginx/Traefik): {prj.deployment.domainUrl}
-                          </div>
-                        )}
-                        {prj.deployment?.lastError && (
-                          <div className="text-[10px] text-rose-400 font-mono">
-                            Docker: {prj.deployment.lastError}
-                          </div>
-                        )}
                       </div>
-                    )}
-                      </>
                     )}
                   </div>
                 );
               })}
             </div>
 
-            {directives.length > 0 && (
+            {(!isClientPortal || directives.length > 0 || agentTasks.length > 0) && (
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
                   <h3 className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
@@ -1153,12 +1403,64 @@ export function RightSidebar({
                     {showDirectives ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
                   </button>
                 </div>
+                <p className="flex items-center gap-1 text-[10px] text-slate-500">
+                  <Lock className="h-3 w-3 shrink-0" />
+                  {t.directivesReadOnlyHint}
+                </p>
+                  {!isClientPortal && (
+                    <>
+                      <form onSubmit={handleRunAgentTask} className="flex gap-1.5">
+                        <input
+                          value={agentPromptInput}
+                          onChange={(e) => setAgentPromptInput(e.target.value)}
+                          placeholder={t.agentPromptPlaceholder}
+                          className="min-w-0 flex-1 rounded-md border border-slate-700 bg-slate-900 px-2 py-1.5 text-[11px] text-white placeholder-slate-500 focus:border-violet-400 focus:outline-none"
+                        />
+                        <input
+                          value={agentSlugInput}
+                          onChange={(e) => setAgentSlugInput(e.target.value)}
+                          list="agent-project-slugs"
+                          placeholder="slug"
+                          className="w-20 shrink-0 rounded-md border border-slate-700 bg-slate-900 px-2 py-1.5 font-mono text-[11px] text-white focus:border-violet-400 focus:outline-none"
+                        />
+                        <datalist id="agent-project-slugs">
+                          {projects.map((p) => (
+                            <option key={p.id} value={p.slug}>
+                              {p.title}
+                            </option>
+                          ))}
+                        </datalist>
+                        <button
+                          type="submit"
+                          disabled={submittingAgentTask || !agentPromptInput.trim()}
+                          className="shrink-0 cursor-pointer rounded-md bg-violet-500 px-2.5 py-1.5 text-[11px] font-bold text-white transition hover:bg-violet-400 disabled:cursor-not-allowed disabled:opacity-40"
+                        >
+                          {t.agentRunBtn}
+                        </button>
+                      </form>
+                      {agentFormError && (
+                        <p className="text-[10px] text-rose-300">{agentFormError}</p>
+                      )}
+                    </>
+                  )}
                 {showDirectives && (
                   <>
-                {directives.slice(0, 4).map((dir) => (
+                {directives.slice(0, 4).map((dir) => {
+                  const linked = linkedTasksByDirectiveId.get(dir.id) ?? [];
+                  const doneCount = linked.filter((task) => task.status === 'done').length;
+                  const runningCount = linked.filter((task) => task.status === 'running').length;
+                  const pct = linked.length
+                    ? Math.round((doneCount / linked.length) * 100)
+                    : dir.progressPct;
+                  const badge = runningCount > 0
+                    ? `${runningCount} running`
+                    : linked.length
+                      ? `${doneCount}/${linked.length}`
+                      : `${dir.progressPct}%`;
+                  return (
                   <div
                     key={dir.id}
-                    className="rounded-xl border border-slate-800 bg-slate-900/80 p-3 space-y-2"
+                    className="space-y-2 rounded-xl border border-slate-800 bg-slate-900/80 p-3"
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0 space-y-1">
@@ -1176,163 +1478,50 @@ export function RightSidebar({
                       </div>
                       <span
                         className={`shrink-0 rounded-full px-2 py-0.5 font-mono text-[10px] font-semibold ${
-                          dir.status === 'completed'
-                            ? 'bg-emerald-500/20 text-emerald-300'
-                            : 'bg-cyan-500/20 text-cyan-300'
+                          runningCount > 0
+                            ? 'bg-cyan-500/20 text-cyan-300'
+                            : linked.length > 0 && doneCount === linked.length
+                              ? 'bg-emerald-500/20 text-emerald-300'
+                              : dir.status === 'completed'
+                                ? 'bg-emerald-500/20 text-emerald-300'
+                                : 'bg-cyan-500/20 text-cyan-300'
                         }`}
                       >
-                        {dir.progressPct}%
+                        {badge}
                       </span>
                     </div>
                     <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
                       <div
                         className="h-full rounded-full bg-gradient-to-r from-cyan-500 to-emerald-400 transition-all"
-                        style={{ width: `${Math.max(4, dir.progressPct)}%` }}
+                        style={{ width: `${Math.max(4, pct)}%` }}
                       />
                     </div>
+                    <div className="space-y-1 border-t border-slate-800/80 pt-2">
+                      {linked.length === 0 ? (
+                        <p className="text-[10px] text-slate-500">{t.agentNoTasks}</p>
+                      ) : (
+                        [...linked]
+                          .sort((a, b) => a.startedAt - b.startedAt)
+                          .map((task) => renderAgentTaskRow(task))
+                      )}
+                    </div>
                   </div>
-                ))}
+                  );
+                })}
+                {orphanAgentTasks.length > 0 && (
+                  <div className="space-y-1.5">
+                    <h4 className="inline-flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-violet-300">
+                      <Bot className="h-3.5 w-3.5" />
+                      {t.agentBtn}
+                    </h4>
+                    {orphanAgentTasks.map((task) => renderAgentTaskRow(task))}
+                  </div>
+                )}
                   </>
                 )}
               </div>
             )}
 
-            {(tasks.length > 0 || directives.length > 0 || projects.length > 0) && (
-              <div className="space-y-2">
-                <div className="flex items-center justify-between">
-                  <h3 className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                    {t.taskPipeline}
-                  </h3>
-                  {tasks.length > 0 && (
-                    <span className="rounded-full bg-slate-800 px-2 py-0.5 font-mono text-[10px] text-slate-300">
-                      {tasks.filter((tk) => tk.status === 'done').length}/{tasks.length}
-                    </span>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => setShowTasks((v) => !v)}
-                    className="inline-flex shrink-0 cursor-pointer items-center rounded p-0.5 text-slate-400 transition hover:text-white"
-                    title={showTasks ? t.detailsHideBtn : t.detailsShowBtn}
-                  >
-                    {showTasks ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
-                  </button>
-                </div>
-
-                {showTasks && (
-                  <>
-                {tasks.length === 0 && (
-                  <div className="rounded-lg border border-dashed border-slate-800 bg-slate-900/40 p-3 text-center text-[11px] text-slate-500">
-                    {t.noTasksHint}
-                  </div>
-                )}
-
-                {tasks.slice(0, 30).map((task) => {
-                const assignee = agentLookup.get(task.assigneeId);
-                const isDone = task.status === 'done';
-                const isGate = task.status === 'pending_approval';
-                const isReview =
-                  task.status === 'code_review' || task.status === 'qa_security';
-                const accentClass = isDone
-                  ? 'border-l-emerald-500'
-                  : isGate
-                    ? 'border-l-amber-400'
-                    : isReview
-                      ? 'border-l-purple-400'
-                      : 'border-l-cyan-400';
-                const statusBadgeClass = isDone
-                  ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
-                  : isGate
-                    ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
-                    : isReview
-                      ? 'bg-purple-500/15 text-purple-300 border-purple-500/30'
-                      : 'bg-sky-500/15 text-sky-300 border-sky-500/30';
-                const dotClass = isDone
-                  ? 'bg-emerald-400'
-                  : isGate
-                    ? 'bg-amber-400 animate-pulse'
-                    : isReview
-                      ? 'bg-purple-400 animate-pulse'
-                      : 'bg-cyan-400 animate-pulse';
-
-                return (
-                  <div
-                    key={task.id}
-                    onClick={() => onInspectTask(task)}
-                    className={`group cursor-pointer rounded-xl border border-slate-800/90 border-l-2 ${accentClass} bg-gradient-to-br from-slate-900/90 to-slate-950/90 p-3 shadow-sm transition hover:border-cyan-500/50 hover:from-slate-900 hover:to-slate-900`}
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0 flex-1 space-y-1">
-                        <div className="flex flex-wrap items-center gap-1">
-                          <span className="rounded bg-slate-800/90 px-1.5 py-0.5 font-mono text-[9px] uppercase tracking-wide text-slate-400">
-                            {t.taskDomainLabels[task.domain] ?? task.domain}
-                          </span>
-                          {(task.priority === 'critical' || task.priority === 'high') && (
-                            <span
-                              className={`rounded px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase ${
-                                task.priority === 'critical'
-                                  ? 'bg-rose-500/20 text-rose-300'
-                                  : 'bg-amber-500/15 text-amber-300'
-                              }`}
-                            >
-                              {t.priorityLabels[task.priority] ?? task.priority}
-                            </span>
-                          )}
-                        </div>
-                        <p className="text-xs font-semibold text-slate-100 leading-snug group-hover:text-cyan-200 transition">
-                          {localizeTaskTitle(task.title, language)}
-                        </p>
-                      </div>
-
-                      <span
-                        className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-[9px] font-semibold uppercase ${statusBadgeClass}`}
-                      >
-                        <span className={`h-1.5 w-1.5 rounded-full ${dotClass}`} />
-                        {t.taskStatusLabels[task.status] ?? task.status.replace('_', ' ')}
-                      </span>
-                    </div>
-
-                    <div className="mt-2.5 flex items-center justify-between gap-2 text-[11px]">
-                      <div className="flex items-center gap-1.5 min-w-0 text-slate-300">
-                        <AgentAvatarFace agent={assignee} size={20} />
-                        <span className="truncate font-medium">
-                          {assignee ? formatAgentLabel(assignee) : task.assigneeId}
-                        </span>
-                      </div>
-
-                      <div className="flex items-center gap-2 shrink-0">
-                        {!isDone && (
-                          <span className="font-mono text-[10px] font-semibold text-slate-400">
-                            {Math.round(task.progress)}%
-                          </span>
-                        )}
-                        <span className="inline-flex items-center gap-1 rounded-md border border-cyan-500/25 bg-cyan-500/10 px-1.5 py-0.5 font-mono text-[10px] text-cyan-300">
-                          <FileCode2 className="h-3 w-3" />
-                          {task.deliverables.length} {t.artifactsSuffix}
-                        </span>
-                      </div>
-                    </div>
-
-                    {!isDone && (
-                      <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-800/90">
-                        <div
-                          className={`h-full rounded-full transition-all duration-300 ${
-                            isGate
-                              ? 'bg-gradient-to-r from-amber-500 to-amber-300'
-                              : isReview
-                                ? 'bg-gradient-to-r from-purple-500 to-fuchsia-400'
-                                : 'bg-gradient-to-r from-cyan-500 to-sky-400'
-                          }`}
-                          style={{ width: `${Math.max(4, Math.round(task.progress))}%` }}
-                        />
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-                  </>
-                )}
-              </div>
-            )}
           </div>
         )}
 
@@ -1673,5 +1862,113 @@ export function RightSidebar({
         )}
       </div>
     </aside>
+
+    {selectedAgentTask && (
+      <div
+        className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-2 backdrop-blur-sm sm:p-4"
+        onClick={() => setExpandedAgentId(null)}
+      >
+        <div
+          className="flex max-h-[92dvh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-slate-700 bg-slate-950 shadow-2xl"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div className="flex items-start justify-between gap-2 border-b border-white/10 px-4 py-3">
+            <div className="flex min-w-0 items-center gap-2">
+              <AgentAvatarFace agent={selectedExecutor} size={30} />
+              <div className="min-w-0">
+                <p className="truncate text-sm font-bold text-white">{selectedTitle}</p>
+                <p className="truncate font-mono text-[10px] text-slate-500">
+                  {selectedAgentTask.slug ?? 'root'} ·{' '}
+                  {new Date(selectedAgentTask.startedAt).toLocaleString()}
+                </p>
+              </div>
+            </div>
+            <div className="flex shrink-0 items-center gap-1.5">
+              <span className="shrink-0 rounded bg-violet-500/20 px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase text-violet-200">
+                {selectedAgentTask.agent === 'plan' ? 'Plan' : 'Build'}
+              </span>
+              <span
+                className={`inline-flex items-center gap-1 rounded-full border px-2 py-px font-mono text-[9px] font-bold uppercase ${agentStatusBadgeClass(selectedAgentTask.status)}`}
+              >
+                {selectedAgentTask.status === 'running' && (
+                  <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-current" />
+                )}
+                {selectedAgentTask.status}
+              </span>
+              {selectedAgentTask.status === 'running' && (
+                <button
+                  type="button"
+                  onClick={() => void handleCancelAgentTask(selectedAgentTask.id)}
+                  className="cursor-pointer rounded-md border border-rose-500/40 bg-rose-500/15 px-2 py-1 text-[11px] font-semibold text-rose-200 transition hover:bg-rose-500/25"
+                >
+                  {t.agentCancelBtn}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setExpandedAgentId(null)}
+                className="cursor-pointer rounded-lg p-1 text-slate-400 transition hover:bg-white/10 hover:text-white"
+                aria-label="Close"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+
+          <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3">
+            <div>
+              <div className="mb-1 flex items-center gap-1.5 text-[11px] font-semibold text-cyan-300">
+                <AgentAvatarFace agent={selectedPlanner} size={20} />
+                {selectedPlanner ? formatAgentLabel(selectedPlanner) : 'CEO'} · Brain Planner
+              </div>
+              <div className="max-h-44 overflow-y-auto whitespace-pre-wrap break-words rounded-lg border border-cyan-500/20 bg-cyan-950/10 p-2.5 text-[11px] leading-relaxed text-slate-200">
+                {selectedAgentTask.planAnalysis?.trim() ? (
+                  selectedAgentTask.planAnalysis
+                ) : (
+                  <span className="text-slate-500">—</span>
+                )}
+              </div>
+            </div>
+
+            <div>
+              <div className="mb-1 flex items-center gap-1.5 text-[11px] font-semibold text-violet-300">
+                <Bot className="h-3.5 w-3.5" />
+                {selectedExecutor ? formatAgentLabel(selectedExecutor) : 'CTO'} · {t.agentExecutorLabel}
+              </div>
+              <div className="max-h-56 space-y-0.5 overflow-y-auto whitespace-pre-wrap break-words rounded-lg border border-slate-800 bg-black/50 p-2.5 font-mono text-[10px] leading-relaxed text-slate-300">
+                {selectedLines.length === 0 ? (
+                  <span className="text-slate-600">—</span>
+                ) : (
+                  selectedLines.map((line, i) => <div key={i}>{line}</div>)
+                )}
+                {selectedAgentTask.error && (
+                  <div className="pt-1 text-rose-300">{selectedAgentTask.error}</div>
+                )}
+              </div>
+            </div>
+
+            <div className="border-t border-white/10 pt-2 font-mono text-[10px] leading-relaxed text-slate-400">
+              <span>
+                {selectedAgentTask.slug ?? 'root'}
+                {(agentDetailMeta[selectedAgentTask.id]?.techStack ?? selectedAgentProject?.techStack) &&
+                  ` · ${agentDetailMeta[selectedAgentTask.id]?.techStack ?? selectedAgentProject?.techStack}`}
+                {(agentDetailMeta[selectedAgentTask.id]?.git.branch ?? selectedAgentProject?.gitRepo?.currentBranch) &&
+                  ` · ${agentDetailMeta[selectedAgentTask.id]?.git.branch ?? selectedAgentProject?.gitRepo?.currentBranch}`}
+                {agentDetailMeta[selectedAgentTask.id]?.git.clean === false && ' · dirty'}
+                {agentDetailMeta[selectedAgentTask.id]?.git.clean === true && ' · clean'}
+              </span>
+              {(agentDetailMeta[selectedAgentTask.id]?.git.changedFiles.length ?? 0) > 0 && (
+                <div className="mt-1 max-h-28 overflow-y-auto whitespace-pre-wrap break-words text-slate-300">
+                  {(agentDetailMeta[selectedAgentTask.id]?.git.changedFiles ?? []).map((file, i) => (
+                    <div key={i} className="truncate">{file}</div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+    )}
+    </>
   );
 }

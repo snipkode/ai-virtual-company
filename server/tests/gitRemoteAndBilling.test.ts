@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { createHmac } from 'node:crypto';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -18,12 +18,20 @@ test('Git remote push pushes main branch to a bare Git remote and generates loca
 
   await execFileAsync('git', ['init', '--bare', '-b', 'main', bareRepoDir]);
 
+  const fakeAgent = join(tmpDir, 'fake-agent');
+  writeFileSync(
+    fakeAgent,
+    '#!/bin/sh\nprintf \'# app\\n\' > README.md\nprintf \'{"name":"x"}\\n\' > package.json\necho fake-build-done\nexit 0\n'
+  );
+  chmodSync(fakeAgent, 0o755);
+
   const srv = createVirtualCompanyServer({
     dbPath: ':memory:',
     tickMs: 100,
     requireHumanBoardApproval: false,
     llmMode: 'offline_autopilot',
     workspaceDir,
+    agentBinary: fakeAgent,
     proxyBaseDomain: 'clients.example.com',
     billingWebhookSecret: 'webhook-hmac-secret',
   });
@@ -50,6 +58,18 @@ test('Git remote push pushes main branch to a bare Git remote and generates loca
     };
     const slug = created.project?.slug;
     assert.ok(slug);
+
+    // Wait for the Agent Code build to finish before exercising git push.
+    for (let i = 0; i < 100; i++) {
+      const tasksRes = await fetch(`${baseUrl}/api/agent/tasks`);
+      const tasksData = (await tasksRes.json()) as {
+        tasks: Array<{ slug: string | null; agent?: string; status: string }>;
+      };
+      const build = tasksData.tasks.find((t) => t.slug === slug && t.agent === 'build');
+      if (build?.status === 'done') break;
+      if (i === 99) assert.fail('Agent Code build task did not complete');
+      await new Promise((r) => setTimeout(r, 100));
+    }
 
     // Invalid remote rejection check
     const badPushRes = await fetch(`${baseUrl}/api/projects/${slug}/git-push`, {

@@ -1,4 +1,6 @@
+import { execFile } from 'node:child_process';
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { promisify } from 'node:util';
 import { existsSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { resolve } from 'node:path';
@@ -8,6 +10,7 @@ import { WebSocket, WebSocketServer } from 'ws';
 import {
   formatMoneyValue,
   type AuthStatusResponse,
+  type AgentTaskSummary,
   type CompanyStateSnapshot,
   type CurrencyCode,
   type LanguageCode,
@@ -21,6 +24,8 @@ import { AgentRunner, AgentTaskError } from './agentRunner.js';
 import { CompanyDatabase } from './database.js';
 import { HybridAiBrain } from './llmProvider.js';
 import { CompanySimulation } from './simulation.js';
+
+const execFileAsync = promisify(execFile);
 
 export interface ServerOptions {
   dbPath: string;
@@ -62,7 +67,6 @@ export interface VirtualCompanyServer {
   brain: HybridAiBrain;
   db: CompanyDatabase;
   agentRunner: AgentRunner;
-  startLoop: () => void;
   close: () => Promise<void>;
 }
 
@@ -385,9 +389,10 @@ export function createVirtualCompanyServer(
     '';
 
   const agentRunner = new AgentRunner({
+    // Agent Code is on by default; AGENT_RUNNER_ENABLED=false turns it off.
     enabled:
       options.agentRunnerEnabled ??
-      (process.env.AGENT_RUNNER_ENABLED?.trim().toLowerCase() === 'true'),
+      (process.env.AGENT_RUNNER_ENABLED?.trim().toLowerCase() !== 'false'),
     binary: options.agentBinary ?? process.env.OPENCODE_BIN,
     workspaceRoot:
       options.agentWorkspaceRoot ??
@@ -407,7 +412,13 @@ export function createVirtualCompanyServer(
     maxConcurrent:
       options.agentMaxConcurrent ??
       (process.env.AGENT_MAX_CONCURRENT ? Number(process.env.AGENT_MAX_CONCURRENT) : undefined),
-    onTaskUpdate: (task) => broadcast({ type: 'agent_task_upsert', payload: task }),
+    onTaskUpdate: (task) => {
+      broadcast({ type: 'agent_task_upsert', payload: task });
+      if (task.status === 'done' && task.agent !== 'plan' && task.slug) {
+        simulation.syncProjectFilesFromDisk(task.slug);
+      }
+      simulation.syncAgentCodeActivity(task);
+    },
   });
 
   wss.on('connection', (socket, req) => {
@@ -518,7 +529,7 @@ export function createVirtualCompanyServer(
     res.json(simulation.getMessagesPage({ beforeId, channel, limit }));
   });
 
-  app.post('/api/directives', writeLimiter, requireBoardAuth, (req, res) => {
+  app.post('/api/directives', writeLimiter, requireBoardAuth, async (req, res) => {
     const body = req.body as {
       title?: string;
       description?: string;
@@ -554,7 +565,55 @@ export function createVirtualCompanyServer(
       simulation
         .getSnapshot()
         .projects.find((p) => p.directiveId === directive.id) ?? null;
-    res.status(201).json({ ...directive, project });
+
+    // Execution flow (no autonomous simulation): the Brain Planner writes
+    // the text analysis/plan — via the OpenCode built-in `plan` agent first,
+    // falling back to the local AI brain — then the Agent Code runner
+    // executes it in the project workspace. Legacy autonomous simulation
+    // keeps its own path.
+    let analysis: string | null = null;
+    let analysisSource: string | null = null;
+    let agentTask: AgentTaskSummary | null = null;
+    let agentTaskError: string | null = null;
+    {
+      try {
+        if (project) {
+          const planRun = await agentRunner.runTaskAndCollect({
+            prompt:
+              `You are in plan mode: analyze this board directive and produce a concrete execution plan for a coding agent. Do not edit any files yet.\n\n` +
+              `Title: ${directive.title}\nDescription: ${directive.description}`,
+            slug: project.slug,
+            agent: 'plan',
+          });
+          const planText = planRun.output.trim().slice(0, 6000);
+          if (planRun.task.status === 'done' && planText) {
+            analysis = planText;
+            analysisSource = 'agent-plan';
+            simulation.publishDirectivePlan(directive.id, planText);
+          }
+        }
+        if (!analysis) {
+          const planned = await simulation.planDirective(directive.id);
+          analysis = planned.analysis;
+          analysisSource = planned.source;
+        }
+        if (project) {
+          agentTask = agentRunner.createTask({
+            prompt:
+              `Implement this board directive in the project workspace.\n\n` +
+              `Title: ${directive.title}\nDescription: ${directive.description}\n\n` +
+              `Brain Planner analysis & execution plan:\n${analysis}\n\n` +
+              `Execution expectations: implement the plan end-to-end, run the project's tests/build yourself and fix in-scope failures, commit your work locally if this is a git repository, and finish with a concise summary of changed files and verification results. Do not push or deploy remotely.`,
+            slug: project.slug,
+            agent: 'build',
+            planAnalysis: analysis,
+          });
+        }
+      } catch (err) {
+        agentTaskError = err instanceof Error ? err.message : String(err);
+      }
+    }
+    res.status(201).json({ ...directive, project, analysis, analysisSource, agentTask, agentTaskError });
   });
 
   app.post('/api/approvals/:id/decide', writeLimiter, requireBoardAuth, (req, res) => {
@@ -658,22 +717,13 @@ export function createVirtualCompanyServer(
   });
 
   // Real Digital Product / Landing Page Project Endpoints
-  app.post('/api/projects/launch', writeLimiter, requireBoardAuth, (req, res) => {
-    const body = (req.body ?? {}) as {
-      title?: string;
-      template?: 'landing_page' | 'digital_product';
-    };
-    const result = simulation.launchRealProject({
-      title: body.title?.slice(0, 120),
-      template: body.template,
-    });
-    res.status(201).json(result);
-  });
+  // (Project creation flows through board directives + Agent Code; the old
+  // simulation launch endpoint was removed with the legacy engine.)
 
   // Agentic codegen tasks: spawn the local OpenCode CLI per task inside an
   // isolated workspace slug and stream its output over SSE. The spawned
   // agent discovers the project's MCP servers (opencode.json) as usual.
-  // Disabled unless AGENT_RUNNER_ENABLED=true.
+  // Enabled by default; set AGENT_RUNNER_ENABLED=false to disable.
   app.get('/api/agent/health', requireReadAuth, (_req, res) => {
     res.json({ ok: true, agent: agentRunner.health() });
   });
@@ -706,13 +756,41 @@ export function createVirtualCompanyServer(
     res.json({ tasks: agentRunner.list() });
   });
 
-  app.get('/api/agent/tasks/:id', requireReadAuth, (req, res) => {
+  app.get('/api/agent/tasks/:id', requireReadAuth, async (req, res) => {
     const detail = agentRunner.getDetail(paramStr(req.params.id));
     if (!detail) {
       res.status(404).json({ error: 'Agent task not found.' });
       return;
     }
-    res.json(detail);
+    const project = detail.task.slug
+      ? simulation.getSnapshot().projects.find((p) => p.slug === detail.task.slug) ?? null
+      : null;
+    let git: {
+      branch: string | null;
+      clean: boolean | null;
+      changedFiles: string[];
+      error?: string;
+    } = { branch: null, clean: null, changedFiles: [] };
+    try {
+      const { stdout } = await execFileAsync(
+        'git',
+        ['-C', detail.task.cwd, 'status', '--porcelain=v1', '--branch'],
+        { timeout: 5000, maxBuffer: 1024 * 1024 }
+      );
+      const lines = stdout.split('\n').filter(Boolean);
+      const header = lines.find((l) => l.startsWith('## ')) ?? '';
+      const branchMatch = header.match(/^## (?:No commits yet on |Initial commit on )?([^\s.]+)/);
+      const changed = lines.filter((l) => !l.startsWith('## '));
+      git = {
+        branch: branchMatch?.[1] ?? null,
+        clean: changed.length === 0,
+        changedFiles: changed.slice(0, 50),
+      };
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      git.error = message.split('\n').filter(Boolean).slice(-1)[0]?.slice(0, 200);
+    }
+    res.json({ ...detail, techStack: project?.techStack ?? null, git });
   });
 
   app.post('/api/agent/tasks/:id/cancel', writeLimiter, requireBoardAuth, (req, res) => {
@@ -838,12 +916,30 @@ export function createVirtualCompanyServer(
         res.status(400).json({ error: 'Invalid target filename.' });
         return;
       }
-      const updated = await simulation.reviseProject(slug, cleanInstructions, cleanFilename);
-      if (!updated) {
+      const project = simulation.getSnapshot().projects.find((p) => p.slug === slug);
+      if (!project) {
         res.status(404).json({ error: 'Project not found.' });
         return;
       }
-      res.json({ ok: true, project: updated });
+      let agentTask: AgentTaskSummary | null = null;
+      try {
+        agentTask = agentRunner.createTask({
+          prompt:
+            `Revise the project in this workspace per board feedback.\n\n` +
+            `Project: ${project.title} (${slug})\n` +
+            (cleanFilename ? `Focus file: ${cleanFilename}\n` : '') +
+            `Instructions: ${cleanInstructions}\n\n` +
+            `Run the project's tests/build yourself, fix in-scope failures, and finish with a summary of changed files and verification results.`,
+          slug,
+          agent: 'build',
+        });
+      } catch (err) {
+        res.status(503).json({
+          error: err instanceof Error ? err.message : String(err),
+        });
+        return;
+      }
+      res.status(202).json({ ok: true, project, agentTask });
     } catch (err) {
       next(err);
     }
@@ -1241,21 +1337,7 @@ export function createVirtualCompanyServer(
     res.status(500).json({ error: message });
   });
 
-  let timer: NodeJS.Timeout | null = null;
-  const tickMs = options.tickMs ?? 250;
-
-  const startLoop = () => {
-    if (timer) return;
-    timer = setInterval(() => {
-      simulation.step(tickMs / 1000);
-    }, tickMs);
-  };
-
   const close = async () => {
-    if (timer) {
-      clearInterval(timer);
-      timer = null;
-    }
     simulation.flush();
     agentRunner.shutdown();
     await simulation.drainAndDispose();
@@ -1277,7 +1359,6 @@ export function createVirtualCompanyServer(
     brain,
     db,
     agentRunner,
-    startLoop,
     close,
   };
 }

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -83,11 +83,19 @@ test('AI Virtual Company deploys and stops client projects via authenticated MCP
   await new Promise<void>((resolve) => mockMcpHttp.listen(0, '127.0.0.1', resolve));
   const mcpPort = (mockMcpHttp.address() as AddressInfo).port;
 
+  const fakeAgent = join(tmpWorkspace, 'fake-agent.sh');
+  writeFileSync(
+    fakeAgent,
+    '#!/bin/sh\nmkdir -p src\nprintf \'FROM node:20-alpine\\nCMD ["node","src/server.mjs"]\\n\' > Dockerfile\nprintf \'console.log("ok");\\n\' > src/server.mjs\nprintf \'{"name":"x","scripts":{"start":"node src/server.mjs"}}\\n\' > package.json\necho fake-build-done\nexit 0\n'
+  );
+  chmodSync(fakeAgent, 0o755);
+
   const srv = createVirtualCompanyServer({
     dbPath: ':memory:',
     tickMs: 100,
     llmMode: 'offline_autopilot',
     workspaceDir: tmpWorkspace,
+    agentBinary: fakeAgent,
     mcpDockerUrl: `http://127.0.0.1:${mcpPort}`,
     mcpDockerToken: 'secret-mcp-token',
     dockerPublicHost: 'demo.internal',
@@ -122,6 +130,18 @@ test('AI Virtual Company deploys and stops client projects via authenticated MCP
     });
     const dirJson = (await dirRes.json()) as { project: { slug: string } };
     const slug = dirJson.project.slug;
+
+    // Wait for the Agent Code build to finish writing project files.
+    for (let i = 0; i < 100; i++) {
+      const tasksRes = await fetch(`${baseUrl}/api/agent/tasks`);
+      const tasksData = (await tasksRes.json()) as {
+        tasks: Array<{ slug: string | null; agent?: string; status: string }>;
+      };
+      const build = tasksData.tasks.find((t) => t.slug === slug && t.agent === 'build');
+      if (build?.status === 'done') break;
+      if (i === 99) assert.fail('Agent Code build task did not complete');
+      await new Promise((r) => setTimeout(r, 100));
+    }
 
     const deployRes = await fetch(`${baseUrl}/api/projects/${slug}/deploy-docker`, {
       method: 'POST',
