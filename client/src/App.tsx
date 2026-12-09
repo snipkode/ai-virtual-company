@@ -330,6 +330,7 @@ export function App() {
 
   const handleControl = async (patch: {
     paused?: boolean;
+    halted?: boolean;
     speed?: 1 | 2 | 4;
     requireHumanBoardApproval?: boolean;
     autopilotEnabled?: boolean;

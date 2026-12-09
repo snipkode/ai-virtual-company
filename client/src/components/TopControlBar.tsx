@@ -15,6 +15,7 @@ import {
   RotateCcw,
   ShieldCheck,
   SlidersHorizontal,
+  Square,
   TrendingUp,
   UserCheck,
 } from 'lucide-react';
@@ -47,6 +48,7 @@ interface TopControlBarProps {
   onChangeCurrency: (curr: CurrencyCode) => void;
   onControl: (patch: {
     paused?: boolean;
+    halted?: boolean;
     speed?: 1 | 2 | 4;
     requireHumanBoardApproval?: boolean;
     autopilotEnabled?: boolean;
@@ -207,6 +209,21 @@ export function TopControlBar({
               </button>
             ))}
           </div>
+
+          <button
+            onClick={() => onControl({ halted: !config.halted })}
+            className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium transition active:scale-95 cursor-pointer ${
+              config.halted
+                ? 'border-rose-400/50 bg-rose-500/25 text-rose-100'
+                : 'border-white/10 bg-white/[0.05] text-slate-200 hover:bg-rose-500/15 hover:text-rose-200'
+            }`}
+            title={config.halted ? t.resumeWork : t.haltWork}
+          >
+            <Square className={`h-3 w-3 ${config.halted ? 'fill-current' : ''}`} />
+            <span className="hidden lg:inline">
+              {config.halted ? t.resumeWork : t.haltWork}
+            </span>
+          </button>
 
           {/* AI Brain Config Pill */}
           <button

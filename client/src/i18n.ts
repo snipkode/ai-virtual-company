@@ -19,6 +19,8 @@ export interface UiTranslations {
   efficiency: string;
   resume: string;
   pause: string;
+  haltWork: string;
+  resumeWork: string;
   gateLabel: string;
   gateBoard: string;
   gateAuto: string;
@@ -206,6 +208,8 @@ export const TRANSLATIONS: Record<LanguageCode, UiTranslations> = {
     efficiency: 'Efficiency:',
     resume: 'Resume',
     pause: 'Pause',
+    haltWork: 'Stop work',
+    resumeWork: 'Resume work',
     gateLabel: 'Gate:',
     gateBoard: 'Board',
     gateAuto: 'Auto',
@@ -434,6 +438,8 @@ export const TRANSLATIONS: Record<LanguageCode, UiTranslations> = {
     efficiency: 'Efisiensi:',
     resume: 'Lanjutkan',
     pause: 'Jeda',
+    haltWork: 'Hentikan kerja',
+    resumeWork: 'Lanjutkan kerja',
     gateLabel: 'Persetujuan:',
     gateBoard: 'Dewan',
     gateAuto: 'Otomatis',

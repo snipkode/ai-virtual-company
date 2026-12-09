@@ -83,7 +83,18 @@ export class CompanySimulation {
   public readonly docker: DockerDeployer;
   public readonly gitManager = new GitWorkspaceManager();
   private readonly verifier = new ProjectSandboxVerifier();
-  private readonly inFlightDialogues = new Set<string>();
+  private readonly dialogueQueue: Array<{
+    key: string;
+    initiatorId: string;
+    responderId: string;
+    channel: AgentMessage['channel'];
+    topic: string;
+    taskId?: string;
+  }> = [];
+  private readonly queuedDialogueKeys = new Set<string>();
+  private activeDialogueKey: string | null = null;
+  private dialoguePumpTimer: NodeJS.Timeout | null = null;
+  private workEpoch = 0;
   private readonly inFlightDeploys = new Map<string, Promise<RealProjectState | null>>();
   private readonly repairAttempted = new Set<string>();
   private readonly proxyBaseDomain: string | null;
@@ -127,6 +138,8 @@ export class CompanySimulation {
       const savedAgentMap = new Map(saved.agents.map((a) => [a.id, a]));
       this.config = {
         ...saved.config,
+        paused: saved.config.paused ?? false,
+        halted: saved.config.halted ?? false,
         language: saved.config.language ?? 'en',
         currency: saved.config.currency ?? 'IDR',
       };
@@ -184,6 +197,7 @@ export class CompanySimulation {
     } else {
       this.config = {
         paused: false,
+        halted: false,
         speed: 1,
         requireHumanBoardApproval: defaultRequireApproval,
         autopilotEnabled: defaultAutopilot,
@@ -309,6 +323,7 @@ export class CompanySimulation {
 
   public updateControl(patch: {
     paused?: boolean;
+    halted?: boolean;
     speed?: 1 | 2 | 4;
     requireHumanBoardApproval?: boolean;
     autopilotEnabled?: boolean;
@@ -320,6 +335,7 @@ export class CompanySimulation {
       this.db.resetState();
       this.config = {
         paused: false,
+        halted: false,
         speed: 1,
         requireHumanBoardApproval: patch.requireHumanBoardApproval ?? true,
         autopilotEnabled: patch.autopilotEnabled ?? false,
@@ -372,6 +388,58 @@ export class CompanySimulation {
           this.txt(
             'Communication language switched to English across all departments.',
             'Bahasa komunikasi seluruh departemen kini beralih ke Bahasa Indonesia sesuai arahan Dewan Pengawas.'
+          )
+        );
+      }
+    }
+    if (typeof patch.halted === 'boolean' && patch.halted !== this.config.halted) {
+      this.config.halted = patch.halted;
+      this.workEpoch += 1;
+      this.dialogueQueue.length = 0;
+      this.queuedDialogueKeys.clear();
+      this.activeDialogueKey = null;
+      if (this.dialoguePumpTimer) {
+        clearTimeout(this.dialoguePumpTimer);
+        this.dialoguePumpTimer = null;
+      }
+      if (patch.halted) {
+        for (const project of this.projects) {
+          if (project.codegenStatus === 'generating') {
+            project.codegenStatus = 'halted';
+            this.appendProjectBuildLog(
+              project,
+              'codegen',
+              'stderr',
+              'Board issued STOP — active generation cancelled.'
+            );
+            this.broadcast({ type: 'project_upsert', payload: project });
+          }
+        }
+        this.postMessage(
+          'coo',
+          'all',
+          'executive',
+          this.txt(
+            'Board issued STOP. Scheduled work and agent communication are halted until resumed.',
+            'Dewan mengeluarkan STOP. Pekerjaan terjadwal dan komunikasi agen dihentikan sampai dilanjutkan.'
+          )
+        );
+      } else {
+        for (const project of this.projects.slice()) {
+          if (project.codegenStatus !== 'halted') continue;
+          const directive = this.directives.find((d) => d.id === project.directiveId);
+          if (!directive) continue;
+          project.codegenStatus = 'generating';
+          this.startProjectCodegen(project, directive);
+          this.broadcast({ type: 'project_upsert', payload: project });
+        }
+        this.postMessage(
+          'coo',
+          'all',
+          'executive',
+          this.txt(
+            'Board lifted STOP. Work and agent communication resume in SDLC order.',
+            'Dewan mencabut STOP. Pekerjaan dan komunikasi agen dilanjutkan sesuai urutan SDLC.'
           )
         );
       }
@@ -532,7 +600,20 @@ export class CompanySimulation {
 
     this.broadcast({ type: 'project_upsert', payload: project });
 
-    // Kick off AI copy + full multi-file code generation asynchronously using active LLM (Claude / Ollama / OpenAI)
+    if (this.config.halted) {
+      project.codegenStatus = 'halted';
+      this.appendProjectBuildLog(
+        project,
+        'codegen',
+        'stderr',
+        'Board STOP is active — generation queued until work resumes.'
+      );
+      this.broadcast({ type: 'project_upsert', payload: project });
+      return project;
+    }
+
+    // Kick off AI copy + full multi-file code generation asynchronously using active LLM (Claude / Ollama / OpenCode / OpenAI)
+    const codegenEpoch = this.workEpoch;
     const copyJob = this.brain
       .generateProjectCopy(
         directive.title,
@@ -540,7 +621,7 @@ export class CompanySimulation {
         this.config.language
       )
       .then((copy) => {
-        if (this.disposed) return;
+        if (this.disposed || this.config.halted || codegenEpoch !== this.workEpoch) return;
         this.workspace.writeProjectFile(
           project,
           '02-marketing-copy.json',
@@ -555,6 +636,14 @@ export class CompanySimulation {
       });
     this.pendingPromises.add(copyJob);
 
+    this.startProjectCodegen(project, directive);
+
+    return project;
+  }
+
+  private startProjectCodegen(project: RealProjectState, directive: CompanyDirective): void {
+    const slug = project.slug;
+    const epoch = this.workEpoch;
     const codegenJob = this.brain
       .generateFullProjectBundle(
         slug,
@@ -563,13 +652,17 @@ export class CompanySimulation {
         this.config.language
       )
       .then(async (bundle) => {
-        if (this.disposed) return;
+        if (this.disposed || this.config.halted || epoch !== this.workEpoch) return;
         if (!bundle) {
+          const status = this.brain.getStatus();
+          const liveConfigured = status.mode !== 'offline_autopilot';
           this.appendProjectBuildLog(
             project,
             'codegen',
-            'info',
-            `Offline scaffold selected (${project.techStack ?? 'nodejs'}) — generating multi-file bundle`
+            liveConfigured ? 'stderr' : 'info',
+            liveConfigured
+              ? `Live AI (${status.mode}) did not return a project bundle — using offline scaffold fallback. Check API key/model settings.`
+              : `Offline scaffold selected (${project.techStack ?? 'nodejs'}) — generating multi-file bundle`
           );
           project.generationSource = 'offline_scaffold';
           project.codegenStatus = 'scaffold_ready';
@@ -578,7 +671,7 @@ export class CompanySimulation {
             this.workspace.getProjectDir(slug),
             slug
           );
-          if (!this.disposed) {
+          if (!this.disposed && !this.config.halted && epoch === this.workEpoch) {
             this.appendProjectBuildLog(
               project,
               'verify',
@@ -650,6 +743,7 @@ export class CompanySimulation {
           this.workspace.getProjectDir(slug),
           slug
         );
+        if (this.disposed || this.config.halted || epoch !== this.workEpoch) return;
         if (!res.buildPassed || !res.qaPassed) {
           // Keep AI custom UI/frontend while ensuring runnable container backend/tests
           if (bundle.techStack === 'nodejs') {
@@ -665,8 +759,10 @@ export class CompanySimulation {
             this.workspace.getProjectDir(slug),
             slug
           );
-          if (!this.disposed) this.applyVerificationResult(project, healed);
-        } else if (!this.disposed) {
+          if (!this.disposed && !this.config.halted && epoch === this.workEpoch) {
+            this.applyVerificationResult(project, healed);
+          }
+        } else if (!this.disposed && !this.config.halted && epoch === this.workEpoch) {
           this.applyVerificationResult(project, res);
         }
       })
@@ -674,8 +770,6 @@ export class CompanySimulation {
         this.pendingPromises.delete(codegenJob);
       });
     this.pendingPromises.add(codegenJob);
-
-    return project;
   }
 
   private createDirectiveInternal(
@@ -1082,7 +1176,7 @@ export class CompanySimulation {
   }
 
   public step(baseDtSeconds: number): void {
-    if (this.config.paused) return;
+    if (this.config.paused || this.config.halted) return;
 
     const dt = baseDtSeconds * this.config.speed;
     this.config.tickCount += 1;
@@ -1559,7 +1653,9 @@ export class CompanySimulation {
     if (
       (hasActiveWork || this.config.autopilotEnabled) &&
       this.config.tickCount >= this.nextDialogueAllowedTick &&
-      this.inFlightDialogues.size === 0
+      this.dialogueQueue.length === 0 &&
+      this.activeDialogueKey === null &&
+      this.dialoguePumpTimer === null
     ) {
       this.nextDialogueAllowedTick = this.config.tickCount + 22;
       const pool = this.agents.filter((a) => a.activity !== 'walking' && a.activity !== 'break');
@@ -2472,17 +2568,29 @@ export class CompanySimulation {
     topic: string,
     taskId?: string
   ): void {
-    if (this.disposed || initiatorId === responderId) return;
+    if (this.disposed || this.config.halted || initiatorId === responderId) return;
     const convKey = `${initiatorId}:${responderId}:${topic.slice(0, 32)}`;
-    if (this.inFlightDialogues.has(convKey) || this.inFlightDialogues.size >= 2) {
+    if (this.activeDialogueKey === convKey || this.queuedDialogueKeys.has(convKey)) return;
+
+    this.queuedDialogueKeys.add(convKey);
+    this.dialogueQueue.push({ key: convKey, initiatorId, responderId, channel, topic, taskId });
+    this.processDialogueQueue();
+  }
+
+  private processDialogueQueue(): void {
+    if (this.disposed || this.config.halted || this.activeDialogueKey) return;
+    const entry = this.dialogueQueue.shift();
+    if (!entry) return;
+    this.queuedDialogueKeys.delete(entry.key);
+
+    const initiator = this.agents.find((a) => a.id === entry.initiatorId);
+    const responder = this.agents.find((a) => a.id === entry.responderId);
+    if (!initiator || !responder) {
+      this.processDialogueQueue();
       return;
     }
 
-    const initiator = this.agents.find((a) => a.id === initiatorId);
-    const responder = this.agents.find((a) => a.id === responderId);
-    if (!initiator || !responder) return;
-
-    this.inFlightDialogues.add(convKey);
+    this.activeDialogueKey = entry.key;
 
     // Walk over to peer only when physically communicating across desks
     if (
@@ -2502,46 +2610,51 @@ export class CompanySimulation {
     const context = this.buildCompanyContextSummary();
     const lang = this.config.language;
     const currency = this.config.currency;
+    const epoch = this.workEpoch;
+    const cancelled = () => this.disposed || this.config.halted || epoch !== this.workEpoch;
 
     const job = (async () => {
       const turn1 = await this.brain.generatePeerDialogueTurn(
         initiator,
         responder,
-        topic,
+        entry.topic,
         null,
         context,
         lang,
         currency
       );
-      if (this.disposed) return;
+      if (cancelled()) return;
 
       initiator.tokensUsed += turn1.tokens;
       this.financials.totalComputeCostUsd += (turn1.tokens / 1000) * 0.002;
       initiator.speechBubble = turn1.reply.slice(0, 72) + (turn1.reply.length > 72 ? '...' : '');
       initiator.speechExpiresAt = Date.now() + 6500;
-      this.postMessage(initiator.id, responder.id, channel, turn1.reply, taskId);
+      this.postMessage(initiator.id, responder.id, entry.channel, turn1.reply, entry.taskId);
       this.appendAgentLog(
         initiator.id,
         'comms',
         `-> ${responder.title}: ${turn1.reply.slice(0, 75)}`
       );
 
+      await this.delayDialogue(900);
+      if (cancelled()) return;
+
       const turn2 = await this.brain.generatePeerDialogueTurn(
         responder,
         initiator,
-        topic,
+        entry.topic,
         turn1.reply,
         context,
         lang,
         currency
       );
-      if (this.disposed) return;
+      if (cancelled()) return;
 
       responder.tokensUsed += turn2.tokens;
       this.financials.totalComputeCostUsd += (turn2.tokens / 1000) * 0.002;
       responder.speechBubble = turn2.reply.slice(0, 72) + (turn2.reply.length > 72 ? '...' : '');
       responder.speechExpiresAt = Date.now() + 6500;
-      this.postMessage(responder.id, initiator.id, channel, turn2.reply, taskId);
+      this.postMessage(responder.id, initiator.id, entry.channel, turn2.reply, entry.taskId);
       this.appendAgentLog(
         responder.id,
         'comms',
@@ -2549,11 +2662,23 @@ export class CompanySimulation {
       );
       this.persist();
     })().finally(() => {
-      this.inFlightDialogues.delete(convKey);
       this.pendingPromises.delete(job);
+      if (this.activeDialogueKey === entry.key) this.activeDialogueKey = null;
+      if (this.disposed || this.config.halted) return;
+      if (this.dialoguePumpTimer) clearTimeout(this.dialoguePumpTimer);
+      this.dialoguePumpTimer = setTimeout(() => {
+        this.dialoguePumpTimer = null;
+        this.processDialogueQueue();
+      }, 1100);
     });
 
     this.pendingPromises.add(job);
+  }
+
+  private delayDialogue(ms: number): Promise<void> {
+    return new Promise((resolve) => {
+      setTimeout(resolve, ms);
+    });
   }
 
   public async stopProjectDocker(slug: string): Promise<RealProjectState | null> {
@@ -2970,6 +3095,12 @@ export class CompanySimulation {
 
   public async drainAndDispose(): Promise<void> {
     this.disposed = true;
+    this.dialogueQueue.length = 0;
+    this.queuedDialogueKeys.clear();
+    if (this.dialoguePumpTimer) {
+      clearTimeout(this.dialoguePumpTimer);
+      this.dialoguePumpTimer = null;
+    }
     await Promise.allSettled([...this.pendingPromises]);
   }
 

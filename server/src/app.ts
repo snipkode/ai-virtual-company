@@ -329,19 +329,24 @@ export function createVirtualCompanyServer(
   const db = new CompanyDatabase(options.dbPath);
   const savedLlm = db.loadLlmSettings();
 
+  const envLlm = {
+    mode: options.llmMode,
+    apiKey: options.llmApiKey,
+    baseUrl: options.llmBaseUrl,
+    model: options.llmModel,
+  };
+  const envHasKey = Boolean(options.llmApiKey?.trim());
+  const savedHasKey = Boolean(savedLlm?.apiKey?.trim());
+  const preferEnv = !savedLlm || (envHasKey && !savedHasKey);
+
   const brain = new HybridAiBrain(
-    savedLlm
-      ? {
-          mode: savedLlm.mode,
-          apiKey: savedLlm.apiKey,
-          baseUrl: savedLlm.baseUrl,
-          model: savedLlm.model,
-        }
+    preferEnv
+      ? envLlm
       : {
-          mode: options.llmMode,
-          apiKey: options.llmApiKey,
-          baseUrl: options.llmBaseUrl,
-          model: options.llmModel,
+          mode: savedLlm!.mode,
+          apiKey: savedLlm!.apiKey,
+          baseUrl: savedLlm!.baseUrl,
+          model: savedLlm!.model,
         }
   );
 
@@ -537,6 +542,7 @@ export function createVirtualCompanyServer(
   app.post('/api/simulation/control', writeLimiter, requireBoardAuth, (req, res) => {
     const body = (req.body ?? {}) as {
       paused?: boolean;
+      halted?: boolean;
       speed?: 1 | 2 | 4;
       requireHumanBoardApproval?: boolean;
       autopilotEnabled?: boolean;

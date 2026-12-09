@@ -290,6 +290,7 @@ export interface LlmConfigStatus {
 
 export interface SimulationConfig {
   paused: boolean;
+  halted: boolean;
   speed: 1 | 2 | 4;
   requireHumanBoardApproval: boolean;
   autopilotEnabled: boolean;
@@ -386,7 +387,7 @@ export interface RealProjectState {
   title: string;
   template: 'landing_page' | 'digital_product' | 'fullstack_app';
   techStack?: 'nodejs' | 'python';
-  codegenStatus?: 'generating' | 'ai_ready' | 'scaffold_ready';
+  codegenStatus?: 'generating' | 'ai_ready' | 'scaffold_ready' | 'halted';
   stage: 'planning' | 'design_copy' | 'building' | 'verifying' | 'pending_deploy' | 'live';
   generationSource?:
     | 'claude_api'
