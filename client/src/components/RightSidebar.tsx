@@ -60,6 +60,7 @@ interface RightSidebarProps {
   onInspectTask: (task: WorkTask) => void;
   onInspectProjectFile: (slug: string, filename: string) => void;
   onInspectPullRequest: (slug: string, ref: string, branch: string) => void;
+  onInspectBuildStream: (slug: string) => void;
   onPushGitRemote: (slug: string, existingRemote?: string | null) => Promise<void>;
   onInspectDockerLogs: (slug: string) => void;
   onRemoveDockerContainer: (containerName: string) => Promise<void>;
@@ -89,6 +90,7 @@ export function RightSidebar({
   onInspectTask,
   onInspectProjectFile,
   onInspectPullRequest,
+  onInspectBuildStream,
   onPushGitRemote,
   onInspectDockerLogs,
   onRemoveDockerContainer,
@@ -613,6 +615,37 @@ export function RightSidebar({
                         Test: {prj.testSummary}
                       </div>
                     )}
+
+                    {/* Live Build / Codegen / Docker Streaming Ticker */}
+                    <div className="rounded border border-slate-800 bg-[#050b16] p-2 space-y-1">
+                      <div className="flex items-center justify-between font-mono text-[9px]">
+                        <span className="inline-flex items-center gap-1.5 text-emerald-300 font-semibold">
+                          <span
+                            className={`h-1.5 w-1.5 rounded-full ${
+                              prj.codegenStatus === 'generating' || prj.deployment?.status === 'deploying'
+                                ? 'bg-emerald-400 animate-pulse'
+                                : 'bg-cyan-400'
+                            }`}
+                          />
+                          {t.buildConsoleBtn} ({prj.buildLogs?.length ?? 0})
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => onInspectBuildStream(prj.slug)}
+                          className="text-cyan-400 hover:text-cyan-300 cursor-pointer"
+                        >
+                          Console ↗
+                        </button>
+                      </div>
+                      {(prj.buildLogs ?? []).slice(-2).map((line, i) => (
+                        <div
+                          key={i}
+                          className="truncate font-mono text-[9px] text-slate-300"
+                        >
+                          {line}
+                        </div>
+                      ))}
+                    </div>
 
                     {/* Local Git Repository & Pull Requests linked to Docker Deploy */}
                     {prj.gitRepo && (

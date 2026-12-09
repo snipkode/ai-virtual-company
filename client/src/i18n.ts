@@ -140,6 +140,7 @@ export interface UiTranslations {
   pruneExitedBtn: string;
   pushRemoteBtn: string;
   invoiceBtn: string;
+  buildConsoleBtn: string;
   controlsBtn: string;
   hideTopBar: string;
   showTopBar: string;
@@ -316,6 +317,7 @@ export const TRANSLATIONS: Record<LanguageCode, UiTranslations> = {
     pruneExitedBtn: 'Prune Exited',
     pushRemoteBtn: 'Push Remote',
     invoiceBtn: 'Invoice',
+    buildConsoleBtn: 'Live Stream',
     taskStatusLabels: {
       backlog: 'Backlog',
       in_progress: 'In Progress',
@@ -516,6 +518,7 @@ export const TRANSLATIONS: Record<LanguageCode, UiTranslations> = {
     pruneExitedBtn: 'Bersihkan Exited',
     pushRemoteBtn: 'Push Remote',
     invoiceBtn: 'Invoice',
+    buildConsoleBtn: 'Stream Live',
     taskStatusLabels: {
       backlog: 'Antrean',
       in_progress: 'Dikerjakan',

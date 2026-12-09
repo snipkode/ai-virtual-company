@@ -346,6 +346,14 @@ export interface ProjectGitRepoInfo {
   pullRequests: ProjectPullRequest[];
 }
 
+export interface ProjectBuildStreamEvent {
+  slug: string;
+  stage: 'codegen' | 'verify' | 'git_pr' | 'docker_build' | 'docker_run';
+  stream: 'stdout' | 'stderr' | 'info';
+  line: string;
+  timestamp: number;
+}
+
 export interface RealProjectState {
   id: string;
   directiveId: string;
@@ -363,6 +371,7 @@ export interface RealProjectState {
   qaPassed: boolean;
   securityPassed: boolean;
   testSummary: string | null;
+  buildLogs?: string[];
   gitRepo?: ProjectGitRepoInfo;
   deployment?: ProjectDeploymentInfo;
   deployedAt: number | null;
@@ -418,5 +427,6 @@ export type WsServerEvent =
   | { type: 'approval_upsert'; payload: ApprovalRequest }
   | { type: 'ticket_upsert'; payload: SupportTicket }
   | { type: 'project_upsert'; payload: RealProjectState }
+  | { type: 'project_build_log'; payload: ProjectBuildStreamEvent }
   | { type: 'agent_log'; payload: AgentWorkLogEntry }
   | { type: 'llm_status'; payload: LlmConfigStatus };

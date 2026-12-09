@@ -112,7 +112,9 @@ test('Board Directive Software Factory builds multi-file app, runs real node --t
     assert.ok(snapMessages.some((m) => m.fromAgentId !== 'ceo' && m.toAgentId !== 'all'));
 
     const fileNames = verifiedProject.files.map((f) => f.filename);
+    assert.ok((finalPrj as { buildLogs?: string[] }).buildLogs?.length);
     for (const expected of [
+      '.github/workflows/ci.yml',
       'package.json',
       'schema.sql',
       'src/domain.mjs',

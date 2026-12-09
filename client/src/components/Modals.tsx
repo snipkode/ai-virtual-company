@@ -675,3 +675,76 @@ export function ContainerLogsModal({
     </div>
   );
 }
+
+export function BuildStreamModal({
+  project,
+  onClose,
+}: {
+  project: {
+    slug: string;
+    title: string;
+    stage: string;
+    codegenStatus?: string;
+    deploymentStatus?: string;
+    lines: string[];
+  };
+  onClose: () => void;
+}) {
+  const isActive =
+    project.codegenStatus === 'generating' ||
+    project.deploymentStatus === 'deploying';
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm">
+      <div className="flex max-h-[85vh] w-full max-w-3xl flex-col rounded-xl border border-emerald-500/40 bg-slate-950 shadow-2xl">
+        <div className="flex items-center justify-between border-b border-slate-800 px-5 py-3.5">
+          <div className="flex items-center gap-2.5">
+            <span
+              className={`h-2.5 w-2.5 rounded-full ${
+                isActive ? 'bg-emerald-400 animate-pulse' : 'bg-cyan-400'
+              }`}
+            />
+            <div>
+              <h2 className="font-mono text-sm font-bold text-white">
+                LIVE BUILD STREAM · {project.slug}
+              </h2>
+              <p className="text-[11px] text-slate-400">
+                {project.title} · Stage: {project.stage}
+              </p>
+            </div>
+          </div>
+          <button
+            onClick={onClose}
+            className="text-slate-400 hover:text-white cursor-pointer"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+        <div className="flex-1 overflow-y-auto bg-[#040914] p-4 font-mono text-[11px] space-y-1">
+          {project.lines.length === 0 ? (
+            <p className="text-slate-500">
+              Waiting for build, verification, or docker build events...
+            </p>
+          ) : (
+            project.lines.map((line, idx) => (
+              <div
+                key={idx}
+                className={
+                  line.includes('ERROR') || line.includes('FAIL')
+                    ? 'text-rose-300'
+                    : line.includes('[docker_build]')
+                      ? 'text-sky-300'
+                      : line.includes('[git_pr]')
+                        ? 'text-purple-300'
+                        : 'text-emerald-300'
+                }
+              >
+                {line}
+              </div>
+            ))
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

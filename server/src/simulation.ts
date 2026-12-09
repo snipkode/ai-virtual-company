@@ -481,6 +481,7 @@ export class CompanySimulation {
       qaPassed: false,
       securityPassed: false,
       testSummary: null,
+      buildLogs: [],
       gitRepo: {
         initialized: false,
         repoPath: this.workspace.getProjectDir(slug),
@@ -493,13 +494,26 @@ export class CompanySimulation {
     };
     this.projects.unshift(project);
 
-    // Ensure .dockerignore and local Git repository (`main`) exist from project creation
+    // Ensure .dockerignore, GitHub Actions CI, and local Git repository (`main`) exist
     this.workspace.writeProjectFile(
       project,
       '.dockerignore',
       this.workspace.generateProjectDockerignore(),
       'devops',
       'Docker Ignore'
+    );
+    this.workspace.writeProjectFile(
+      project,
+      '.github/workflows/ci.yml',
+      this.workspace.generateCiWorkflowYaml(slug, project.techStack ?? 'nodejs'),
+      'devops',
+      'GitHub Actions CI'
+    );
+    this.appendProjectBuildLog(
+      project,
+      'codegen',
+      'info',
+      `Initialized workspace (${(project.techStack ?? 'nodejs').toUpperCase()}) + GitHub Actions CI workflow`
     );
     const dirPath = this.workspace.getProjectDir(slug);
     const gitInitJob = this.gitManager
@@ -548,6 +562,12 @@ export class CompanySimulation {
       .then(async (bundle) => {
         if (this.disposed) return;
         if (!bundle) {
+          this.appendProjectBuildLog(
+            project,
+            'codegen',
+            'info',
+            `Offline scaffold selected (${project.techStack ?? 'nodejs'}) — generating multi-file bundle`
+          );
           project.generationSource = 'offline_scaffold';
           project.codegenStatus = 'scaffold_ready';
           this.ensureFullstackProjectFiles(project, true);
@@ -555,13 +575,27 @@ export class CompanySimulation {
             this.workspace.getProjectDir(slug),
             slug
           );
-          if (!this.disposed) this.applyVerificationResult(project, fallbackRes);
+          if (!this.disposed) {
+            this.appendProjectBuildLog(
+              project,
+              'verify',
+              fallbackRes.qaPassed ? 'stdout' : 'stderr',
+              `Verification complete: ${fallbackRes.testSummary}`
+            );
+            this.applyVerificationResult(project, fallbackRes);
+          }
           return;
         }
 
         project.generationSource = bundle.source;
         project.techStack = bundle.techStack;
         project.codegenStatus = 'ai_ready';
+        this.appendProjectBuildLog(
+          project,
+          'codegen',
+          'stdout',
+          `AI (${bundle.source}, ${bundle.techStack}) generated ${Object.keys(bundle.files).length} files`
+        );
 
         for (const [relPath, content] of Object.entries(bundle.files)) {
           this.workspace.writeProjectFile(
@@ -570,6 +604,12 @@ export class CompanySimulation {
             content,
             'fullstack',
             `AI (${bundle.source})`
+          );
+          this.appendProjectBuildLog(
+            project,
+            'codegen',
+            'info',
+            `Wrote ${relPath} (${Buffer.byteLength(content, 'utf-8')} B)`
           );
         }
 
@@ -793,6 +833,7 @@ export class CompanySimulation {
       qaPassed: false,
       securityPassed: false,
       testSummary: null,
+      buildLogs: [],
       gitRepo: {
         initialized: false,
         repoPath: this.workspace.getProjectDir(slug),
@@ -805,13 +846,26 @@ export class CompanySimulation {
     };
     this.projects.unshift(project);
 
-    // Ensure .dockerignore and local Git repository (`main`) exist from project creation
+    // Ensure .dockerignore, GitHub Actions CI, and local Git repository (`main`) exist
     this.workspace.writeProjectFile(
       project,
       '.dockerignore',
       this.workspace.generateProjectDockerignore(),
       'devops',
       'Docker Ignore'
+    );
+    this.workspace.writeProjectFile(
+      project,
+      '.github/workflows/ci.yml',
+      this.workspace.generateCiWorkflowYaml(slug, project.techStack ?? 'nodejs'),
+      'devops',
+      'GitHub Actions CI'
+    );
+    this.appendProjectBuildLog(
+      project,
+      'codegen',
+      'info',
+      `Initialized workspace (${(project.techStack ?? 'nodejs').toUpperCase()}) + GitHub Actions CI workflow`
     );
     const dirPath = this.workspace.getProjectDir(slug);
     const gitInitJob = this.gitManager
@@ -1950,6 +2004,15 @@ export class CompanySimulation {
           'Docker Ignore'
         );
       }
+      if (!this.workspace.readProjectFile(project.slug, '.github/workflows/ci.yml')) {
+        this.workspace.writeProjectFile(
+          project,
+          '.github/workflows/ci.yml',
+          this.workspace.generateCiWorkflowYaml(project.slug, 'python'),
+          'devops',
+          'GitHub Actions CI'
+        );
+      }
       return;
     }
 
@@ -2083,6 +2146,15 @@ export class CompanySimulation {
         'Docker Ignore'
       );
     }
+    if (!this.workspace.readProjectFile(project.slug, '.github/workflows/ci.yml')) {
+      this.workspace.writeProjectFile(
+        project,
+        '.github/workflows/ci.yml',
+        this.workspace.generateCiWorkflowYaml(project.slug, 'nodejs'),
+        'devops',
+        'GitHub Actions CI'
+      );
+    }
   }
 
   public async deployProjectToDocker(
@@ -2139,11 +2211,22 @@ export class CompanySimulation {
     const spot = SERVER_CHECK_SPOTS[Math.floor(Math.random() * SERVER_CHECK_SPOTS.length)];
     this.moveAgentTo('devops', spot, `${this.txt('Containerizing', 'Membangun Docker')} ${slug}`);
 
+    this.appendProjectBuildLog(
+      project,
+      'docker_build',
+      'info',
+      `Starting Docker container build for ${project.slug} (${gitBranch}${gitCommitSha ? `:${gitCommitSha}` : ''})`
+    );
     const result = await this.docker.deployProject(
       project.slug,
       projectDir,
       preferredPort,
-      { branch: gitBranch, commitSha: gitCommitSha }
+      { branch: gitBranch, commitSha: gitCommitSha },
+      (stream, line) => {
+        if (!this.disposed) {
+          this.appendProjectBuildLog(project, 'docker_build', stream, line);
+        }
+      }
     );
     project.deployment = result;
     if (result.status === 'running') {
@@ -2277,6 +2360,12 @@ export class CompanySimulation {
             `Membuka Git PR ${res.branch} (${res.commitSha ?? 'lokal'}): ${res.diffSummary}`
           )
         );
+        this.appendProjectBuildLog(
+          project,
+          'git_pr',
+          'info',
+          `PR opened: ${res.branch} (${res.commitSha ?? 'local'}) — ${res.diffSummary}`
+        );
         this.broadcast({ type: 'project_upsert', payload: project });
       })
       .finally(() => this.pendingPromises.delete(job));
@@ -2308,6 +2397,12 @@ export class CompanySimulation {
             `Merged PR ${pr.branch} -> main (${pr.mergeCommitSha ?? 'clean'})`,
             `Menggabungkan PR ${pr.branch} -> main (${pr.mergeCommitSha ?? 'clean'})`
           )
+        );
+        this.appendProjectBuildLog(
+          project,
+          'git_pr',
+          'stdout',
+          `Merged ${pr.branch} -> main (${pr.mergeCommitSha ?? 'clean'})`
         );
         this.broadcast({ type: 'project_upsert', payload: project });
 
@@ -2580,6 +2675,12 @@ export class CompanySimulation {
     project.qaPassed = res.qaPassed;
     project.securityPassed = res.securityPassed;
     project.testSummary = res.testSummary;
+    this.appendProjectBuildLog(
+      project,
+      'verify',
+      res.buildPassed && res.qaPassed ? 'stdout' : 'stderr',
+      `Build: ${res.buildPassed ? 'PASS' : 'FAIL'} | QA: ${res.testSummary} | Sec: ${res.securityPassed ? 'CLEAR' : 'FLAG'}`
+    );
     this.appendAgentLog(
       'qa',
       'qa',
@@ -2704,6 +2805,35 @@ export class CompanySimulation {
       totalFormatted,
       markdown: lines.join('\n'),
     };
+  }
+
+  private appendProjectBuildLog(
+    project: RealProjectState,
+    stage: 'codegen' | 'verify' | 'git_pr' | 'docker_build' | 'docker_run',
+    stream: 'stdout' | 'stderr' | 'info',
+    line: string
+  ): void {
+    const clean = line.trim().slice(0, 220);
+    if (!clean) return;
+    const stamp = new Date().toISOString().slice(11, 19);
+    const formatted = `[${stamp}] [${stage}] ${clean}`;
+    if (!Array.isArray(project.buildLogs)) {
+      project.buildLogs = [];
+    }
+    project.buildLogs.push(formatted);
+    if (project.buildLogs.length > 60) {
+      project.buildLogs = project.buildLogs.slice(-60);
+    }
+    this.broadcast({
+      type: 'project_build_log',
+      payload: {
+        slug: project.slug,
+        stage,
+        stream,
+        line: formatted,
+        timestamp: Date.now(),
+      },
+    });
   }
 
   public flush(): void {

@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { createServer as createNetServer } from 'node:net';
 import { join } from 'node:path';
@@ -218,11 +218,58 @@ export class DockerDeployer {
     }
   }
 
+  private runDockerStreaming(
+    args: string[],
+    cwd: string,
+    timeoutMs: number,
+    onLine?: (stream: 'stdout' | 'stderr', line: string) => void
+  ): Promise<void> {
+    return new Promise((resolve, reject) => {
+      const child = spawn('docker', args, { cwd });
+      let lastErrorTail = '';
+      const timer = setTimeout(() => {
+        child.kill();
+        reject(new Error(`Docker command timed out after ${Math.round(timeoutMs / 1000)}s`));
+      }, timeoutMs);
+
+      const forwardChunk = (stream: 'stdout' | 'stderr', chunk: Buffer) => {
+        const text = chunk.toString('utf-8');
+        for (const raw of text.split(/\r?\n/)) {
+          const clean = raw.trim();
+          if (!clean) continue;
+          if (stream === 'stderr') lastErrorTail = clean;
+          onLine?.(stream, clean.slice(0, 220));
+        }
+      };
+
+      child.stdout.on('data', (c: Buffer) => forwardChunk('stdout', c));
+      child.stderr.on('data', (c: Buffer) => forwardChunk('stderr', c));
+
+      child.on('error', (err) => {
+        clearTimeout(timer);
+        reject(err);
+      });
+      child.on('close', (code) => {
+        clearTimeout(timer);
+        if (code === 0) {
+          resolve();
+        } else {
+          reject(
+            new Error(
+              lastErrorTail || `Command failed (exit ${code}): docker ${args.join(' ')}`
+            )
+          );
+        }
+      });
+    });
+  }
+
   public async deployProject(
     slug: string,
     projectDir: string,
     preferredPort?: number,
-    gitMeta?: { branch?: string | null; commitSha?: string | null }
+    gitMeta?: { branch?: string | null; commitSha?: string | null },
+    onBuildLog?: (stream: 'stdout' | 'stderr', line: string) => void
   ): Promise<ProjectDeploymentInfo> {
     if (!SAFE_SLUG_RE.test(slug)) {
       throw new Error('Invalid project slug for Docker deployment.');
@@ -236,6 +283,7 @@ export class DockerDeployer {
     if (this.mcpUrl) {
       const hostPort = await this.findAvailablePort(preferredPort);
       try {
+        onBuildLog?.('stdout', `[mcp-docker] Packaging workspace & dispatching build (${imageTag})...`);
         const files = this.collectFilesMap(projectDir);
         const result = await this.callMcpTool('docker_deploy_project', {
           slug: slug.toLowerCase(),
@@ -247,6 +295,7 @@ export class DockerDeployer {
         if (!result.ok) {
           throw new Error(String(result.error || 'MCP Docker deployment failed'));
         }
+        onBuildLog?.('stdout', `[mcp-docker] Container ${result.containerName || containerName} live on port ${result.hostPort || hostPort}`);
         return {
           target: 'mcp_docker',
           status: 'running',
@@ -260,6 +309,8 @@ export class DockerDeployer {
           updatedAt: Date.now(),
         };
       } catch (err) {
+        const msg = this.formatExecError(err);
+        onBuildLog?.('stderr', `[mcp-docker] ERROR: ${msg}`);
         return {
           target: 'mcp_docker',
           status: 'failed',
@@ -267,7 +318,7 @@ export class DockerDeployer {
           imageTag,
           hostPort,
           liveUrl: null,
-          lastError: this.formatExecError(err),
+          lastError: msg,
           gitBranch,
           gitCommitSha,
           updatedAt: Date.now(),
@@ -277,16 +328,14 @@ export class DockerDeployer {
 
     let hostPort = preferredPort ?? this.nextPort;
     try {
-      const buildArgs = ['build', '-t', imageTag];
+      const buildArgs = ['build', '--progress=plain', '-t', imageTag];
       if (gitCommitSha) {
         buildArgs.push('--label', `avc.git.commit=${gitCommitSha}`);
       }
       buildArgs.push('--label', `avc.git.branch=${gitBranch}`, '.');
 
-      await execFileAsync('docker', buildArgs, {
-        cwd: projectDir,
-        timeout: 90_000,
-      });
+      onBuildLog?.('stdout', `$ docker build -t ${imageTag} . (branch: ${gitBranch})`);
+      await this.runDockerStreaming(buildArgs, projectDir, 90_000, onBuildLog);
 
       // Remove existing container with same slug first so its old port is released cleanly
       try {
@@ -314,6 +363,7 @@ export class DockerDeployer {
           runArgs.push('--label', `avc.git.commit=${gitCommitSha}`);
         }
         runArgs.push('-p', `${port}:3000`, imageTag);
+        onBuildLog?.('stdout', `$ docker run -d --name ${containerName} -p ${port}:3000 ${imageTag}`);
         await execFileAsync('docker', runArgs, { timeout: 15_000 });
       };
 
@@ -332,6 +382,7 @@ export class DockerDeployer {
         });
       }
 
+      onBuildLog?.('stdout', `[docker] Container ${containerName} healthy at http://${this.publicHost}:${hostPort}`);
       return {
         target: 'docker_cli',
         status: 'running',
@@ -345,6 +396,8 @@ export class DockerDeployer {
         updatedAt: Date.now(),
       };
     } catch (err) {
+      const msg = this.formatExecError(err);
+      onBuildLog?.('stderr', `[docker] ERROR: ${msg}`);
       return {
         target: 'docker_cli',
         status: 'failed',
@@ -352,7 +405,7 @@ export class DockerDeployer {
         imageTag,
         hostPort,
         liveUrl: null,
-        lastError: this.formatExecError(err),
+        lastError: msg,
         gitBranch,
         gitCommitSha,
         updatedAt: Date.now(),

@@ -19,6 +19,7 @@ import type {
 import { AgentInspectorDrawer } from './components/AgentInspectorDrawer';
 import { CctvMonitorPanel } from './components/CctvMonitorPanel';
 import {
+  BuildStreamModal,
   ContainerLogsModal,
   DirectiveModal,
   LlmSettingsModal,
@@ -56,6 +57,7 @@ export function App() {
     memory?: string;
     netIo?: string;
   } | null>(null);
+  const [inspectedBuildStreamSlug, setInspectedBuildStreamSlug] = useState<string | null>(null);
   const [showDirectiveModal, setShowDirectiveModal] = useState(false);
   const [showLlmModal, setShowLlmModal] = useState(false);
   const [topBarHidden, setTopBarHidden] = useState(false);
@@ -179,6 +181,20 @@ export function App() {
                   )
                 : [msg.payload, ...(prev.projects ?? [])];
             return { ...prev, projects: nextProjects };
+          }
+
+          if (msg.type === 'project_build_log') {
+            return {
+              ...prev,
+              projects: (prev.projects ?? []).map((p) =>
+                p.slug === msg.payload.slug
+                  ? {
+                      ...p,
+                      buildLogs: [...(p.buildLogs ?? []).slice(-59), msg.payload.line],
+                    }
+                  : p
+              ),
+            };
           }
 
           if (msg.type === 'agent_log') {
@@ -588,6 +604,7 @@ export function App() {
             onInspectTask={(task) => setInspectedTaskId(task.id)}
             onInspectProjectFile={handleInspectProjectFile}
             onInspectPullRequest={handleInspectPullRequest}
+            onInspectBuildStream={(slug) => setInspectedBuildStreamSlug(slug)}
             onPushGitRemote={handlePushGitRemote}
             onInspectDockerLogs={handleInspectDockerLogs}
             onRemoveDockerContainer={handleRemoveDockerContainer}
@@ -649,6 +666,24 @@ export function App() {
           onClose={() => setInspectedDockerLogs(null)}
         />
       )}
+
+      {inspectedBuildStreamSlug && (() => {
+        const bp = (state.projects ?? []).find((p) => p.slug === inspectedBuildStreamSlug);
+        if (!bp) return null;
+        return (
+          <BuildStreamModal
+            project={{
+              slug: bp.slug,
+              title: bp.title,
+              stage: bp.stage,
+              codegenStatus: bp.codegenStatus,
+              deploymentStatus: bp.deployment?.status,
+              lines: bp.buildLogs ?? [],
+            }}
+            onClose={() => setInspectedBuildStreamSlug(null)}
+          />
+        );
+      })()}
     </div>
   );
 }

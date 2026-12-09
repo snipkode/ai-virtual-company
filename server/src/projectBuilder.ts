@@ -288,6 +288,59 @@ test('Generated product server handles health, items CRUD, and lead capture', as
 `;
   }
 
+  public generateCiWorkflowYaml(
+    slug: string,
+    techStack: 'nodejs' | 'python' = 'nodejs'
+  ): string {
+    if (techStack === 'python') {
+      return `name: CI Verify & Docker Build (${slug})
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  verify-and-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Syntax & Unit Tests
+        run: |
+          python -m py_compile src/server.py
+          python -m unittest discover -s tests -p "*test*.py"
+      - name: Build Docker Image
+        run: docker build -t avc-client-${slug}:ci .
+`;
+    }
+
+    return `name: CI Verify & Docker Build (${slug})
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  verify-and-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Syntax & Integration Tests
+        run: |
+          node --check src/server.mjs
+          node --test tests/*.test.mjs
+      - name: Build Docker Image
+        run: docker build -t avc-client-${slug}:ci .
+`;
+  }
+
   public generatePythonDockerfile(): string {
     return `FROM python:3.12-alpine
 WORKDIR /app
