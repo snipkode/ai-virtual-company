@@ -627,16 +627,32 @@ export function RightSidebar({
 
               {projects.map((prj) => {
                 const hasHtml = prj.files.some((f) => f.filename === 'index.html');
+                const visibleFiles = prj.files.slice(0, 6);
+                const hiddenFileCount = Math.max(0, prj.files.length - visibleFiles.length);
                 return (
                   <div
                     key={prj.id}
-                    className="rounded-xl border border-slate-800/90 bg-slate-950/90 p-3 space-y-2.5 shadow-sm"
+                    className="overflow-hidden rounded-xl border border-slate-800/90 bg-slate-950/90 p-2.5 space-y-2 shadow-sm"
                   >
-                    <div className="flex items-start justify-between gap-2">
-                      <span className="text-xs font-semibold text-white leading-snug">
-                        {prj.title}
-                      </span>
-                      <div className="flex flex-wrap items-center justify-end gap-1 shrink-0">
+                    <div className="space-y-1.5">
+                      <div className="flex items-start justify-between gap-2">
+                        <span className="min-w-0 flex-1 text-xs font-semibold text-white leading-snug break-words">
+                          {prj.title}
+                        </span>
+                        {onOpenProjectModal && (
+                          <button
+                            type="button"
+                            onClick={() => onOpenProjectModal(prj.slug)}
+                            className="inline-flex shrink-0 items-center gap-1 rounded border border-cyan-500/40 bg-cyan-500/15 px-1.5 py-0.5 font-mono text-[9px] font-semibold text-cyan-200 hover:bg-cyan-500/25 cursor-pointer whitespace-nowrap"
+                            title={t.openFullPopupBtn}
+                          >
+                            <Maximize2 className="h-2.5 w-2.5 shrink-0" />
+                            <span>{t.openFullPopupBtn}</span>
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-1">
                         {prj.techStack && (
                           <span className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[9px] uppercase text-amber-300">
                             {prj.techStack}
@@ -662,17 +678,6 @@ export function RightSidebar({
                           <span className="rounded bg-violet-500/20 px-1.5 py-0.5 font-mono text-[9px] uppercase text-violet-300">
                             {t.sdlcStageLabels[prj.sdlcStage] ?? prj.sdlcStage}
                           </span>
-                        )}
-                        {onOpenProjectModal && (
-                          <button
-                            type="button"
-                            onClick={() => onOpenProjectModal(prj.slug)}
-                            className="inline-flex items-center gap-1 rounded border border-cyan-500/40 bg-cyan-500/15 px-1.5 py-0.5 font-mono text-[9px] font-semibold text-cyan-200 hover:bg-cyan-500/25 cursor-pointer"
-                            title={t.openFullPopupBtn}
-                          >
-                            <Maximize2 className="h-2.5 w-2.5" />
-                            <span>{t.openFullPopupBtn}</span>
-                          </button>
                         )}
                       </div>
                     </div>
@@ -749,17 +754,17 @@ export function RightSidebar({
                     {/* Local Git Repository & Pull Requests linked to Docker Deploy */}
                     {prj.gitRepo && (
                       <div className="rounded border border-slate-800 bg-slate-900/70 p-2 space-y-1">
-                        <div className="flex items-center justify-between font-mono text-[10px]">
-                          <span className="inline-flex items-center gap-1 text-sky-300 font-semibold">
-                            <GitBranch className="h-3 w-3" />
-                            {prj.gitRepo.defaultBranch}
+                        <div className="flex flex-wrap items-center justify-between gap-1 font-mono text-[10px]">
+                          <span className="inline-flex min-w-0 items-center gap-1 text-sky-300 font-semibold">
+                            <GitBranch className="h-3 w-3 shrink-0" />
+                            <span className="truncate">{prj.gitRepo.defaultBranch}</span>
                             {prj.gitRepo.latestCommitSha && (
-                              <span className="text-slate-400">
+                              <span className="truncate text-slate-400">
                                 @{prj.gitRepo.latestCommitSha}
                               </span>
                             )}
                           </span>
-                          <div className="flex items-center gap-2">
+                          <div className="flex shrink-0 items-center gap-1.5">
                             <span className="text-[9px] text-slate-400">
                               PR ({prj.gitRepo.pullRequests.length})
                             </span>
@@ -767,14 +772,14 @@ export function RightSidebar({
                               <button
                                 type="button"
                                 onClick={() => void onPushGitRemote(prj.slug, prj.gitRepo?.remoteUrl)}
-                                className="rounded border border-sky-500/40 bg-sky-500/15 px-1.5 py-0.2 text-[9px] font-semibold text-sky-200 hover:bg-sky-500/25 cursor-pointer"
+                                className="rounded border border-sky-500/40 bg-sky-500/15 px-1.5 py-0.2 text-[9px] font-semibold text-sky-200 hover:bg-sky-500/25 cursor-pointer whitespace-nowrap"
                               >
                                 {t.pushRemoteBtn}
                               </button>
                             )}
                           </div>
                         </div>
-                        {prj.gitRepo.pullRequests.slice(-3).map((pr) => (
+                        {prj.gitRepo.pullRequests.slice(-2).map((pr) => (
                           <button
                             key={pr.id}
                             type="button"
@@ -812,7 +817,7 @@ export function RightSidebar({
                       <div>
                         <div className="mb-1 flex items-center justify-between gap-2">
                           <span className="text-[10px] text-slate-400">
-                            {t.generatedFilesLabel}
+                            {t.generatedFilesLabel} ({prj.files.length})
                           </span>
                           {!isClientPortal && onOpenProjectModal && (
                             <button
@@ -820,7 +825,7 @@ export function RightSidebar({
                               onClick={() =>
                                 onOpenProjectModal(prj.slug, { openRevision: true })
                               }
-                              className="inline-flex items-center gap-1 rounded border border-fuchsia-500/45 bg-fuchsia-500/15 px-1.5 py-0.5 font-mono text-[9px] font-bold text-fuchsia-200 hover:bg-fuchsia-500/25 cursor-pointer"
+                              className="inline-flex shrink-0 items-center gap-1 rounded border border-fuchsia-500/45 bg-fuchsia-500/15 px-1.5 py-0.5 font-mono text-[9px] font-bold text-fuchsia-200 hover:bg-fuchsia-500/25 cursor-pointer whitespace-nowrap"
                               title={t.continueDevTitle}
                             >
                               <Sparkles className="h-2.5 w-2.5" />
@@ -829,17 +834,26 @@ export function RightSidebar({
                           )}
                         </div>
                         <div className="flex flex-wrap gap-1">
-                          {prj.files.map((f) => (
+                          {visibleFiles.map((f) => (
                             <button
                               key={f.filename}
                               onClick={() =>
                                 onInspectProjectFile(prj.slug, f.filename)
                               }
-                              className="rounded border border-slate-700/80 bg-slate-900/90 px-1.5 py-0.5 font-mono text-[9px] leading-tight text-cyan-300 hover:border-cyan-400 cursor-pointer"
+                              className="max-w-full truncate rounded border border-slate-700/80 bg-slate-900/90 px-1.5 py-0.5 font-mono text-[9px] leading-tight text-cyan-300 hover:border-cyan-400 cursor-pointer"
                             >
                               {f.filename}
                             </button>
                           ))}
+                          {hiddenFileCount > 0 && onOpenProjectModal && (
+                            <button
+                              type="button"
+                              onClick={() => onOpenProjectModal(prj.slug)}
+                              className="rounded border border-cyan-500/35 bg-cyan-500/10 px-1.5 py-0.5 font-mono text-[9px] leading-tight text-cyan-200 hover:bg-cyan-500/20 cursor-pointer"
+                            >
+                              +{hiddenFileCount} {language === 'id' ? 'lainnya' : 'more'}
+                            </button>
+                          )}
                         </div>
                       </div>
                     )}
