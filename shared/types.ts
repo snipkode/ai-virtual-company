@@ -245,6 +245,16 @@ export interface CctvCameraPreset {
 
 export type LanguageCode = 'en' | 'id';
 
+export type PortalRole = 'board_admin' | 'client_viewer';
+
+export interface AuthStatusResponse {
+  required: boolean;
+  clientPortalEnabled: boolean;
+  authenticated: boolean;
+  role: PortalRole;
+  allowedSlugs: string[] | null;
+}
+
 export type CurrencyCode = 'IDR' | 'USD';
 
 export const USD_TO_IDR_RATE = 16_000;

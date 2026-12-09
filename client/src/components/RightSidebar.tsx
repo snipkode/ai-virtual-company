@@ -54,6 +54,8 @@ interface RightSidebarProps {
   selectedAgentId: string | null;
   currency: CurrencyCode;
   language: LanguageCode;
+  isClientPortal?: boolean;
+  authToken?: string;
   t: UiTranslations;
   onSelectAgent: (agentId: string) => void;
   onDecideApproval: (id: string, decision: 'approved' | 'rejected') => void;
@@ -84,6 +86,8 @@ export function RightSidebar({
   selectedAgentId,
   currency,
   language,
+  isClientPortal = false,
+  authToken = '',
   t,
   onSelectAgent,
   onDecideApproval,
@@ -100,7 +104,13 @@ export function RightSidebar({
   onOpenDirectiveModal,
   onSendMessage,
 }: RightSidebarProps) {
-  const [tab, setTab] = useState<SidebarTab>('comms');
+  const [tab, setTab] = useState<SidebarTab>(isClientPortal ? 'workflows' : 'comms');
+
+  useEffect(() => {
+    if (isClientPortal && (tab === 'approvals' || tab === 'org' || tab === 'comms')) {
+      setTab('workflows');
+    }
+  }, [isClientPortal, tab]);
   const [channelFilter, setChannelFilter] = useState<string>('all');
   const [deptFilter, setDeptFilter] = useState<DepartmentId | 'all'>('all');
   const [chatTargetId, setChatTargetId] = useState<string>('ceo');
@@ -193,62 +203,68 @@ export function RightSidebar({
   return (
     <aside className="flex h-[44vh] md:h-full w-full md:w-[330px] lg:w-[390px] xl:w-[430px] shrink-0 flex-col border-t md:border-t-0 md:border-l border-white/10 bg-slate-950/90 backdrop-blur-xl">
       {/* Apple-Style Segmented Tab Navigation */}
-      <nav className="mx-2.5 mt-2.5 grid grid-cols-4 gap-1 rounded-xl border border-white/10 bg-white/[0.04] p-1">
-        <button
-          onClick={() => setTab('comms')}
-          className={`flex items-center justify-center gap-1 rounded-lg py-1.5 text-[11px] font-medium transition cursor-pointer ${
-            tab === 'comms'
-              ? 'bg-white/15 text-cyan-300 shadow-sm'
-              : 'text-slate-400 hover:text-slate-200'
-          }`}
-        >
-          <MessageSquare className="h-3.5 w-3.5 shrink-0" />
-          <span className="truncate">{t.tabComms}</span>
-        </button>
+      {isClientPortal ? (
+        <div className="mx-2.5 mt-2.5 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] font-medium text-amber-200">
+          {t.clientReadOnlyHint}
+        </div>
+      ) : (
+        <nav className="mx-2.5 mt-2.5 grid grid-cols-4 gap-1 rounded-xl border border-white/10 bg-white/[0.04] p-1">
+          <button
+            onClick={() => setTab('comms')}
+            className={`flex items-center justify-center gap-1 rounded-lg py-1.5 text-[11px] font-medium transition cursor-pointer ${
+              tab === 'comms'
+                ? 'bg-white/15 text-cyan-300 shadow-sm'
+                : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <MessageSquare className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">{t.tabComms}</span>
+          </button>
 
-        <button
-          onClick={() => setTab('workflows')}
-          className={`flex items-center justify-center gap-1 rounded-lg py-1.5 text-[11px] font-medium transition cursor-pointer ${
-            tab === 'workflows'
-              ? 'bg-white/15 text-cyan-300 shadow-sm'
-              : 'text-slate-400 hover:text-slate-200'
-          }`}
-        >
-          <Layers className="h-3.5 w-3.5 shrink-0" />
-          <span className="truncate">
-            {t.tabTasks} ({tasks.filter((t) => t.status !== 'done').length})
-          </span>
-        </button>
-
-        <button
-          onClick={() => setTab('approvals')}
-          className={`relative flex items-center justify-center gap-1 rounded-lg py-1.5 text-[11px] font-medium transition cursor-pointer ${
-            tab === 'approvals'
-              ? 'bg-white/15 text-cyan-300 shadow-sm'
-              : 'text-slate-400 hover:text-slate-200'
-          }`}
-        >
-          <ShieldAlert className="h-3.5 w-3.5 shrink-0" />
-          <span className="truncate">{t.tabGates}</span>
-          {pendingApprovals.length > 0 && (
-            <span className="rounded-full bg-amber-400 px-1.5 py-0.2 font-mono text-[9px] font-bold text-slate-950">
-              {pendingApprovals.length}
+          <button
+            onClick={() => setTab('workflows')}
+            className={`flex items-center justify-center gap-1 rounded-lg py-1.5 text-[11px] font-medium transition cursor-pointer ${
+              tab === 'workflows'
+                ? 'bg-white/15 text-cyan-300 shadow-sm'
+                : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <Layers className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">
+              {t.tabTasks} ({tasks.filter((t) => t.status !== 'done').length})
             </span>
-          )}
-        </button>
+          </button>
 
-        <button
-          onClick={() => setTab('org')}
-          className={`flex items-center justify-center gap-1 rounded-lg py-1.5 text-[11px] font-medium transition cursor-pointer ${
-            tab === 'org'
-              ? 'bg-white/15 text-cyan-300 shadow-sm'
-              : 'text-slate-400 hover:text-slate-200'
-          }`}
-        >
-          <Users className="h-3.5 w-3.5 shrink-0" />
-          <span className="truncate">{t.tabOrgBi}</span>
-        </button>
-      </nav>
+          <button
+            onClick={() => setTab('approvals')}
+            className={`relative flex items-center justify-center gap-1 rounded-lg py-1.5 text-[11px] font-medium transition cursor-pointer ${
+              tab === 'approvals'
+                ? 'bg-white/15 text-cyan-300 shadow-sm'
+                : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <ShieldAlert className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">{t.tabGates}</span>
+            {pendingApprovals.length > 0 && (
+              <span className="rounded-full bg-amber-400 px-1.5 py-0.2 font-mono text-[9px] font-bold text-slate-950">
+                {pendingApprovals.length}
+              </span>
+            )}
+          </button>
+
+          <button
+            onClick={() => setTab('org')}
+            className={`flex items-center justify-center gap-1 rounded-lg py-1.5 text-[11px] font-medium transition cursor-pointer ${
+              tab === 'org'
+                ? 'bg-white/15 text-cyan-300 shadow-sm'
+                : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <Users className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">{t.tabOrgBi}</span>
+          </button>
+        </nav>
+      )}
 
       {/* Tab Body */}
       <div
@@ -471,16 +487,18 @@ export function RightSidebar({
                       {t.containersBtn} (avc-*: {hostContainers.length})
                     </span>
                     <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          await onPruneDockerContainers();
-                          refreshHostContainers();
-                        }}
-                        className="text-amber-300 hover:text-amber-200 cursor-pointer"
-                      >
-                        {t.pruneExitedBtn}
-                      </button>
+                      {!isClientPortal && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await onPruneDockerContainers();
+                            refreshHostContainers();
+                          }}
+                          className="text-amber-300 hover:text-amber-200 cursor-pointer"
+                        >
+                          {t.pruneExitedBtn}
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={refreshHostContainers}
@@ -504,17 +522,19 @@ export function RightSidebar({
                           <span className="text-sky-300">{c.containerName}</span>{' '}
                           <span className="text-slate-500">· {c.status}</span>
                         </div>
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            await onRemoveDockerContainer(c.containerName);
-                            refreshHostContainers();
-                          }}
-                          className="shrink-0 text-rose-400 hover:text-rose-300 cursor-pointer"
-                          title="Remove container"
-                        >
-                          <Trash2 className="h-3 w-3" />
-                        </button>
+                        {!isClientPortal && (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              await onRemoveDockerContainer(c.containerName);
+                              refreshHostContainers();
+                            }}
+                            className="shrink-0 text-rose-400 hover:text-rose-300 cursor-pointer"
+                            title="Remove container"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                          </button>
+                        )}
                       </div>
                     ))
                   )}
@@ -664,13 +684,15 @@ export function RightSidebar({
                             <span className="text-[9px] text-slate-400">
                               PR ({prj.gitRepo.pullRequests.length})
                             </span>
-                            <button
-                              type="button"
-                              onClick={() => void onPushGitRemote(prj.slug, prj.gitRepo?.remoteUrl)}
-                              className="rounded border border-sky-500/40 bg-sky-500/15 px-1.5 py-0.2 text-[9px] font-semibold text-sky-200 hover:bg-sky-500/25 cursor-pointer"
-                            >
-                              {t.pushRemoteBtn}
-                            </button>
+                            {!isClientPortal && (
+                              <button
+                                type="button"
+                                onClick={() => void onPushGitRemote(prj.slug, prj.gitRepo?.remoteUrl)}
+                                className="rounded border border-sky-500/40 bg-sky-500/15 px-1.5 py-0.2 text-[9px] font-semibold text-sky-200 hover:bg-sky-500/25 cursor-pointer"
+                              >
+                                {t.pushRemoteBtn}
+                              </button>
+                            )}
                           </div>
                         </div>
                         {prj.gitRepo.pullRequests.slice(-3).map((pr) => (
@@ -741,14 +763,14 @@ export function RightSidebar({
                             {t.openLivePreview}
                           </a>
                           <a
-                            href={`/api/projects/${encodeURIComponent(prj.slug)}/export.zip`}
+                            href={`/api/projects/${encodeURIComponent(prj.slug)}/export.zip${authToken ? `?token=${encodeURIComponent(authToken)}` : ''}`}
                             className="inline-flex items-center justify-center gap-1 rounded border border-emerald-500/50 bg-emerald-500/15 px-2.5 py-1.5 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/25 transition"
                           >
                             <Download className="h-3.5 w-3.5" />
                             {t.downloadZip}
                           </a>
                           <a
-                            href={`/api/projects/${encodeURIComponent(prj.slug)}/invoice?currency=${currency}`}
+                            href={`/api/projects/${encodeURIComponent(prj.slug)}/invoice?currency=${currency}${authToken ? `&token=${encodeURIComponent(authToken)}` : ''}`}
                             className="inline-flex items-center justify-center gap-1 rounded border border-amber-500/50 bg-amber-500/15 px-2.5 py-1.5 text-xs font-semibold text-amber-200 hover:bg-amber-500/25 transition"
                             title="Download Client Delivery Statement & Invoice"
                           >
@@ -778,15 +800,17 @@ export function RightSidebar({
                                 <Terminal className="h-3 w-3" />
                                 {t.viewLogsBtn}
                               </button>
-                              <button
-                                onClick={() => void onStopDocker(prj.slug)}
-                                className="inline-flex items-center gap-1 rounded border border-rose-500/50 bg-rose-500/15 px-2.5 py-1 text-[11px] font-semibold text-rose-300 hover:bg-rose-500/25 cursor-pointer"
-                              >
-                                <Square className="h-3 w-3" />
-                                {t.stopDocker}
-                              </button>
+                              {!isClientPortal && (
+                                <button
+                                  onClick={() => void onStopDocker(prj.slug)}
+                                  className="inline-flex items-center gap-1 rounded border border-rose-500/50 bg-rose-500/15 px-2.5 py-1 text-[11px] font-semibold text-rose-300 hover:bg-rose-500/25 cursor-pointer"
+                                >
+                                  <Square className="h-3 w-3" />
+                                  {t.stopDocker}
+                                </button>
+                              )}
                             </>
-                          ) : (
+                          ) : !isClientPortal ? (
                             <button
                               disabled={prj.deployment?.status === 'deploying'}
                               onClick={() => void onDeployDocker(prj.slug)}
@@ -797,7 +821,7 @@ export function RightSidebar({
                                 ? t.deployingDocker
                                 : t.deployDocker}
                             </button>
-                          )}
+                          ) : null}
                         </div>
                         {prj.deployment?.lastError && (
                           <div className="text-[10px] text-rose-400 font-mono">

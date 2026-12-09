@@ -141,6 +141,14 @@ export interface UiTranslations {
   pushRemoteBtn: string;
   invoiceBtn: string;
   buildConsoleBtn: string;
+  roleBoardAdmin: string;
+  roleClientPortal: string;
+  loginTitle: string;
+  loginSubtitle: string;
+  loginTokenLabel: string;
+  loginBtn: string;
+  logoutBtn: string;
+  clientReadOnlyHint: string;
   controlsBtn: string;
   hideTopBar: string;
   showTopBar: string;
@@ -318,6 +326,14 @@ export const TRANSLATIONS: Record<LanguageCode, UiTranslations> = {
     pushRemoteBtn: 'Push Remote',
     invoiceBtn: 'Invoice',
     buildConsoleBtn: 'Live Stream',
+    roleBoardAdmin: 'Board Admin',
+    roleClientPortal: 'Client Portal',
+    loginTitle: 'AI Virtual Company Portal Access',
+    loginSubtitle: 'Sign in with your Board Admin or read-only Client Portal token.',
+    loginTokenLabel: 'Access Token',
+    loginBtn: 'Sign In',
+    logoutBtn: 'Sign Out',
+    clientReadOnlyHint: 'Client Portal (Read-Only) — live previews, PR builds, logs & invoices',
     taskStatusLabels: {
       backlog: 'Backlog',
       in_progress: 'In Progress',
@@ -519,6 +535,14 @@ export const TRANSLATIONS: Record<LanguageCode, UiTranslations> = {
     pushRemoteBtn: 'Push Remote',
     invoiceBtn: 'Invoice',
     buildConsoleBtn: 'Stream Live',
+    roleBoardAdmin: 'Board Admin',
+    roleClientPortal: 'Portal Klien',
+    loginTitle: 'Akses Portal Perusahaan Virtual AI',
+    loginSubtitle: 'Masuk dengan token Board Admin atau token Portal Klien (read-only).',
+    loginTokenLabel: 'Token Akses',
+    loginBtn: 'Masuk Portal',
+    logoutBtn: 'Keluar',
+    clientReadOnlyHint: 'Portal Klien (Read-Only) — live preview, progress build, log & invoice',
     taskStatusLabels: {
       backlog: 'Antrean',
       in_progress: 'Dikerjakan',

@@ -16,6 +16,7 @@ import {
   ShieldCheck,
   SlidersHorizontal,
   TrendingUp,
+  UserCheck,
 } from 'lucide-react';
 import { useState } from 'react';
 import type {
@@ -23,6 +24,7 @@ import type {
   FinancialSnapshot,
   LanguageCode,
   LlmConfigStatus,
+  PortalRole,
   SimulationConfig,
 } from '../../../shared/types';
 import { formatMoney, type CurrencyCode } from '../currency';
@@ -38,6 +40,8 @@ interface TopControlBarProps {
   currency: CurrencyCode;
   sidebarHidden: boolean;
   isFullscreen: boolean;
+  activeRole: PortalRole;
+  authRequired: boolean;
   t: UiTranslations;
   onChangeLanguage: (lang: LanguageCode) => void;
   onChangeCurrency: (curr: CurrencyCode) => void;
@@ -48,6 +52,8 @@ interface TopControlBarProps {
     autopilotEnabled?: boolean;
     reset?: boolean;
   }) => void;
+  onToggleRolePreview: () => void;
+  onLogout: () => void;
   onOpenDirectiveModal: () => void;
   onOpenLlmModal: () => void;
   onToggleSidebar: () => void;
@@ -65,10 +71,14 @@ export function TopControlBar({
   currency,
   sidebarHidden,
   isFullscreen,
+  activeRole,
+  authRequired,
   t,
   onChangeLanguage,
   onChangeCurrency,
   onControl,
+  onToggleRolePreview,
+  onLogout,
   onOpenDirectiveModal,
   onOpenLlmModal,
   onToggleSidebar,
@@ -143,8 +153,27 @@ export function TopControlBar({
 
         {/* Right Compact Frosted Pill Controls */}
         <div className="flex shrink-0 items-center gap-1.5">
-          {/* Unified Play/Pause + Speed Segmented Pill */}
-          <div className="flex items-center rounded-xl border border-white/10 bg-white/[0.05] p-0.5">
+          {/* Active Role / Client Portal Switcher */}
+          <button
+            type="button"
+            onClick={authRequired ? onLogout : onToggleRolePreview}
+            className={`inline-flex items-center gap-1 rounded-xl border px-2 py-1.5 font-mono text-[10px] font-semibold transition active:scale-95 cursor-pointer ${
+              activeRole === 'client_viewer'
+                ? 'border-amber-400/50 bg-amber-500/20 text-amber-200'
+                : 'border-white/10 bg-white/[0.05] text-slate-300 hover:bg-white/10'
+            }`}
+            title={authRequired ? t.logoutBtn : 'Switch Board Admin / Client Portal preview'}
+          >
+            <UserCheck className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">
+              {activeRole === 'client_viewer' ? t.roleClientPortal : t.roleBoardAdmin}
+            </span>
+          </button>
+
+          {activeRole === 'board_admin' && (
+            <>
+              {/* Unified Play/Pause + Speed Segmented Pill */}
+              <div className="flex items-center rounded-xl border border-white/10 bg-white/[0.05] p-0.5">
             <button
               onClick={() => onControl({ paused: !config.paused })}
               className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium transition active:scale-95 cursor-pointer ${
@@ -214,6 +243,8 @@ export function TopControlBar({
             <Plus className="h-3.5 w-3.5" />
             <span className="hidden sm:inline">{t.directiveBtn}</span>
           </button>
+            </>
+          )}
 
           {/* Secondary Settings Toggle */}
           <button
@@ -324,47 +355,53 @@ export function TopControlBar({
               ))}
             </div>
 
-            {/* Real vs Dev Mode */}
-            <button
-              onClick={() =>
-                onControl({ autopilotEnabled: !config.autopilotEnabled })
-              }
-              className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 font-mono text-[10px] font-medium transition cursor-pointer ${
-                config.autopilotEnabled
-                  ? 'border-amber-400/50 bg-amber-500/15 text-amber-300'
-                  : 'border-emerald-400/40 bg-emerald-500/10 text-emerald-300'
-              }`}
-            >
-              {config.autopilotEnabled ? t.simModeDev : t.simModeReal}
-            </button>
+            {activeRole === 'board_admin' && (
+              <>
+                {/* Real vs Dev Mode */}
+                <button
+                  onClick={() =>
+                    onControl({ autopilotEnabled: !config.autopilotEnabled })
+                  }
+                  className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 font-mono text-[10px] font-medium transition cursor-pointer ${
+                    config.autopilotEnabled
+                      ? 'border-amber-400/50 bg-amber-500/15 text-amber-300'
+                      : 'border-emerald-400/40 bg-emerald-500/10 text-emerald-300'
+                  }`}
+                >
+                  {config.autopilotEnabled ? t.simModeDev : t.simModeReal}
+                </button>
 
-            {/* Approval Gate */}
-            <button
-              onClick={() =>
-                onControl({
-                  requireHumanBoardApproval: !config.requireHumanBoardApproval,
-                })
-              }
-              className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[10px] font-medium transition cursor-pointer ${
-                config.requireHumanBoardApproval
-                  ? 'border-indigo-400/50 bg-indigo-500/15 text-indigo-200'
-                  : 'border-white/10 bg-slate-950/70 text-slate-400'
-              }`}
-            >
-              <ShieldCheck className="h-3 w-3" />
-              {t.gateLabel}{' '}
-              {config.requireHumanBoardApproval ? t.gateBoard : t.gateAuto}
-            </button>
+                {/* Approval Gate */}
+                <button
+                  onClick={() =>
+                    onControl({
+                      requireHumanBoardApproval: !config.requireHumanBoardApproval,
+                    })
+                  }
+                  className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[10px] font-medium transition cursor-pointer ${
+                    config.requireHumanBoardApproval
+                      ? 'border-indigo-400/50 bg-indigo-500/15 text-indigo-200'
+                      : 'border-white/10 bg-slate-950/70 text-slate-400'
+                  }`}
+                >
+                  <ShieldCheck className="h-3 w-3" />
+                  {t.gateLabel}{' '}
+                  {config.requireHumanBoardApproval ? t.gateBoard : t.gateAuto}
+                </button>
+              </>
+            )}
           </div>
 
-          <button
-            onClick={() => onControl({ reset: true })}
-            className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-slate-950/70 px-2 py-1 text-[10px] font-medium text-slate-400 hover:border-red-500/50 hover:text-red-300 transition cursor-pointer"
-            title={t.resetTooltip}
-          >
-            <RotateCcw className="h-3 w-3" />
-            {t.resetTooltip}
-          </button>
+          {activeRole === 'board_admin' && (
+            <button
+              onClick={() => onControl({ reset: true })}
+              className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-slate-950/70 px-2 py-1 text-[10px] font-medium text-slate-400 hover:border-red-500/50 hover:text-red-300 transition cursor-pointer"
+              title={t.resetTooltip}
+            >
+              <RotateCcw className="h-3 w-3" />
+              {t.resetTooltip}
+            </button>
+          )}
         </div>
       )}
     </header>

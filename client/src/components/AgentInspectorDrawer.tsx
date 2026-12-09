@@ -17,6 +17,7 @@ interface AgentInspectorDrawerProps {
   currentTask: WorkTask | null;
   messages: AgentMessage[];
   language: LanguageCode;
+  isClientPortal?: boolean;
   t: UiTranslations;
   onClose: () => void;
   onFocusLaptop3D: () => void;
@@ -39,6 +40,7 @@ export function AgentInspectorDrawer({
   currentTask,
   messages,
   language,
+  isClientPortal = false,
   t,
   onClose,
   onFocusLaptop3D,
@@ -344,41 +346,43 @@ export function AgentInspectorDrawer({
             )}
           </div>
 
-          <form onSubmit={handleSubmit} className="mt-2 flex items-center gap-1.5">
-            <VoiceMicButton
-              language={language}
-              disabled={sending}
-              titleStart={t.voiceRecordStart}
-              titleStop={t.voiceRecordStop}
-              titleUnsupported={t.voiceUnsupported}
-              className="h-8 w-8 shrink-0 rounded-full"
-              onListeningChange={(isOn) => {
-                setListeningVoice(isOn);
-                if (isOn) voiceBaseRef.current = input.trim();
-              }}
-              onTranscript={(spoken) => {
-                const base = voiceBaseRef.current;
-                setInput(base ? `${base} ${spoken}` : spoken);
-              }}
-            />
-            <input
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              placeholder={
-                listeningVoice
-                  ? t.voiceListening
-                  : `${t.messagePlaceholder} ${agent.title}...`
-              }
-              className="flex-1 rounded-full border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-white placeholder-slate-500 focus:border-cyan-400 focus:outline-none"
-            />
-            <button
-              type="submit"
-              disabled={sending || !input.trim()}
-              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-cyan-500 text-slate-950 hover:bg-cyan-400 disabled:opacity-45 cursor-pointer"
-            >
-              <Send className="h-3.5 w-3.5" />
-            </button>
-          </form>
+          {!isClientPortal && (
+            <form onSubmit={handleSubmit} className="mt-2 flex items-center gap-1.5">
+              <VoiceMicButton
+                language={language}
+                disabled={sending}
+                titleStart={t.voiceRecordStart}
+                titleStop={t.voiceRecordStop}
+                titleUnsupported={t.voiceUnsupported}
+                className="h-8 w-8 shrink-0 rounded-full"
+                onListeningChange={(isOn) => {
+                  setListeningVoice(isOn);
+                  if (isOn) voiceBaseRef.current = input.trim();
+                }}
+                onTranscript={(spoken) => {
+                  const base = voiceBaseRef.current;
+                  setInput(base ? `${base} ${spoken}` : spoken);
+                }}
+              />
+              <input
+                value={input}
+                onChange={(e) => setInput(e.target.value)}
+                placeholder={
+                  listeningVoice
+                    ? t.voiceListening
+                    : `${t.messagePlaceholder} ${agent.title}...`
+                }
+                className="flex-1 rounded-full border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-white placeholder-slate-500 focus:border-cyan-400 focus:outline-none"
+              />
+              <button
+                type="submit"
+                disabled={sending || !input.trim()}
+                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-cyan-500 text-slate-950 hover:bg-cyan-400 disabled:opacity-45 cursor-pointer"
+              >
+                <Send className="h-3.5 w-3.5" />
+              </button>
+            </form>
+          )}
         </>
       )}
     </div>

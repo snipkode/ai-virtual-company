@@ -155,7 +155,12 @@ test('SQLite persists LLM settings across server restarts and enforces optional 
   try {
     const authStat = await fetch(`${base1}/api/auth/status`);
     assert.equal(authStat.status, 200);
-    assert.deepEqual(await authStat.json(), { required: true });
+    const statJson = (await authStat.json()) as {
+      required: boolean;
+      authenticated: boolean;
+    };
+    assert.equal(statJson.required, true);
+    assert.equal(statJson.authenticated, false);
 
     // Unauthorized mutation must be rejected with 401
     const unauthRes = await fetch(`${base1}/api/settings/llm`, {
@@ -198,5 +203,98 @@ test('SQLite persists LLM settings across server restarts and enforces optional 
   } finally {
     await srv2.close();
     rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('Multi-role login issues signed session tokens and enforces Client Portal read-only RBAC', async () => {
+  const srv = createVirtualCompanyServer({
+    dbPath: ':memory:',
+    tickMs: 100,
+    llmMode: 'offline_autopilot',
+    boardAuthToken: 'board-secret-999',
+    clientPortalToken: 'client-portal-123',
+    clientAllowedSlugs: ['client-a-portal'],
+  });
+
+  await new Promise<void>((resolve) => srv.httpServer.listen(0, '127.0.0.1', resolve));
+  const { port } = srv.httpServer.address() as AddressInfo;
+  const baseUrl = `http://127.0.0.1:${port}`;
+
+  try {
+    // 1. Unauthenticated /api/state rejected
+    const unauthState = await fetch(`${baseUrl}/api/state`);
+    assert.equal(unauthState.status, 401);
+
+    // 2. Bad login rejected
+    const badLogin = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token: 'wrong-passphrase' }),
+    });
+    assert.equal(badLogin.status, 401);
+
+    // 3. Client Portal login yields read-only signed session
+    const clientLogin = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token: 'client-portal-123' }),
+    });
+    assert.equal(clientLogin.status, 200);
+    const clientAuth = (await clientLogin.json()) as {
+      sessionToken: string;
+      role: string;
+      allowedSlugs: string[] | null;
+    };
+    assert.equal(clientAuth.role, 'client_viewer');
+    assert.deepEqual(clientAuth.allowedSlugs, ['client-a-portal']);
+    assert.ok(clientAuth.sessionToken.startsWith('avcs_'));
+
+    // Client can read /api/state (redacted)
+    const clientState = await fetch(`${baseUrl}/api/state`, {
+      headers: { Authorization: `Bearer ${clientAuth.sessionToken}` },
+    });
+    assert.equal(clientState.status, 200);
+    const redacted = (await clientState.json()) as { approvals: unknown[]; tickets: unknown[] };
+    assert.equal(redacted.approvals.length, 0);
+    assert.equal(redacted.tickets.length, 0);
+
+    // Client cannot access unauthorized project invoice or perform Board mutations (403)
+    const blockedInvoice = await fetch(
+      `${baseUrl}/api/projects/other-secret-proj/invoice`,
+      { headers: { Authorization: `Bearer ${clientAuth.sessionToken}` } }
+    );
+    assert.equal(blockedInvoice.status, 403);
+
+    const blockedDirective = await fetch(`${baseUrl}/api/directives`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${clientAuth.sessionToken}`,
+      },
+      body: JSON.stringify({ title: 'Unauthorized Client Command' }),
+    });
+    assert.equal(blockedDirective.status, 403);
+
+    // 4. Board Admin login succeeds and allows directives
+    const adminLogin = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token: 'board-secret-999' }),
+    });
+    assert.equal(adminLogin.status, 200);
+    const adminAuth = (await adminLogin.json()) as { sessionToken: string; role: string };
+    assert.equal(adminAuth.role, 'board_admin');
+
+    const adminDir = await fetch(`${baseUrl}/api/directives`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminAuth.sessionToken}`,
+      },
+      body: JSON.stringify({ title: 'Authorized Board Directive', createRealOutput: false }),
+    });
+    assert.equal(adminDir.status, 201);
+  } finally {
+    await srv.close();
   }
 });

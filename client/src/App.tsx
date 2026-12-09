@@ -8,9 +8,11 @@ import {
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type {
   AgentWorkLogEntry,
+  AuthStatusResponse,
   CompanyStateSnapshot,
   LanguageCode,
   LlmBrainMode,
+  PortalRole,
   RealProjectState,
   TaskPriority,
   WorkTask,
@@ -19,6 +21,7 @@ import type {
 import { AgentInspectorDrawer } from './components/AgentInspectorDrawer';
 import { CctvMonitorPanel } from './components/CctvMonitorPanel';
 import {
+  AuthLoginModal,
   BuildStreamModal,
   ContainerLogsModal,
   DirectiveModal,
@@ -76,15 +79,46 @@ export function App() {
     return saved === 'USD' ? 'USD' : 'IDR';
   });
 
+  const [authToken, setAuthToken] = useState<string>(
+    () => localStorage.getItem('avc_session_token') || ''
+  );
+  const [authStatus, setAuthStatus] = useState<AuthStatusResponse>({
+    required: false,
+    clientPortalEnabled: true,
+    authenticated: true,
+    role: 'board_admin',
+    allowedSlugs: null,
+  });
+  const [previewRole, setPreviewRole] = useState<PortalRole>('board_admin');
+
   const t = TRANSLATIONS[language];
 
+  const authHeaders = useCallback(
+    (extra?: Record<string, string>): Record<string, string> => ({
+      ...(extra ?? {}),
+      ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
+    }),
+    [authToken]
+  );
+
   const loadInitialState = useCallback(async () => {
-    const res = await fetch('/api/state');
+    const statusRes = await fetch('/api/auth/status', {
+      headers: authHeaders(),
+    });
+    if (statusRes.ok) {
+      const st = (await statusRes.json()) as AuthStatusResponse;
+      setAuthStatus(st);
+      if (st.required && !st.authenticated) {
+        setState(null);
+        return;
+      }
+    }
+    const res = await fetch('/api/state', { headers: authHeaders() });
     if (res.ok) {
       const snap = (await res.json()) as CompanyStateSnapshot;
       setState(snap);
     }
-  }, []);
+  }, [authHeaders]);
 
   useEffect(() => {
     void loadInitialState();
@@ -95,11 +129,16 @@ export function App() {
 
     const connect = () => {
       const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      socket = new WebSocket(`${proto}//${window.location.host}/ws`);
+      const qs = authToken ? `?token=${encodeURIComponent(authToken)}` : '';
+      socket = new WebSocket(`${proto}//${window.location.host}/ws${qs}`);
 
       socket.onopen = () => setWsConnected(true);
-      socket.onclose = () => {
+      socket.onclose = (ev) => {
         setWsConnected(false);
+        if (ev.code === 4401) {
+          setAuthStatus((prev) => ({ ...prev, required: true, authenticated: false }));
+          return;
+        }
         if (!disposed) {
           reconnectTimer = window.setTimeout(connect, 1800);
         }
@@ -228,25 +267,46 @@ export function App() {
     };
   }, [loadInitialState]);
 
-  const apiMutate = async (url: string, init: RequestInit): Promise<Response> => {
-    const savedToken = localStorage.getItem('avc_board_token') || '';
-    const buildHeaders = (tok: string): Record<string, string> => ({
-      ...(init.headers as Record<string, string> | undefined),
-      ...(tok ? { Authorization: `Bearer ${tok}` } : {}),
+  const handlePortalLogin = async (enteredToken: string): Promise<string | null> => {
+    const res = await fetch('/api/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token: enteredToken }),
     });
+    if (!res.ok) {
+      const errBody = (await res.json().catch(() => null)) as { error?: string } | null;
+      return errBody?.error || 'Authentication failed';
+    }
+    const data = (await res.json()) as {
+      sessionToken: string;
+      role: PortalRole;
+      allowedSlugs: string[] | null;
+    };
+    localStorage.setItem('avc_session_token', data.sessionToken);
+    setAuthToken(data.sessionToken);
+    setAuthStatus((prev) => ({
+      ...prev,
+      authenticated: true,
+      role: data.role,
+      allowedSlugs: data.allowedSlugs,
+    }));
+    return null;
+  };
 
-    let res = await fetch(url, { ...init, headers: buildHeaders(savedToken) });
+  const handleLogout = () => {
+    localStorage.removeItem('avc_session_token');
+    setAuthToken('');
+    setState(null);
+    setAuthStatus((prev) => ({ ...prev, authenticated: false }));
+  };
+
+  const apiMutate = async (url: string, init: RequestInit): Promise<Response> => {
+    const res = await fetch(url, {
+      ...init,
+      headers: authHeaders(init.headers as Record<string, string> | undefined),
+    });
     if (res.status === 401) {
-      const entered = window.prompt(
-        'Enter Board Observer Auth Token (AVC_BOARD_TOKEN):'
-      );
-      if (entered && entered.trim()) {
-        localStorage.setItem('avc_board_token', entered.trim());
-        res = await fetch(url, {
-          ...init,
-          headers: buildHeaders(entered.trim()),
-        });
-      }
+      setAuthStatus((prev) => ({ ...prev, required: true, authenticated: false }));
     }
     return res;
   };
@@ -335,7 +395,8 @@ export function App() {
       .map((seg) => encodeURIComponent(seg))
       .join('/');
     const res = await fetch(
-      `/api/projects/${encodeURIComponent(slug)}/files/${encodedPath}`
+      `/api/projects/${encodeURIComponent(slug)}/files/${encodedPath}`,
+      { headers: authHeaders() }
     );
     if (res.ok) {
       const data = (await res.json()) as { filename: string; content: string };
@@ -353,7 +414,8 @@ export function App() {
     branch: string
   ) => {
     const res = await fetch(
-      `/api/projects/${encodeURIComponent(slug)}/prs/${encodeURIComponent(ref)}`
+      `/api/projects/${encodeURIComponent(slug)}/prs/${encodeURIComponent(ref)}`,
+      { headers: authHeaders() }
     );
     if (res.ok) {
       const data = (await res.json()) as { diff: string };
@@ -363,8 +425,12 @@ export function App() {
 
   const handleInspectDockerLogs = async (slug: string) => {
     const [logsRes, statsRes] = await Promise.all([
-      fetch(`/api/projects/${encodeURIComponent(slug)}/docker-logs`),
-      fetch(`/api/projects/${encodeURIComponent(slug)}/docker-stats`),
+      fetch(`/api/projects/${encodeURIComponent(slug)}/docker-logs`, {
+        headers: authHeaders(),
+      }),
+      fetch(`/api/projects/${encodeURIComponent(slug)}/docker-stats`, {
+        headers: authHeaders(),
+      }),
     ]);
     if (logsRes.ok) {
       const data = (await logsRes.json()) as {
@@ -474,6 +540,16 @@ export function App() {
     }
   }, [topBarHidden, sidebarHidden]);
 
+  if (authStatus.required && !authStatus.authenticated) {
+    return (
+      <AuthLoginModal
+        clientPortalEnabled={authStatus.clientPortalEnabled}
+        t={t}
+        onLogin={handlePortalLogin}
+      />
+    );
+  }
+
   if (!state) {
     return (
       <div className="flex h-screen items-center justify-center bg-slate-950 font-mono text-sm text-cyan-400">
@@ -481,6 +557,9 @@ export function App() {
       </div>
     );
   }
+
+  const effectiveRole: PortalRole = authStatus.required ? authStatus.role : previewRole;
+  const isClientPortal = effectiveRole === 'client_viewer';
 
   const selectedAgent = state.agents.find((a) => a.id === selectedAgentId) ?? null;
   const inspectedTask: WorkTask | null =
@@ -503,10 +582,16 @@ export function App() {
           currency={currency}
           sidebarHidden={sidebarHidden}
           isFullscreen={isFullscreen}
+          activeRole={effectiveRole}
+          authRequired={authStatus.required}
           t={t}
           onChangeLanguage={handleToggleLanguage}
           onChangeCurrency={handleToggleCurrency}
           onControl={handleControl}
+          onToggleRolePreview={() =>
+            setPreviewRole((r) => (r === 'board_admin' ? 'client_viewer' : 'board_admin'))
+          }
+          onLogout={handleLogout}
           onOpenDirectiveModal={() => setShowDirectiveModal(true)}
           onOpenLlmModal={() => setShowLlmModal(true)}
           onToggleSidebar={() => setSidebarHidden((v) => !v)}
@@ -576,6 +661,7 @@ export function App() {
               }
               messages={state.messages}
               language={language}
+              isClientPortal={isClientPortal}
               t={t}
               onClose={() => setSelectedAgentId(null)}
               onFocusLaptop3D={() => setLaptopFocusNonce((n) => n + 1)}
@@ -598,6 +684,8 @@ export function App() {
             selectedAgentId={selectedAgentId}
             currency={currency}
             language={language}
+            isClientPortal={isClientPortal}
+            authToken={authToken}
             t={t}
             onSelectAgent={(id) => setSelectedAgentId(id)}
             onDecideApproval={handleDecideApproval}

@@ -748,3 +748,84 @@ export function BuildStreamModal({
     </div>
   );
 }
+
+export function AuthLoginModal({
+  clientPortalEnabled,
+  t,
+  onLogin,
+}: {
+  clientPortalEnabled: boolean;
+  t: UiTranslations;
+  onLogin: (token: string) => Promise<string | null>;
+}) {
+  const [token, setToken] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!token.trim() || submitting) return;
+    setSubmitting(true);
+    setErrorMsg(null);
+    try {
+      const err = await onLogin(token.trim());
+      if (err) setErrorMsg(err);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/95 p-4 backdrop-blur-md">
+      <form
+        onSubmit={handleSubmit}
+        className="w-full max-w-md rounded-2xl border border-cyan-500/30 bg-slate-900/95 p-6 shadow-2xl space-y-4"
+      >
+        <div>
+          <h2 className="text-base font-bold text-white">{t.loginTitle}</h2>
+          <p className="mt-1 text-xs text-slate-400">{t.loginSubtitle}</p>
+        </div>
+
+        <div className="flex flex-wrap gap-2 font-mono text-[10px]">
+          <span className="rounded-full border border-cyan-500/40 bg-cyan-500/15 px-2.5 py-0.5 text-cyan-200">
+            {t.roleBoardAdmin} · Full Control
+          </span>
+          {clientPortalEnabled && (
+            <span className="rounded-full border border-amber-500/40 bg-amber-500/15 px-2.5 py-0.5 text-amber-200">
+              {t.roleClientPortal} · Read-Only
+            </span>
+          )}
+        </div>
+
+        <div>
+          <label className="block text-xs font-medium text-slate-300 mb-1">
+            {t.loginTokenLabel}
+          </label>
+          <input
+            type="password"
+            required
+            autoFocus
+            value={token}
+            onChange={(e) => setToken(e.target.value)}
+            placeholder="AVC_BOARD_TOKEN / AVC_CLIENT_TOKEN"
+            className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-xs text-white focus:border-cyan-400 focus:outline-none"
+          />
+        </div>
+
+        {errorMsg && (
+          <div className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
+            {errorMsg}
+          </div>
+        )}
+
+        <button
+          type="submit"
+          disabled={submitting || !token.trim()}
+          className="w-full rounded-lg bg-cyan-500 py-2 text-xs font-bold text-slate-950 hover:bg-cyan-400 disabled:opacity-50 transition cursor-pointer"
+        >
+          {submitting ? '...' : t.loginBtn}
+        </button>
+      </form>
+    </div>
+  );
+}

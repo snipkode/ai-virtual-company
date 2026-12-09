@@ -1,3 +1,4 @@
+import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { resolve } from 'node:path';
@@ -5,9 +6,12 @@ import cors from 'cors';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { WebSocket, WebSocketServer } from 'ws';
 import type {
+  AuthStatusResponse,
+  CompanyStateSnapshot,
   CurrencyCode,
   LanguageCode,
   LlmBrainMode,
+  PortalRole,
   TaskPriority,
   WsServerEvent,
 } from '../../shared/types.js';
@@ -32,6 +36,8 @@ export interface ServerOptions {
   mcpDockerToken?: string;
   dockerPublicHost?: string;
   boardAuthToken?: string;
+  clientPortalToken?: string;
+  clientAllowedSlugs?: string[];
 }
 
 export interface VirtualCompanyServer {
@@ -117,24 +123,176 @@ export function createVirtualCompanyServer(
 
   const boardAuthToken =
     options.boardAuthToken?.trim() ?? process.env.AVC_BOARD_TOKEN?.trim() ?? '';
+  const clientPortalToken =
+    options.clientPortalToken?.trim() ?? process.env.AVC_CLIENT_TOKEN?.trim() ?? '';
+  const rawAllowed = options.clientAllowedSlugs ??
+    (process.env.AVC_CLIENT_PROJECTS
+      ? process.env.AVC_CLIENT_PROJECTS.split(',').map((s) => s.trim()).filter(Boolean)
+      : []);
+  const clientAllowedSlugs: string[] | null =
+    rawAllowed.length > 0 ? rawAllowed : null;
+
+  const authRequired = Boolean(boardAuthToken || clientPortalToken);
+  const signingSecret = createHmac(
+    'sha256',
+    `${boardAuthToken}|${clientPortalToken}|avc-session-key`
+  )
+    .update(randomBytes(8).toString('hex'))
+    .digest();
+
+  const safeEqual = (a: string, b: string): boolean => {
+    const ab = Buffer.from(a);
+    const bb = Buffer.from(b);
+    return ab.length === bb.length && timingSafeEqual(ab, bb);
+  };
+
+  interface SessionPayload {
+    role: PortalRole;
+    allowedSlugs: string[] | null;
+    exp: number;
+  }
+
+  const signSessionToken = (role: PortalRole, allowedSlugs: string[] | null): string => {
+    const payload: SessionPayload = {
+      role,
+      allowedSlugs,
+      exp: Date.now() + 24 * 60 * 60 * 1000,
+    };
+    const encoded = Buffer.from(JSON.stringify(payload)).toString('base64url');
+    const sig = createHmac('sha256', signingSecret).update(encoded).digest('base64url');
+    return `avcs_${encoded}.${sig}`;
+  };
+
+  const verifySessionToken = (token: string): SessionPayload | null => {
+    if (!token.startsWith('avcs_')) return null;
+    const raw = token.slice(5);
+    const dot = raw.indexOf('.');
+    if (dot <= 0) return null;
+    const encoded = raw.slice(0, dot);
+    const sig = raw.slice(dot + 1);
+    const expected = createHmac('sha256', signingSecret).update(encoded).digest('base64url');
+    if (!safeEqual(sig, expected)) return null;
+    try {
+      const parsed = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf-8')) as SessionPayload;
+      if (!parsed.exp || Date.now() > parsed.exp) return null;
+      return parsed;
+    } catch {
+      return null;
+    }
+  };
+
+  const extractToken = (req: Request): string => {
+    const authHeader = req.headers.authorization?.trim() ?? '';
+    if (authHeader.startsWith('Bearer ')) {
+      return authHeader.slice(7).trim();
+    }
+    const qTok = typeof req.query.token === 'string' ? req.query.token.trim() : '';
+    return qTok;
+  };
+
+  const resolveAuth = (token: string): AuthStatusResponse => {
+    if (!authRequired) {
+      return {
+        required: false,
+        clientPortalEnabled: true,
+        authenticated: true,
+        role: 'board_admin',
+        allowedSlugs: null,
+      };
+    }
+    if (boardAuthToken && token && safeEqual(token, boardAuthToken)) {
+      return {
+        required: true,
+        clientPortalEnabled: Boolean(clientPortalToken),
+        authenticated: true,
+        role: 'board_admin',
+        allowedSlugs: null,
+      };
+    }
+    if (clientPortalToken && token && safeEqual(token, clientPortalToken)) {
+      return {
+        required: true,
+        clientPortalEnabled: true,
+        authenticated: true,
+        role: 'client_viewer',
+        allowedSlugs: clientAllowedSlugs,
+      };
+    }
+    const session = token ? verifySessionToken(token) : null;
+    if (session) {
+      return {
+        required: true,
+        clientPortalEnabled: Boolean(clientPortalToken),
+        authenticated: true,
+        role: session.role,
+        allowedSlugs: session.allowedSlugs,
+      };
+    }
+    return {
+      required: true,
+      clientPortalEnabled: Boolean(clientPortalToken),
+      authenticated: false,
+      role: 'client_viewer',
+      allowedSlugs: clientAllowedSlugs,
+    };
+  };
+
+  const redactSnapshotForClient = (
+    snap: CompanyStateSnapshot,
+    allowedSlugs: string[] | null
+  ): CompanyStateSnapshot => {
+    const visibleProjects = allowedSlugs
+      ? snap.projects.filter((p) => allowedSlugs.includes(p.slug))
+      : snap.projects;
+    const visibleDirectiveIds = new Set(visibleProjects.map((p) => p.directiveId));
+    return {
+      ...snap,
+      directives: snap.directives.filter((d) => visibleDirectiveIds.has(d.id)),
+      approvals: [],
+      tickets: [],
+      projects: visibleProjects,
+      llmStatus: {
+        ...snap.llmStatus,
+        providerUrl: '',
+      },
+    };
+  };
+
+  const canAccessProject = (auth: AuthStatusResponse, slug: string): boolean => {
+    if (auth.role === 'board_admin') return true;
+    if (!auth.allowedSlugs) return true;
+    return auth.allowedSlugs.includes(slug);
+  };
+
+  const requireReadAuth = (req: Request, res: Response, next: NextFunction) => {
+    const auth = resolveAuth(extractToken(req));
+    if (!auth.authenticated) {
+      res.status(401).json({
+        error: 'Authentication required. Sign in with Board Admin or Client Portal credentials.',
+        authRequired: true,
+      });
+      return;
+    }
+    (req as Request & { auth?: AuthStatusResponse }).auth = auth;
+    next();
+  };
 
   const requireBoardAuth = (req: Request, res: Response, next: NextFunction) => {
-    if (!boardAuthToken) {
-      next();
+    const auth = resolveAuth(extractToken(req));
+    if (!auth.authenticated) {
+      res.status(401).json({
+        error: 'Unauthorized: valid Bearer token required.',
+        authRequired: true,
+      });
       return;
     }
-    const authHeader = req.headers.authorization?.trim() ?? '';
-    const bearer = authHeader.startsWith('Bearer ')
-      ? authHeader.slice(7).trim()
-      : '';
-    if (bearer === boardAuthToken) {
-      next();
+    if (auth.role !== 'board_admin') {
+      res.status(403).json({
+        error: 'Forbidden: Board Admin role required for this action.',
+      });
       return;
     }
-    res.status(401).json({
-      error: 'Unauthorized: valid Board Bearer token required.',
-      authRequired: true,
-    });
+    next();
   };
 
   const writeLimiter = createRateLimiter(options.rateLimitMax ?? 120, 60_000);
@@ -147,10 +305,19 @@ export function createVirtualCompanyServer(
   });
 
   const broadcast = (event: WsServerEvent) => {
-    const payload = JSON.stringify(event);
+    const rawPayload = JSON.stringify(event);
     for (const client of wss.clients) {
-      if (client.readyState === WebSocket.OPEN) {
-        client.send(payload);
+      if (client.readyState !== WebSocket.OPEN) continue;
+      const meta = (client as WebSocket & { auth?: AuthStatusResponse }).auth;
+      if (event.type === 'snapshot' && meta?.role === 'client_viewer') {
+        client.send(
+          JSON.stringify({
+            type: 'snapshot',
+            payload: redactSnapshotForClient(event.payload, meta.allowedSlugs),
+          } satisfies WsServerEvent)
+        );
+      } else {
+        client.send(rawPayload);
       }
     }
   };
@@ -188,11 +355,24 @@ export function createVirtualCompanyServer(
     }
   );
 
-  wss.on('connection', (socket) => {
+  wss.on('connection', (socket, req) => {
+    const parsedUrl = new URL(req.url ?? '/ws', 'http://localhost');
+    const wsToken = parsedUrl.searchParams.get('token')?.trim() ?? '';
+    const auth = resolveAuth(wsToken);
+    if (!auth.authenticated) {
+      socket.close(4401, 'Authentication required');
+      return;
+    }
+    (socket as WebSocket & { auth?: AuthStatusResponse }).auth = auth;
+    const rawSnap = simulation.getSnapshot();
+    const payload =
+      auth.role === 'client_viewer'
+        ? redactSnapshotForClient(rawSnap, auth.allowedSlugs)
+        : rawSnap;
     socket.send(
       JSON.stringify({
         type: 'snapshot',
-        payload: simulation.getSnapshot(),
+        payload,
       } satisfies WsServerEvent)
     );
   });
@@ -221,12 +401,38 @@ export function createVirtualCompanyServer(
     res.json({ ok: true, status: 'ready', db: true });
   });
 
-  app.get('/api/auth/status', (_req, res) => {
-    res.json({ required: Boolean(boardAuthToken) });
+  app.get('/api/auth/status', (req, res) => {
+    res.json(resolveAuth(extractToken(req)));
   });
 
-  app.get('/api/state', (_req, res) => {
-    res.json(simulation.getSnapshot());
+  app.post('/api/auth/login', writeLimiter, (req, res) => {
+    const { token } = (req.body ?? {}) as { token?: string };
+    const clean = token?.trim() ?? '';
+    const auth = resolveAuth(clean);
+    if (!auth.authenticated || (authRequired && !clean)) {
+      res.status(401).json({
+        error: 'Invalid Board Admin or Client Portal access token.',
+      });
+      return;
+    }
+    const sessionToken = signSessionToken(auth.role, auth.allowedSlugs);
+    res.json({
+      ok: true,
+      sessionToken,
+      role: auth.role,
+      allowedSlugs: auth.allowedSlugs,
+      expiresAt: Date.now() + 24 * 60 * 60 * 1000,
+    });
+  });
+
+  app.get('/api/state', requireReadAuth, (req, res) => {
+    const auth = (req as Request & { auth?: AuthStatusResponse }).auth;
+    const snap = simulation.getSnapshot();
+    res.json(
+      auth?.role === 'client_viewer'
+        ? redactSnapshotForClient(snap, auth.allowedSlugs)
+        : snap
+    );
   });
 
   app.post('/api/directives', writeLimiter, requireBoardAuth, (req, res) => {
@@ -380,8 +586,13 @@ export function createVirtualCompanyServer(
     res.status(201).json(result);
   });
 
-  app.get('/api/projects/:slug/files/*', (req, res) => {
+  app.get('/api/projects/:slug/files/*', requireReadAuth, (req, res) => {
     const slug = paramStr(req.params.slug);
+    const auth = (req as Request & { auth?: AuthStatusResponse }).auth!;
+    if (!canAccessProject(auth, slug)) {
+      res.status(403).json({ error: 'Forbidden: project outside client scope.' });
+      return;
+    }
     const relPath = paramStr((req.params as Record<string, string | string[]>)[0]);
     if (
       !SAFE_SLUG_RE.test(slug) ||
@@ -426,8 +637,13 @@ export function createVirtualCompanyServer(
     }
   });
 
-  app.get('/api/projects/:slug/export.zip', (req, res) => {
+  app.get('/api/projects/:slug/export.zip', requireReadAuth, (req, res) => {
     const slug = paramStr(req.params.slug);
+    const auth = (req as Request & { auth?: AuthStatusResponse }).auth!;
+    if (!canAccessProject(auth, slug)) {
+      res.status(403).json({ error: 'Forbidden: project outside client scope.' });
+      return;
+    }
     if (!SAFE_SLUG_RE.test(slug)) {
       res.status(400).json({ error: 'Invalid project slug.' });
       return;
@@ -466,9 +682,14 @@ export function createVirtualCompanyServer(
     });
   });
 
-  app.get('/api/projects/:slug/prs/:ref', async (req, res, next) => {
+  app.get('/api/projects/:slug/prs/:ref', requireReadAuth, async (req, res, next) => {
     try {
       const slug = paramStr(req.params.slug);
+      const auth = (req as Request & { auth?: AuthStatusResponse }).auth!;
+      if (!canAccessProject(auth, slug)) {
+        res.status(403).json({ error: 'Forbidden: project outside client scope.' });
+        return;
+      }
       const ref = paramStr(req.params.ref);
       if (!SAFE_SLUG_RE.test(slug)) {
         res.status(400).json({ error: 'Invalid project slug.' });
@@ -484,9 +705,14 @@ export function createVirtualCompanyServer(
     }
   });
 
-  app.get('/api/projects/:slug/docker-logs', async (req, res, next) => {
+  app.get('/api/projects/:slug/docker-logs', requireReadAuth, async (req, res, next) => {
     try {
       const slug = paramStr(req.params.slug);
+      const auth = (req as Request & { auth?: AuthStatusResponse }).auth!;
+      if (!canAccessProject(auth, slug)) {
+        res.status(403).json({ error: 'Forbidden: project outside client scope.' });
+        return;
+      }
       if (!SAFE_SLUG_RE.test(slug)) {
         res.status(400).json({ error: 'Invalid project slug.' });
         return;
@@ -538,8 +764,13 @@ export function createVirtualCompanyServer(
     }
   });
 
-  app.get('/api/projects/:slug/invoice', (req, res) => {
+  app.get('/api/projects/:slug/invoice', requireReadAuth, (req, res) => {
     const slug = paramStr(req.params.slug);
+    const auth = (req as Request & { auth?: AuthStatusResponse }).auth!;
+    if (!canAccessProject(auth, slug)) {
+      res.status(403).json({ error: 'Forbidden: project outside client scope.' });
+      return;
+    }
     if (!SAFE_SLUG_RE.test(slug)) {
       res.status(400).json({ error: 'Invalid project slug.' });
       return;
