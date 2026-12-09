@@ -7,6 +7,7 @@ import {
 } from 'lucide-react';
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
+  AgentTaskSummary,
   AgentWorkLogEntry,
   AuthStatusResponse,
   CompanyStateSnapshot,
@@ -56,6 +57,9 @@ const BuildStreamModal = lazy(() =>
 const ProjectDetailModal = lazy(() =>
   import('./components/Modals').then((m) => ({ default: m.ProjectDetailModal }))
 );
+const AgentTaskPanel = lazy(() =>
+  import('./components/AgentTaskPanel').then((m) => ({ default: m.AgentTaskPanel }))
+);
 
 export function App() {
   const [state, setState] = useState<CompanyStateSnapshot | null>(null);
@@ -90,6 +94,8 @@ export function App() {
   } | null>(null);
   const [showDirectiveModal, setShowDirectiveModal] = useState(false);
   const [showLlmModal, setShowLlmModal] = useState(false);
+  const [showAgentModal, setShowAgentModal] = useState(false);
+  const [lastAgentTask, setLastAgentTask] = useState<AgentTaskSummary | null>(null);
   const [topBarHidden, setTopBarHidden] = useState(false);
   const [sidebarHidden, setSidebarHidden] = useState(false);
   const [rpgTabNonce, setRpgTabNonce] = useState(0);
@@ -196,6 +202,9 @@ export function App() {
 
       socket.onmessage = (evt) => {
         const msg = JSON.parse(evt.data as string) as WsServerEvent;
+        if (msg.type === 'agent_task_upsert') {
+          setLastAgentTask(msg.payload);
+        }
         setState((prev) => {
           if (msg.type === 'snapshot') return msg.payload;
           if (!prev) return prev;
@@ -707,6 +716,7 @@ export function App() {
           onLogout={handleLogout}
           onOpenDirectiveModal={() => setShowDirectiveModal(true)}
           onOpenLlmModal={() => setShowLlmModal(true)}
+          onOpenAgentModal={() => setShowAgentModal(true)}
           onToggleSidebar={() => setSidebarHidden((v) => !v)}
           onHideTopBar={() => setTopBarHidden(true)}
           onToggleFullscreen={() => void handleToggleFullscreen()}
@@ -869,6 +879,16 @@ export function App() {
             t={t}
             onClose={() => setShowLlmModal(false)}
             onSave={handleSaveLlm}
+          />
+        )}
+
+        {showAgentModal && (
+          <AgentTaskPanel
+            projects={state.projects ?? []}
+            authToken={authToken}
+            t={t}
+            lastAgentTask={lastAgentTask}
+            onClose={() => setShowAgentModal(false)}
           />
         )}
 

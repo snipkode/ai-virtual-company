@@ -29,6 +29,26 @@ export interface UiTranslations {
   simModeReal: string;
   simModeDev: string;
   directiveBtn: string;
+  agentBtn: string;
+  agentModalTitle: string;
+  agentExplain: string;
+  agentPromptLabel: string;
+  agentPromptPlaceholder: string;
+  agentSlugLabel: string;
+  agentModelPlaceholder: string;
+  agentRunBtn: string;
+  agentCancelBtn: string;
+  agentHistory: string;
+  agentNoTasks: string;
+  agentDisabledHint: string;
+  agentVerifyBtn: string;
+  agentDeployBtn: string;
+  agentGitPushBtn: string;
+  agentActionOk: string;
+  agentActionFailed: string;
+  agentLiveLog: string;
+  detailsShowBtn: string;
+  detailsHideBtn: string;
   liveLlm: string;
   offlineRules: string;
   resetTooltip: string;
@@ -256,6 +276,27 @@ export const TRANSLATIONS: Record<LanguageCode, UiTranslations> = {
     simModeReal: 'Mode: Real',
     simModeDev: 'Mode: Dev Sim',
     directiveBtn: 'Directive',
+    agentBtn: 'Agent Code',
+    agentModalTitle: 'Agentic Code Generation (OpenCode)',
+    agentExplain:
+      "Runs the local OpenCode agent inside a workspace project with this app's MCP servers attached (git/gh, sqlite, docker, filesystem). Output streams live.",
+    agentPromptLabel: 'Task prompt',
+    agentPromptPlaceholder: 'e.g. Add a health endpoint and a README section explaining how to run it',
+    agentSlugLabel: 'Project workspace (slug)',
+    agentModelPlaceholder: 'Model override (optional, provider/model)',
+    agentRunBtn: 'Run Agent',
+    agentCancelBtn: 'Cancel',
+    agentHistory: 'Tasks',
+    agentNoTasks: 'No agent tasks yet.',
+    agentDisabledHint: 'Agent runner is disabled on the server. Set AGENT_RUNNER_ENABLED=true to enable.',
+    agentVerifyBtn: 'Verify',
+    agentDeployBtn: 'Deploy Docker',
+    agentGitPushBtn: 'Git Push',
+    agentActionOk: 'OK',
+    agentActionFailed: 'Failed',
+    agentLiveLog: 'Live output',
+    detailsShowBtn: 'Details',
+    detailsHideBtn: 'Hide details',
     liveLlm: 'Live LLM',
     offlineRules: 'Offline Rules',
     resetTooltip: 'Reset Virtual Company State',
@@ -543,6 +584,27 @@ export const TRANSLATIONS: Record<LanguageCode, UiTranslations> = {
     simModeReal: 'Mode: Nyata',
     simModeDev: 'Mode: Sim Dev',
     directiveBtn: 'Arahan',
+    agentBtn: 'Agent Code',
+    agentModalTitle: 'Code Generation Agentik (OpenCode)',
+    agentExplain:
+      'Menjalankan agent OpenCode lokal di dalam workspace project dengan MCP server aplikasi ini terpasang (git/gh, sqlite, docker, filesystem). Output mengalir langsung.',
+    agentPromptLabel: 'Prompt tugas',
+    agentPromptPlaceholder: 'mis. Tambahkan endpoint health dan bagian README yang menjelaskan cara menjalankannya',
+    agentSlugLabel: 'Workspace project (slug)',
+    agentModelPlaceholder: 'Override model (opsional, provider/model)',
+    agentRunBtn: 'Jalankan Agent',
+    agentCancelBtn: 'Batalkan',
+    agentHistory: 'Task',
+    agentNoTasks: 'Belum ada task agent.',
+    agentDisabledHint: 'Agent runner nonaktif di server. Atur AGENT_RUNNER_ENABLED=true untuk mengaktifkan.',
+    agentVerifyBtn: 'Verifikasi',
+    agentDeployBtn: 'Deploy Docker',
+    agentGitPushBtn: 'Git Push',
+    agentActionOk: 'OK',
+    agentActionFailed: 'Gagal',
+    agentLiveLog: 'Output langsung',
+    detailsShowBtn: 'Detail',
+    detailsHideBtn: 'Sembunyikan detail',
     liveLlm: 'LLM Aktif',
     offlineRules: 'Aturan Offline',
     resetTooltip: 'Reset Status Perusahaan Virtual',

@@ -78,6 +78,19 @@ const server = createVirtualCompanyServer({
     : undefined,
   proxyBaseDomain: process.env.AVC_PROXY_DOMAIN,
   billingWebhookSecret: process.env.AVC_WEBHOOK_SECRET,
+  agentRunnerEnabled: process.env.AGENT_RUNNER_ENABLED?.trim().toLowerCase() === 'true',
+  agentBinary: process.env.OPENCODE_BIN?.trim() || undefined,
+  agentWorkspaceRoot: process.env.AGENT_WORKSPACE_ROOT?.trim() || undefined,
+  agentModel: process.env.AGENT_MODEL?.trim() || undefined,
+  agentName: process.env.AGENT_NAME?.trim() || undefined,
+  agentAutoApprove: process.env.AGENT_AUTO_APPROVE?.trim().toLowerCase() === 'true',
+  agentStandalone: process.env.AGENT_STANDALONE?.trim().toLowerCase() === 'true',
+  agentTimeoutMs: process.env.AGENT_TASK_TIMEOUT_MS
+    ? Number(process.env.AGENT_TASK_TIMEOUT_MS)
+    : undefined,
+  agentMaxConcurrent: process.env.AGENT_MAX_CONCURRENT
+    ? Number(process.env.AGENT_MAX_CONCURRENT)
+    : undefined,
 });
 
 server.httpServer.listen(PORT, () => {

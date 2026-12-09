@@ -1,5 +1,4 @@
 import {
-  Activity,
   Bot,
   ChevronUp,
   Cpu,
@@ -16,7 +15,6 @@ import {
   ShieldCheck,
   SlidersHorizontal,
   Square,
-  TrendingUp,
   UserCheck,
 } from 'lucide-react';
 import { useState } from 'react';
@@ -58,6 +56,7 @@ interface TopControlBarProps {
   onLogout: () => void;
   onOpenDirectiveModal: () => void;
   onOpenLlmModal: () => void;
+  onOpenAgentModal?: () => void;
   onToggleSidebar: () => void;
   onHideTopBar: () => void;
   onToggleFullscreen: () => void;
@@ -90,6 +89,7 @@ export function TopControlBar({
   onLogout,
   onOpenDirectiveModal,
   onOpenLlmModal,
+  onOpenAgentModal,
   onToggleSidebar,
   onHideTopBar,
   onToggleFullscreen,
@@ -153,23 +153,6 @@ export function TopControlBar({
               <DollarSign className="h-3 w-3 text-emerald-400" />
               <span className="font-mono font-semibold text-emerald-300">
                 {formatMoney(financials.cashBalanceUsd, currency, true)}
-              </span>
-            </div>
-            <span className="text-white/15">|</span>
-            <div
-              className="flex items-center gap-1 cursor-help"
-              title={`${t.mrrHint} (${formatMoney(financials.monthlyRevenueUsd, currency)})`}
-            >
-              <TrendingUp className="h-3 w-3 text-cyan-400" />
-              <span className="font-mono font-semibold text-cyan-300">
-                {formatMoney(financials.monthlyRevenueUsd, currency, true)}
-              </span>
-            </div>
-            <span className="hidden lg:inline text-white/15">|</span>
-            <div className="hidden lg:flex items-center gap-1">
-              <Activity className="h-3 w-3 text-amber-400" />
-              <span className="font-mono font-semibold text-amber-300">
-                {kpis.overallEfficiencyPct}%
               </span>
             </div>
           </div>
@@ -277,6 +260,18 @@ export function TopControlBar({
             </span>
           </button>
 
+          {/* Agentic Codegen (spawns local OpenCode agent with MCP tools) */}
+          {onOpenAgentModal && (
+            <button
+              onClick={onOpenAgentModal}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-violet-400/40 bg-violet-500/15 px-2.5 py-1.5 text-[11px] font-medium text-violet-200 transition hover:bg-violet-500/25 active:scale-95 cursor-pointer"
+              title={t.agentModalTitle}
+            >
+              <Bot className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">{t.agentBtn}</span>
+            </button>
+          )}
+
           {/* Primary Action: Issue Directive */}
           <button
             onClick={onOpenDirectiveModal}
@@ -350,14 +345,10 @@ export function TopControlBar({
       {showMoreControls && (
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 bg-slate-900/65 px-3 py-1.5 text-[11px]">
           <div className="flex flex-wrap items-center gap-1.5">
-            {/* Compact Metrics visible on small mobile when hidden in top row */}
-            <div className="flex md:hidden items-center gap-1.5 rounded-lg border border-white/10 bg-slate-950/70 px-2 py-0.5 font-mono text-[10px]">
-              <span className="text-emerald-300">
-                {formatMoney(financials.cashBalanceUsd, currency, true)}
-              </span>
-              <span className="text-white/20">·</span>
+            {/* Secondary metrics (kept out of the main row to stay uncluttered) */}
+            <div className="flex items-center gap-1.5 rounded-lg border border-white/10 bg-slate-950/70 px-2 py-0.5 font-mono text-[10px]">
               <span className="text-cyan-300">
-                {formatMoney(financials.monthlyRevenueUsd, currency, true)}
+                MRR {formatMoney(financials.monthlyRevenueUsd, currency, true)}
               </span>
               <span className="text-white/20">·</span>
               <span className="text-amber-300">{kpis.overallEfficiencyPct}%</span>

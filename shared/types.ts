@@ -472,6 +472,19 @@ export interface CompanyStateSnapshot {
   projects: RealProjectState[];
 }
 
+export interface AgentTaskSummary {
+  id: string;
+  prompt: string;
+  slug: string | null;
+  cwd: string;
+  status: 'running' | 'done' | 'error' | 'cancelled';
+  startedAt: number;
+  endedAt: number | null;
+  exitCode: number | null;
+  error: string | null;
+  lineCount: number;
+}
+
 export type WsServerEvent =
   | { type: 'snapshot'; payload: CompanyStateSnapshot }
   | {
@@ -509,4 +522,5 @@ export type WsServerEvent =
   | { type: 'project_upsert'; payload: RealProjectState }
   | { type: 'project_build_log'; payload: ProjectBuildStreamEvent }
   | { type: 'agent_log'; payload: AgentWorkLogEntry }
-  | { type: 'llm_status'; payload: LlmConfigStatus };
+  | { type: 'llm_status'; payload: LlmConfigStatus }
+  | { type: 'agent_task_upsert'; payload: AgentTaskSummary };

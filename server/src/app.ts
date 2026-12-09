@@ -17,6 +17,7 @@ import {
   type TaskPriority,
   type WsServerEvent,
 } from '../../shared/types.js';
+import { AgentRunner, AgentTaskError } from './agentRunner.js';
 import { CompanyDatabase } from './database.js';
 import { HybridAiBrain } from './llmProvider.js';
 import { CompanySimulation } from './simulation.js';
@@ -42,6 +43,15 @@ export interface ServerOptions {
   clientAllowedSlugs?: string[];
   proxyBaseDomain?: string;
   billingWebhookSecret?: string;
+  agentRunnerEnabled?: boolean;
+  agentBinary?: string;
+  agentWorkspaceRoot?: string;
+  agentModel?: string;
+  agentName?: string;
+  agentAutoApprove?: boolean;
+  agentStandalone?: boolean;
+  agentTimeoutMs?: number;
+  agentMaxConcurrent?: number;
 }
 
 export interface VirtualCompanyServer {
@@ -51,6 +61,7 @@ export interface VirtualCompanyServer {
   simulation: CompanySimulation;
   brain: HybridAiBrain;
   db: CompanyDatabase;
+  agentRunner: AgentRunner;
   startLoop: () => void;
   close: () => Promise<void>;
 }
@@ -315,6 +326,8 @@ export function createVirtualCompanyServer(
     for (const client of wss.clients) {
       if (client.readyState !== WebSocket.OPEN) continue;
       const meta = (client as WebSocket & { auth?: AuthStatusResponse }).auth;
+      // Agent task prompts/cwds are board-only internal detail.
+      if (event.type === 'agent_task_upsert' && meta?.role !== 'board_admin') continue;
       if (event.type === 'snapshot' && meta?.role === 'client_viewer') {
         client.send(
           JSON.stringify({
@@ -370,6 +383,32 @@ export function createVirtualCompanyServer(
     options.billingWebhookSecret?.trim() ??
     process.env.AVC_WEBHOOK_SECRET?.trim() ??
     '';
+
+  const agentRunner = new AgentRunner({
+    enabled:
+      options.agentRunnerEnabled ??
+      (process.env.AGENT_RUNNER_ENABLED?.trim().toLowerCase() === 'true'),
+    binary: options.agentBinary ?? process.env.OPENCODE_BIN,
+    workspaceRoot:
+      options.agentWorkspaceRoot ??
+      process.env.AGENT_WORKSPACE_ROOT ??
+      simulation.workspace.getRootDir(),
+    timeoutMs:
+      options.agentTimeoutMs ??
+      (process.env.AGENT_TASK_TIMEOUT_MS ? Number(process.env.AGENT_TASK_TIMEOUT_MS) : undefined),
+    model: options.agentModel ?? process.env.AGENT_MODEL,
+    agent: options.agentName ?? process.env.AGENT_NAME,
+    autoApprove:
+      options.agentAutoApprove ??
+      (process.env.AGENT_AUTO_APPROVE?.trim().toLowerCase() === 'true'),
+    standalone:
+      options.agentStandalone ??
+      (process.env.AGENT_STANDALONE?.trim().toLowerCase() === 'true'),
+    maxConcurrent:
+      options.agentMaxConcurrent ??
+      (process.env.AGENT_MAX_CONCURRENT ? Number(process.env.AGENT_MAX_CONCURRENT) : undefined),
+    onTaskUpdate: (task) => broadcast({ type: 'agent_task_upsert', payload: task }),
+  });
 
   wss.on('connection', (socket, req) => {
     const parsedUrl = new URL(req.url ?? '/ws', 'http://localhost');
@@ -601,6 +640,102 @@ export function createVirtualCompanyServer(
       template: body.template,
     });
     res.status(201).json(result);
+  });
+
+  // Agentic codegen tasks: spawn the local OpenCode CLI per task inside an
+  // isolated workspace slug and stream its output over SSE. The spawned
+  // agent discovers the project's MCP servers (opencode.json) as usual.
+  // Disabled unless AGENT_RUNNER_ENABLED=true.
+  app.get('/api/agent/health', requireReadAuth, (_req, res) => {
+    res.json({ ok: true, agent: agentRunner.health() });
+  });
+
+  app.post('/api/agent/tasks', writeLimiter, requireBoardAuth, (req, res) => {
+    const body = (req.body ?? {}) as {
+      prompt?: unknown;
+      slug?: unknown;
+      model?: unknown;
+      agent?: unknown;
+    };
+    try {
+      const task = agentRunner.createTask({
+        prompt: body.prompt,
+        slug: body.slug,
+        model: body.model,
+        agent: body.agent,
+      });
+      res.status(202).json({ task });
+    } catch (err) {
+      if (err instanceof AgentTaskError) {
+        res.status(err.status).json({ error: err.message });
+        return;
+      }
+      res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.get('/api/agent/tasks', requireReadAuth, (_req, res) => {
+    res.json({ tasks: agentRunner.list() });
+  });
+
+  app.get('/api/agent/tasks/:id', requireReadAuth, (req, res) => {
+    const detail = agentRunner.getDetail(paramStr(req.params.id));
+    if (!detail) {
+      res.status(404).json({ error: 'Agent task not found.' });
+      return;
+    }
+    res.json(detail);
+  });
+
+  app.post('/api/agent/tasks/:id/cancel', writeLimiter, requireBoardAuth, (req, res) => {
+    const task = agentRunner.cancel(paramStr(req.params.id));
+    if (!task) {
+      res.status(404).json({ error: 'Agent task not found.' });
+      return;
+    }
+    res.json({ ok: true, task });
+  });
+
+  app.get('/api/agent/tasks/:id/events', requireReadAuth, (req, res) => {
+    const id = paramStr(req.params.id);
+    const existing = agentRunner.get(id);
+    if (!existing) {
+      res.status(404).json({ error: 'Agent task not found.' });
+      return;
+    }
+    res.writeHead(200, {
+      'Content-Type': 'text/event-stream',
+      'Cache-Control': 'no-cache, no-transform',
+      Connection: 'keep-alive',
+    });
+    let cleaned = false;
+    let unsubscribe: () => void = () => {};
+    const heartbeat = setInterval(() => {
+      try {
+        res.write(': ping\n\n');
+      } catch { /* client gone */ }
+    }, 15000);
+    const cleanup = () => {
+      if (cleaned) return;
+      cleaned = true;
+      clearInterval(heartbeat);
+      unsubscribe();
+    };
+    unsubscribe =
+      agentRunner.subscribe(id, (event) => {
+        try {
+          res.write(`data: ${JSON.stringify(event)}\n\n`);
+        } catch { /* client gone */ }
+        if (event.type === 'status') {
+          cleanup();
+          res.end();
+        }
+      }) ?? (() => {});
+    req.on('close', cleanup);
+    if (existing.status !== 'running') {
+      cleanup();
+      res.end();
+    }
   });
 
   app.get('/api/projects/:slug/files/*', requireReadAuth, (req, res) => {
@@ -1094,6 +1229,7 @@ export function createVirtualCompanyServer(
       timer = null;
     }
     simulation.flush();
+    agentRunner.shutdown();
     await simulation.drainAndDispose();
     for (const client of wss.clients) {
       client.close();
@@ -1112,6 +1248,7 @@ export function createVirtualCompanyServer(
     simulation,
     brain,
     db,
+    agentRunner,
     startLoop,
     close,
   };

@@ -1,6 +1,8 @@
 import {
   BarChart3,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Container,
   Download,
   ExternalLink,
@@ -125,6 +127,20 @@ export function RightSidebar({
   rpgOpenNonce = 0,
 }: RightSidebarProps) {
   const [tab, setTab] = useState<SidebarTab>(isClientPortal ? 'workflows' : 'comms');
+  // Progressive disclosure: project detail actions start collapsed (first
+  // project expanded), subsection lists can be toggled per need.
+  const [expandedProjects, setExpandedProjects] = useState<Set<string>>(
+    () => new Set(projects.slice(0, 1).map((p) => p.slug))
+  );
+  const toggleProject = (slug: string) =>
+    setExpandedProjects((prev) => {
+      const next = new Set(prev);
+      if (next.has(slug)) next.delete(slug);
+      else next.add(slug);
+      return next;
+    });
+  const [showDirectives, setShowDirectives] = useState(false);
+  const [showTasks, setShowTasks] = useState(true);
 
   useEffect(() => {
     if (isClientPortal && (tab === 'approvals' || tab === 'org' || tab === 'comms')) {
@@ -706,6 +722,19 @@ export function RightSidebar({
                             <span>{t.openFullPopupBtn}</span>
                           </button>
                         )}
+                        <button
+                          type="button"
+                          onClick={() => toggleProject(prj.slug)}
+                          className="inline-flex shrink-0 items-center gap-1 rounded border border-slate-600 bg-white/[0.05] px-1.5 py-0.5 font-mono text-[9px] font-semibold text-slate-200 hover:bg-white/10 cursor-pointer whitespace-nowrap"
+                          title={expandedProjects.has(prj.slug) ? t.detailsHideBtn : t.detailsShowBtn}
+                        >
+                          {expandedProjects.has(prj.slug) ? (
+                            <ChevronUp className="h-2.5 w-2.5 shrink-0" />
+                          ) : (
+                            <ChevronDown className="h-2.5 w-2.5 shrink-0" />
+                          )}
+                          <span>{expandedProjects.has(prj.slug) ? t.detailsHideBtn : t.detailsShowBtn}</span>
+                        </button>
                       </div>
 
                       <div className="flex flex-wrap items-center gap-1">
@@ -776,6 +805,8 @@ export function RightSidebar({
                       </div>
                     )}
 
+                    {expandedProjects.has(prj.slug) && (
+                      <>
                     {/* Live Build / Codegen / Docker Streaming Ticker */}
                     <div className="rounded border border-slate-800 bg-[#050b16] p-2 space-y-1">
                       <div className="flex items-center justify-between font-mono text-[9px]">
@@ -1021,6 +1052,8 @@ export function RightSidebar({
                         )}
                       </div>
                     )}
+                      </>
+                    )}
                   </div>
                 );
               })}
@@ -1035,7 +1068,17 @@ export function RightSidebar({
                   <span className="rounded-full bg-slate-800 px-2 py-0.5 font-mono text-[10px] text-slate-300">
                     {directives.length}
                   </span>
+                  <button
+                    type="button"
+                    onClick={() => setShowDirectives((v) => !v)}
+                    className="inline-flex shrink-0 cursor-pointer items-center rounded p-0.5 text-slate-400 transition hover:text-white"
+                    title={showDirectives ? t.detailsHideBtn : t.detailsShowBtn}
+                  >
+                    {showDirectives ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+                  </button>
                 </div>
+                {showDirectives && (
+                  <>
                 {directives.slice(0, 4).map((dir) => (
                   <div
                     key={dir.id}
@@ -1073,6 +1116,8 @@ export function RightSidebar({
                     </div>
                   </div>
                 ))}
+                  </>
+                )}
               </div>
             )}
 
@@ -1087,8 +1132,18 @@ export function RightSidebar({
                       {tasks.filter((tk) => tk.status === 'done').length}/{tasks.length}
                     </span>
                   )}
+                  <button
+                    type="button"
+                    onClick={() => setShowTasks((v) => !v)}
+                    className="inline-flex shrink-0 cursor-pointer items-center rounded p-0.5 text-slate-400 transition hover:text-white"
+                    title={showTasks ? t.detailsHideBtn : t.detailsShowBtn}
+                  >
+                    {showTasks ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+                  </button>
                 </div>
 
+                {showTasks && (
+                  <>
                 {tasks.length === 0 && (
                   <div className="rounded-lg border border-dashed border-slate-800 bg-slate-900/40 p-3 text-center text-[11px] text-slate-500">
                     {t.noTasksHint}
@@ -1198,6 +1253,8 @@ export function RightSidebar({
                   </div>
                 );
               })}
+                  </>
+                )}
               </div>
             )}
           </div>
