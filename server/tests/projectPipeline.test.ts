@@ -97,6 +97,16 @@ test('Board Directive Software Factory builds multi-file app, runs real node --t
     assert.equal(finalPrj.gitRepo?.initialized, true);
     assert.ok((finalPrj.gitRepo?.pullRequests.length ?? 0) >= 1);
 
+    // Verify real Git commit diff endpoint works for PR inspection
+    const firstPrRef =
+      finalPrj.gitRepo?.pullRequests[0]?.branch || finalPrj.gitRepo?.latestCommitSha || 'HEAD';
+    const prDiffRes = await fetch(
+      `${baseUrl}/api/projects/${encodeURIComponent(slug)}/prs/${encodeURIComponent(firstPrRef)}`
+    );
+    assert.equal(prDiffRes.status, 200);
+    const prDiffJson = (await prDiffRes.json()) as { diff: string };
+    assert.ok(prDiffJson.diff.length > 10);
+
     // Verify two-way peer agent messages took place during pipeline execution
     const snapMessages = srv.simulation.getSnapshot().messages;
     assert.ok(snapMessages.some((m) => m.fromAgentId !== 'ceo' && m.toAgentId !== 'all'));

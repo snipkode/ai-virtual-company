@@ -19,9 +19,11 @@ import type {
 import { AgentInspectorDrawer } from './components/AgentInspectorDrawer';
 import { CctvMonitorPanel } from './components/CctvMonitorPanel';
 import {
+  ContainerLogsModal,
   DirectiveModal,
   LlmSettingsModal,
   ProjectFilePreviewModal,
+  PullRequestDiffModal,
   TaskDeliverablesModal,
 } from './components/Modals';
 import { RightSidebar } from './components/RightSidebar';
@@ -39,6 +41,17 @@ export function App() {
     slug: string;
     filename: string;
     content: string;
+  } | null>(null);
+  const [inspectedPullRequest, setInspectedPullRequest] = useState<{
+    slug: string;
+    branch: string;
+    ref: string;
+    diff: string;
+  } | null>(null);
+  const [inspectedDockerLogs, setInspectedDockerLogs] = useState<{
+    slug: string;
+    containerName: string;
+    logs: string;
   } | null>(null);
   const [showDirectiveModal, setShowDirectiveModal] = useState(false);
   const [showLlmModal, setShowLlmModal] = useState(false);
@@ -196,6 +209,29 @@ export function App() {
     };
   }, [loadInitialState]);
 
+  const apiMutate = async (url: string, init: RequestInit): Promise<Response> => {
+    const savedToken = localStorage.getItem('avc_board_token') || '';
+    const buildHeaders = (tok: string): Record<string, string> => ({
+      ...(init.headers as Record<string, string> | undefined),
+      ...(tok ? { Authorization: `Bearer ${tok}` } : {}),
+    });
+
+    let res = await fetch(url, { ...init, headers: buildHeaders(savedToken) });
+    if (res.status === 401) {
+      const entered = window.prompt(
+        'Enter Board Observer Auth Token (AVC_BOARD_TOKEN):'
+      );
+      if (entered && entered.trim()) {
+        localStorage.setItem('avc_board_token', entered.trim());
+        res = await fetch(url, {
+          ...init,
+          headers: buildHeaders(entered.trim()),
+        });
+      }
+    }
+    return res;
+  };
+
   const handleControl = async (patch: {
     paused?: boolean;
     speed?: 1 | 2 | 4;
@@ -205,7 +241,7 @@ export function App() {
     currency?: CurrencyCode;
     reset?: boolean;
   }) => {
-    const res = await fetch('/api/simulation/control', {
+    const res = await apiMutate('/api/simulation/control', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(patch),
@@ -235,7 +271,7 @@ export function App() {
     budgetUsd: number;
     createRealOutput: boolean;
   }) => {
-    await fetch('/api/directives', {
+    await apiMutate('/api/directives', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ...data, language, currency }),
@@ -246,7 +282,7 @@ export function App() {
     id: string,
     decision: 'approved' | 'rejected'
   ) => {
-    await fetch(`/api/approvals/${id}/decide`, {
+    await apiMutate(`/api/approvals/${id}/decide`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ decision }),
@@ -254,7 +290,7 @@ export function App() {
   };
 
   const handleSendAgentMessage = async (agentId: string, message: string) => {
-    await fetch(`/api/agents/${agentId}/chat`, {
+    await apiMutate(`/api/agents/${agentId}/chat`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ message, language, currency }),
@@ -267,7 +303,7 @@ export function App() {
     baseUrl: string;
     model: string;
   }) => {
-    await fetch('/api/settings/llm', {
+    await apiMutate('/api/settings/llm', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(data),
@@ -292,8 +328,46 @@ export function App() {
     }
   };
 
+  const handleInspectPullRequest = async (
+    slug: string,
+    ref: string,
+    branch: string
+  ) => {
+    const res = await fetch(
+      `/api/projects/${encodeURIComponent(slug)}/prs/${encodeURIComponent(ref)}`
+    );
+    if (res.ok) {
+      const data = (await res.json()) as { diff: string };
+      setInspectedPullRequest({ slug, ref, branch, diff: data.diff });
+    }
+  };
+
+  const handleInspectDockerLogs = async (slug: string) => {
+    const res = await fetch(
+      `/api/projects/${encodeURIComponent(slug)}/docker-logs`
+    );
+    if (res.ok) {
+      const data = (await res.json()) as {
+        containerName: string;
+        logs: string;
+      };
+      setInspectedDockerLogs({
+        slug,
+        containerName: data.containerName,
+        logs: data.logs,
+      });
+    }
+  };
+
+  const handleRemoveDockerContainer = async (containerName: string) => {
+    await apiMutate(
+      `/api/docker/containers/${encodeURIComponent(containerName)}`,
+      { method: 'DELETE' }
+    );
+  };
+
   const handleDeployDocker = async (slug: string) => {
-    await fetch(`/api/projects/${encodeURIComponent(slug)}/deploy-docker`, {
+    await apiMutate(`/api/projects/${encodeURIComponent(slug)}/deploy-docker`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({}),
@@ -301,7 +375,7 @@ export function App() {
   };
 
   const handleStopDocker = async (slug: string) => {
-    await fetch(`/api/projects/${encodeURIComponent(slug)}/stop-docker`, {
+    await apiMutate(`/api/projects/${encodeURIComponent(slug)}/stop-docker`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
     });
@@ -472,6 +546,9 @@ export function App() {
             onDecideApproval={handleDecideApproval}
             onInspectTask={(task) => setInspectedTaskId(task.id)}
             onInspectProjectFile={handleInspectProjectFile}
+            onInspectPullRequest={handleInspectPullRequest}
+            onInspectDockerLogs={handleInspectDockerLogs}
+            onRemoveDockerContainer={handleRemoveDockerContainer}
             onDeployDocker={handleDeployDocker}
             onStopDocker={handleStopDocker}
             onOpenDirectiveModal={() => setShowDirectiveModal(true)}
@@ -512,6 +589,21 @@ export function App() {
         <ProjectFilePreviewModal
           file={inspectedProjectFile}
           onClose={() => setInspectedProjectFile(null)}
+        />
+      )}
+
+      {inspectedPullRequest && (
+        <PullRequestDiffModal
+          info={inspectedPullRequest}
+          onClose={() => setInspectedPullRequest(null)}
+        />
+      )}
+
+      {inspectedDockerLogs && (
+        <ContainerLogsModal
+          info={inspectedDockerLogs}
+          onRefresh={() => void handleInspectDockerLogs(inspectedDockerLogs.slug)}
+          onClose={() => setInspectedDockerLogs(null)}
         />
       )}
     </div>

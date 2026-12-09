@@ -110,6 +110,10 @@ export class HybridAiBrain {
     return this.getStatus();
   }
 
+  public getPersistedSettings(): LlmRuntimeSettings {
+    return { ...this.settings };
+  }
+
   public getStatus(): LlmConfigStatus {
     const hasApiKey = Boolean(this.settings.apiKey);
     const configured =
@@ -590,6 +594,44 @@ Generate all required project files using ===FILE: <path>=== ... ===END_FILE=== 
       techStack,
       files,
     };
+  }
+
+  public async repairFailedProjectFiles(
+    slug: string,
+    title: string,
+    techStack: 'nodejs' | 'python',
+    currentFiles: Record<string, string>,
+    diagnostics: string
+  ): Promise<Record<string, string> | null> {
+    if (this.settings.mode === 'offline_autopilot') return null;
+
+    const fileBundleText = Object.entries(currentFiles)
+      .slice(0, 8)
+      .map(([name, body]) => `===FILE: ${name}===\n${body.slice(0, 2600)}\n===END_FILE===`)
+      .join('\n\n');
+
+    const systemPrompt = `You are a Principal Debugging Engineer fixing a broken ${techStack} project so ALL syntax checks, automated tests, and static security rules pass.
+Return ONLY fixed files using strict delimiters:
+===FILE: <path>===
+<complete file content>
+===END_FILE===
+Rules: in app.js NEVER use innerHTML = or eval(); use textContent/createElement cleanly. Serve GET /api/health with HTTP 200 JSON.`;
+
+    const userPrompt = `Project: ${title} (${slug})
+Stack: ${techStack}
+Verification Diagnostics That Failed:
+${diagnostics.slice(0, 1800)}
+
+Current Project Files:
+${fileBundleText}
+
+Return corrected complete files using ===FILE: <path>=== ... ===END_FILE=== blocks.`;
+
+    const live = await this.callChatCompletion(systemPrompt, userPrompt, 3200, true);
+    if (!live) return null;
+
+    const repaired = this.parseDelimitedFiles(live.text);
+    return Object.keys(repaired).length > 0 ? repaired : null;
   }
 
   private parseDelimitedFiles(rawText: string): Record<string, string> {

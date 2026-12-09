@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
 import { COMPANY_ROSTER } from '../../shared/roster.js';
 import type { AgentRuntimeState } from '../../shared/types.js';
@@ -132,5 +135,68 @@ test('Production server enforces security headers, readiness probe, traversal gu
     assert.equal(limitedRes.status, 429);
   } finally {
     await srv.close();
+  }
+});
+
+test('SQLite persists LLM settings across server restarts and enforces optional boardAuthToken', async () => {
+  const tmpDir = mkdtempSync(join(tmpdir(), 'avc-auth-db-'));
+  const dbPath = join(tmpDir, 'company.db');
+
+  const srv1 = createVirtualCompanyServer({
+    dbPath,
+    tickMs: 100,
+    boardAuthToken: 'super-secret-board-token',
+    workspaceDir: tmpDir,
+  });
+  await new Promise<void>((resolve) => srv1.httpServer.listen(0, '127.0.0.1', resolve));
+  const port1 = (srv1.httpServer.address() as AddressInfo).port;
+  const base1 = `http://127.0.0.1:${port1}`;
+
+  try {
+    const authStat = await fetch(`${base1}/api/auth/status`);
+    assert.equal(authStat.status, 200);
+    assert.deepEqual(await authStat.json(), { required: true });
+
+    // Unauthorized mutation must be rejected with 401
+    const unauthRes = await fetch(`${base1}/api/settings/llm`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mode: 'claude_api', model: 'claude-3-7-sonnet-latest', apiKey: 'sk-ant-saved-1' }),
+    });
+    assert.equal(unauthRes.status, 401);
+
+    // Authorized update persists into SQLite
+    const authRes = await fetch(`${base1}/api/settings/llm`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: 'Bearer super-secret-board-token',
+      },
+      body: JSON.stringify({
+        mode: 'claude_api',
+        model: 'claude-3-7-sonnet-latest',
+        apiKey: 'sk-ant-saved-1',
+      }),
+    });
+    assert.equal(authRes.status, 200);
+  } finally {
+    await srv1.close();
+  }
+
+  // Reboot server against same SQLite DB even with default env options -> restores saved LLM config
+  const srv2 = createVirtualCompanyServer({
+    dbPath,
+    tickMs: 100,
+    llmMode: 'ollama_q4',
+    workspaceDir: tmpDir,
+  });
+  try {
+    const status2 = srv2.brain.getStatus();
+    assert.equal(status2.mode, 'claude_api');
+    assert.equal(status2.model, 'claude-3-7-sonnet-latest');
+    assert.equal(status2.hasApiKey, true);
+  } finally {
+    await srv2.close();
+    rmSync(tmpDir, { recursive: true, force: true });
   }
 });

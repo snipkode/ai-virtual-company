@@ -135,6 +135,8 @@ export interface UiTranslations {
   gitPrTitle: string;
   dockerReadyLabel: string;
   dockerOfflineLabel: string;
+  viewLogsBtn: string;
+  containersBtn: string;
   controlsBtn: string;
   hideTopBar: string;
   showTopBar: string;
@@ -306,6 +308,8 @@ export const TRANSLATIONS: Record<LanguageCode, UiTranslations> = {
     voiceListening: 'Listening...',
     voiceUnsupported: 'Voice recording is not supported in this browser',
     noCommsHint: 'No messages yet. Issue a Directive or send a message below to start talking.',
+    viewLogsBtn: 'Logs',
+    containersBtn: 'Containers',
     taskStatusLabels: {
       backlog: 'Backlog',
       in_progress: 'In Progress',
@@ -501,6 +505,8 @@ export const TRANSLATIONS: Record<LanguageCode, UiTranslations> = {
     voiceListening: 'Mendengarkan suara...',
     voiceUnsupported: 'Browser ini tidak mendukung rekam suara',
     noCommsHint: 'Belum ada percakapan. Buat Arahan atau kirim pesan di bawah untuk mulai bertanya.',
+    viewLogsBtn: 'Log',
+    containersBtn: 'Container',
     taskStatusLabels: {
       backlog: 'Antrean',
       in_progress: 'Dikerjakan',

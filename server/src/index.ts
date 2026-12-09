@@ -52,6 +52,7 @@ const server = createVirtualCompanyServer({
   mcpDockerUrl: process.env.MCP_DOCKER_URL,
   mcpDockerToken: process.env.MCP_DOCKER_TOKEN,
   dockerPublicHost: process.env.DOCKER_PUBLIC_HOST,
+  boardAuthToken: process.env.AVC_BOARD_TOKEN,
 });
 
 server.httpServer.listen(PORT, () => {

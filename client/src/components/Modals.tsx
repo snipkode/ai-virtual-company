@@ -587,3 +587,79 @@ export function ProjectFilePreviewModal({
     </div>
   );
 }
+
+export function PullRequestDiffModal({
+  info,
+  onClose,
+}: {
+  info: { slug: string; branch: string; ref: string; diff: string };
+  onClose: () => void;
+}) {
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
+      <div className="flex max-h-[85vh] w-full max-w-3xl flex-col rounded-xl border border-purple-500/40 bg-slate-950 shadow-2xl">
+        <div className="flex items-center justify-between border-b border-slate-800 px-5 py-3.5">
+          <div>
+            <h2 className="font-mono text-sm font-bold text-white">
+              PR {info.branch} · {info.slug} ({info.ref})
+            </h2>
+          </div>
+          <button
+            onClick={onClose}
+            className="text-slate-400 hover:text-white cursor-pointer"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+        <div className="flex-1 overflow-y-auto p-5">
+          <pre className="whitespace-pre-wrap rounded bg-slate-900 p-4 font-mono text-[11px] text-slate-200 overflow-x-auto">
+            {info.diff}
+          </pre>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function ContainerLogsModal({
+  info,
+  onRefresh,
+  onClose,
+}: {
+  info: { slug: string; containerName: string; logs: string };
+  onRefresh: () => void;
+  onClose: () => void;
+}) {
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
+      <div className="flex max-h-[85vh] w-full max-w-3xl flex-col rounded-xl border border-sky-500/40 bg-slate-950 shadow-2xl">
+        <div className="flex items-center justify-between border-b border-slate-800 px-5 py-3.5">
+          <div>
+            <h2 className="font-mono text-sm font-bold text-sky-300">
+              docker logs {info.containerName}
+            </h2>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              onClick={onRefresh}
+              className="rounded border border-sky-500/40 bg-sky-500/15 px-2.5 py-1 font-mono text-[11px] text-sky-200 hover:bg-sky-500/25 cursor-pointer"
+            >
+              Refresh
+            </button>
+            <button
+              onClick={onClose}
+              className="text-slate-400 hover:text-white cursor-pointer"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+        <div className="flex-1 overflow-y-auto p-5">
+          <pre className="whitespace-pre-wrap rounded bg-slate-900 p-4 font-mono text-[11px] text-emerald-200 overflow-x-auto">
+            {info.logs}
+          </pre>
+        </div>
+      </div>
+    </div>
+  );
+}

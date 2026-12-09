@@ -84,6 +84,7 @@ export class CompanySimulation {
   private readonly verifier = new ProjectSandboxVerifier();
   private readonly inFlightDialogues = new Set<string>();
   private readonly inFlightDeploys = new Map<string, Promise<RealProjectState | null>>();
+  private readonly repairAttempted = new Set<string>();
   private nextDialogueAllowedTick = 4;
   private disposed = false;
 
@@ -1917,7 +1918,20 @@ export class CompanySimulation {
       }
     }
 
-    if (project.techStack === 'python') {
+    const isPyProject =
+      project.techStack === 'python' ||
+      Boolean(this.workspace.readProjectFile(project.slug, 'src/server.py'));
+    if (isPyProject) {
+      project.techStack = 'python';
+      if (!this.workspace.readProjectFile(project.slug, 'Dockerfile')) {
+        this.workspace.writeProjectFile(
+          project,
+          'Dockerfile',
+          this.workspace.generatePythonDockerfile(),
+          'devops',
+          'Python Docker Spec'
+        );
+      }
       if (!this.workspace.readProjectFile(project.slug, 'docker-compose.yml')) {
         this.workspace.writeProjectFile(
           project,
@@ -2438,19 +2452,102 @@ export class CompanySimulation {
     if (this.disposed || this.inFlightVerifications.has(project.slug)) return;
     this.inFlightVerifications.add(project.slug);
 
-    const job = this.verifier
-      .verifyProjectDirectory(
-        this.workspace.getProjectDir(project.slug),
-        project.slug
-      )
-      .then((res) => {
-        if (this.disposed) return;
+    const projectDir = this.workspace.getProjectDir(project.slug);
+    const job = (async () => {
+      let res = await this.verifier.verifyProjectDirectory(projectDir, project.slug);
+      if (this.disposed) return;
+
+      const failedGate = !res.buildPassed || !res.qaPassed || !res.securityPassed;
+      if (
+        failedGate &&
+        !this.repairAttempted.has(project.slug) &&
+        this.brain.getStatus().mode !== 'offline_autopilot'
+      ) {
+        this.repairAttempted.add(project.slug);
+        const sourceFiles: Record<string, string> = {};
+        for (const rel of [
+          'index.html',
+          'styles.css',
+          'app.js',
+          'src/server.py',
+          'src/server.mjs',
+          'src/domain.mjs',
+          'tests/test_app.py',
+          'tests/app.test.mjs',
+        ]) {
+          const content = this.workspace.readProjectFile(project.slug, rel);
+          if (content) sourceFiles[rel] = content;
+        }
+        const diagnostics = `${res.reviewReport}\n\n${res.qaReport}\n\n${res.securityReport}`;
+        const patched = await this.brain.repairFailedProjectFiles(
+          project.slug,
+          project.title,
+          project.techStack ?? 'nodejs',
+          sourceFiles,
+          diagnostics
+        );
+        if (patched && !this.disposed) {
+          for (const [relPath, body] of Object.entries(patched)) {
+            this.workspace.writeProjectFile(
+              project,
+              relPath,
+              body,
+              'fullstack',
+              'AI Self-Healing Fix'
+            );
+          }
+          const prRes = await this.gitManager.commitFeatureBranch(
+            projectDir,
+            `fix/auto-repair-${project.slug.slice(0, 12)}`,
+            'Liam O\'Connor',
+            'fullstack@ai-virtual-company.local',
+            `fix: auto-repair verification failures on ${project.slug}`
+          );
+          const mergeRes = await this.gitManager.mergePullRequest(
+            projectDir,
+            prRes.branch,
+            'Victor Hugo',
+            `Auto-Repair Verification Fix`
+          );
+          if (project.gitRepo) {
+            project.gitRepo.pullRequests.push({
+              id: `pr-fix-${randomUUID().slice(0, 4)}`,
+              taskId: 'auto-repair',
+              title: 'AI Self-Healing Verification Fix',
+              branch: prRes.branch,
+              baseBranch: 'main',
+              commitSha: prRes.commitSha,
+              mergeCommitSha: mergeRes.mergeCommitSha,
+              authorId: 'fullstack',
+              reviewerId: 'code_reviewer',
+              status: 'merged',
+              diffSummary: prRes.diffSummary,
+              filesChanged: prRes.filesChanged,
+              createdAt: Date.now(),
+              mergedAt: Date.now(),
+            });
+            project.gitRepo.latestCommitSha =
+              mergeRes.mergeCommitSha ?? project.gitRepo.latestCommitSha;
+          }
+          this.appendAgentLog(
+            'fullstack',
+            'llm',
+            this.txt(
+              `Self-healing patch applied (${Object.keys(patched).length} file(s)) on ${prRes.branch}`,
+              `Patch self-healing diterapkan (${Object.keys(patched).length} file) di ${prRes.branch}`
+            )
+          );
+          res = await this.verifier.verifyProjectDirectory(projectDir, project.slug);
+        }
+      }
+
+      if (!this.disposed) {
         this.applyVerificationResult(project, res);
-      })
-      .finally(() => {
-        this.inFlightVerifications.delete(project.slug);
-        this.pendingPromises.delete(job);
-      });
+      }
+    })().finally(() => {
+      this.inFlightVerifications.delete(project.slug);
+      this.pendingPromises.delete(job);
+    });
     this.pendingPromises.add(job);
   }
 

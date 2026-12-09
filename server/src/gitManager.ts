@@ -251,6 +251,31 @@ export class GitWorkspaceManager {
     });
   }
 
+  public async getCommitDiff(
+    projectDir: string,
+    ref = 'HEAD'
+  ): Promise<string> {
+    if (!/^[a-zA-Z0-9._/-]{1,64}$/.test(ref)) {
+      throw new Error('Invalid git commit or branch reference.');
+    }
+    return this.withLock(projectDir, async () => {
+      try {
+        if (!existsSync(join(projectDir, '.git'))) {
+          return 'Local Git repository not initialized yet.';
+        }
+        const raw = await this.runGit(projectDir, [
+          'show',
+          '--stat',
+          '--patch',
+          ref,
+        ]);
+        return raw.slice(0, 14_000) || 'No diff recorded for this reference.';
+      } catch (err) {
+        return err instanceof Error ? err.message : 'Unable to read commit diff.';
+      }
+    });
+  }
+
   private async safeHeadSha(projectDir: string): Promise<string | null> {
     try {
       const sha = await this.runGit(projectDir, ['rev-parse', '--short', 'HEAD']);

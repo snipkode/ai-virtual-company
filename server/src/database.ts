@@ -8,12 +8,20 @@ import type {
   CompanyDirective,
   CompanyKpis,
   FinancialSnapshot,
+  LlmBrainMode,
   ProjectLeadRecord,
   RealProjectState,
   SimulationConfig,
   SupportTicket,
   WorkTask,
 } from '../../shared/types.js';
+
+export interface PersistedLlmSettings {
+  mode: LlmBrainMode;
+  baseUrl: string;
+  model: string;
+  apiKey: string;
+}
 
 export interface PersistedCompanyData {
   config: SimulationConfig;
@@ -60,6 +68,14 @@ export class CompanyDatabase {
         created_at INTEGER NOT NULL
       );
       CREATE INDEX IF NOT EXISTS idx_project_leads_slug ON project_leads(project_slug);
+      CREATE TABLE IF NOT EXISTS llm_settings (
+        id TEXT PRIMARY KEY,
+        mode TEXT NOT NULL,
+        base_url TEXT NOT NULL,
+        model TEXT NOT NULL,
+        api_key TEXT NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
     `);
   }
 
@@ -113,6 +129,35 @@ export class CompanyDatabase {
       'SELECT id, project_slug AS projectSlug, email, created_at AS createdAt FROM project_leads WHERE project_slug = ? ORDER BY id DESC LIMIT 100'
     );
     return stmt.all(projectSlug) as unknown as ProjectLeadRecord[];
+  }
+
+  public saveLlmSettings(settings: PersistedLlmSettings): void {
+    const stmt = this.db.prepare(`
+      INSERT INTO llm_settings (id, mode, base_url, model, api_key, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        mode = excluded.mode,
+        base_url = excluded.base_url,
+        model = excluded.model,
+        api_key = excluded.api_key,
+        updated_at = excluded.updated_at
+    `);
+    stmt.run(
+      'default',
+      settings.mode,
+      settings.baseUrl,
+      settings.model,
+      settings.apiKey,
+      Date.now()
+    );
+  }
+
+  public loadLlmSettings(): PersistedLlmSettings | null {
+    const stmt = this.db.prepare(
+      'SELECT mode, base_url AS baseUrl, model, api_key AS apiKey FROM llm_settings WHERE id = ?'
+    );
+    const row = stmt.get('default') as PersistedLlmSettings | undefined;
+    return row ?? null;
   }
 
   public resetState(): void {

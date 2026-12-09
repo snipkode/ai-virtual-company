@@ -360,6 +360,125 @@ export class DockerDeployer {
     }
   }
 
+  public async getContainerLogs(
+    slug: string,
+    tail = 80
+  ): Promise<{ containerName: string; logs: string }> {
+    if (!SAFE_SLUG_RE.test(slug)) {
+      throw new Error('Invalid project slug.');
+    }
+    const containerName = `avc-${slug.toLowerCase()}`;
+    const safeTail = Math.min(250, Math.max(10, tail));
+
+    if (this.mcpUrl) {
+      try {
+        const res = await this.callMcpTool('docker_container_logs', {
+          containerName,
+          tail: safeTail,
+        });
+        return {
+          containerName,
+          logs: String(res.logs ?? res.error ?? 'No container logs available.'),
+        };
+      } catch (err) {
+        return {
+          containerName,
+          logs: this.formatExecError(err),
+        };
+      }
+    }
+
+    try {
+      const { stdout, stderr } = await execFileAsync(
+        'docker',
+        ['logs', '--tail', String(safeTail), containerName],
+        { timeout: 6000 }
+      );
+      const combined = [stdout, stderr].filter(Boolean).join('\n').trim();
+      return {
+        containerName,
+        logs: combined || '(Container running cleanly — no log output yet)',
+      };
+    } catch (err) {
+      return {
+        containerName,
+        logs: this.formatExecError(err),
+      };
+    }
+  }
+
+  public async listAllManagedContainers(): Promise<
+    Array<{ containerName: string; image: string; status: string; ports: string }>
+  > {
+    if (this.mcpUrl) {
+      try {
+        const res = await this.callMcpTool('docker_list_containers', {});
+        const items =
+          (res.containers as Array<{
+            containerName?: string;
+            image?: string;
+            status?: string;
+            ports?: string;
+          }>) ?? [];
+        return items.map((c) => ({
+          containerName: c.containerName ?? '',
+          image: c.image ?? '',
+          status: c.status ?? '',
+          ports: c.ports ?? '',
+        }));
+      } catch {
+        return [];
+      }
+    }
+
+    try {
+      const { stdout } = await execFileAsync(
+        'docker',
+        [
+          'ps',
+          '-a',
+          '--filter',
+          'name=^avc-',
+          '--format',
+          '{{.Names}}|{{.Image}}|{{.Status}}|{{.Ports}}',
+        ],
+        { timeout: 5000 }
+      );
+      return stdout
+        .trim()
+        .split(/\r?\n/)
+        .filter(Boolean)
+        .map((line) => {
+          const [containerName = '', image = '', status = '', ports = ''] = line.split('|');
+          return { containerName, image, status, ports };
+        });
+    } catch {
+      return [];
+    }
+  }
+
+  public async removeContainer(containerName: string): Promise<boolean> {
+    if (!/^avc-[a-zA-Z0-9_.-]{1,76}$/.test(containerName)) {
+      throw new Error('Only avc-* containers can be removed.');
+    }
+    if (this.mcpUrl) {
+      try {
+        await this.callMcpTool('docker_stop_container', { containerName });
+        return true;
+      } catch {
+        return false;
+      }
+    }
+    try {
+      await execFileAsync('docker', ['rm', '-f', containerName], {
+        timeout: 10_000,
+      });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   public async stopProject(slug: string): Promise<ProjectDeploymentInfo> {
     if (!SAFE_SLUG_RE.test(slug)) {
       throw new Error('Invalid project slug.');

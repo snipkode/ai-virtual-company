@@ -14,6 +14,8 @@ import {
   Send,
   ShieldAlert,
   Square,
+  Terminal,
+  Trash2,
   Users,
   XCircle,
 } from 'lucide-react';
@@ -57,6 +59,9 @@ interface RightSidebarProps {
   onDecideApproval: (id: string, decision: 'approved' | 'rejected') => void;
   onInspectTask: (task: WorkTask) => void;
   onInspectProjectFile: (slug: string, filename: string) => void;
+  onInspectPullRequest: (slug: string, ref: string, branch: string) => void;
+  onInspectDockerLogs: (slug: string) => void;
+  onRemoveDockerContainer: (containerName: string) => Promise<void>;
   onDeployDocker: (slug: string) => Promise<void>;
   onStopDocker: (slug: string) => Promise<void>;
   onOpenDirectiveModal?: () => void;
@@ -81,6 +86,9 @@ export function RightSidebar({
   onDecideApproval,
   onInspectTask,
   onInspectProjectFile,
+  onInspectPullRequest,
+  onInspectDockerLogs,
+  onRemoveDockerContainer,
   onDeployDocker,
   onStopDocker,
   onOpenDirectiveModal,
@@ -101,6 +109,19 @@ export function RightSidebar({
     available: boolean;
     serverVersion: string | null;
   } | null>(null);
+  const [showContainersPanel, setShowContainersPanel] = useState(false);
+  const [hostContainers, setHostContainers] = useState<
+    Array<{ containerName: string; image: string; status: string; ports: string }>
+  >([]);
+
+  const refreshHostContainers = () => {
+    fetch('/api/docker/containers')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d?.containers) setHostContainers(d.containers);
+      })
+      .catch(() => {});
+  };
 
   useEffect(() => {
     if (tab !== 'workflows') return;
@@ -111,10 +132,11 @@ export function RightSidebar({
         if (active && data) setDockerStatus(data);
       })
       .catch(() => {});
+    if (showContainersPanel) refreshHostContainers();
     return () => {
       active = false;
     };
-  }, [tab]);
+  }, [tab, showContainersPanel]);
 
   const pendingApprovals = approvals.filter((a) => a.status === 'pending');
 
@@ -414,12 +436,15 @@ export function RightSidebar({
                   )}
                 </h3>
                 {dockerStatus && (
-                  <span
-                    className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2 py-0.5 font-mono text-[9px] font-semibold ${
+                  <button
+                    type="button"
+                    onClick={() => setShowContainersPanel((v) => !v)}
+                    className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2 py-0.5 font-mono text-[9px] font-semibold cursor-pointer ${
                       dockerStatus.available
-                        ? 'border-emerald-500/35 bg-emerald-500/15 text-emerald-300'
+                        ? 'border-emerald-500/35 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25'
                         : 'border-slate-700 bg-slate-900 text-slate-400'
                     }`}
+                    title="Toggle host avc-* Docker containers"
                   >
                     <span
                       className={`h-1.5 w-1.5 rounded-full ${
@@ -429,9 +454,54 @@ export function RightSidebar({
                     {dockerStatus.available
                       ? `Docker${dockerStatus.serverVersion ? ` v${dockerStatus.serverVersion}` : ''}`
                       : t.dockerOfflineLabel}
-                  </span>
+                  </button>
                 )}
               </div>
+
+              {showContainersPanel && (
+                <div className="rounded-lg border border-slate-800 bg-slate-950/90 p-2 space-y-1.5">
+                  <div className="flex items-center justify-between font-mono text-[10px] text-slate-300">
+                    <span>
+                      {t.containersBtn} (avc-*: {hostContainers.length})
+                    </span>
+                    <button
+                      type="button"
+                      onClick={refreshHostContainers}
+                      className="text-cyan-400 hover:text-cyan-300 cursor-pointer"
+                    >
+                      Refresh
+                    </button>
+                  </div>
+                  {hostContainers.length === 0 ? (
+                    <p className="text-[10px] text-slate-500 font-mono">
+                      No avc-* containers on host.
+                    </p>
+                  ) : (
+                    hostContainers.map((c) => (
+                      <div
+                        key={c.containerName}
+                        className="flex items-center justify-between gap-2 rounded bg-slate-900 px-2 py-1 font-mono text-[9px]"
+                      >
+                        <div className="min-w-0 truncate">
+                          <span className="text-sky-300">{c.containerName}</span>{' '}
+                          <span className="text-slate-500">· {c.status}</span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await onRemoveDockerContainer(c.containerName);
+                            refreshHostContainers();
+                          }}
+                          className="shrink-0 text-rose-400 hover:text-rose-300 cursor-pointer"
+                          title="Remove container"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                        </button>
+                      </div>
+                    ))
+                  )}
+                </div>
+              )}
 
               {projects.length === 0 && (
                 <div className="rounded-lg border border-dashed border-slate-800 bg-slate-950/70 p-4 text-center space-y-2.5">
@@ -546,9 +616,18 @@ export function RightSidebar({
                           </span>
                         </div>
                         {prj.gitRepo.pullRequests.slice(-3).map((pr) => (
-                          <div
+                          <button
                             key={pr.id}
-                            className="flex items-center justify-between gap-1.5 rounded bg-slate-950/75 px-1.5 py-0.5 font-mono text-[9px]"
+                            type="button"
+                            onClick={() =>
+                              onInspectPullRequest(
+                                prj.slug,
+                                pr.commitSha ?? pr.mergeCommitSha ?? pr.branch,
+                                pr.branch
+                              )
+                            }
+                            className="flex w-full items-center justify-between gap-1.5 rounded bg-slate-950/75 px-1.5 py-0.5 font-mono text-[9px] hover:bg-slate-800/80 transition cursor-pointer"
+                            title={pr.diffSummary}
                           >
                             <span className="inline-flex items-center gap-1 truncate text-slate-300">
                               <GitPullRequest className="h-2.5 w-2.5 shrink-0 text-purple-400" />
@@ -565,7 +644,7 @@ export function RightSidebar({
                             >
                               {pr.status}
                             </span>
-                          </div>
+                          </button>
                         ))}
                       </div>
                     )}
@@ -624,6 +703,15 @@ export function RightSidebar({
                                 <Container className="h-3.5 w-3.5" />
                                 {t.openContainer} (:{prj.deployment.hostPort})
                               </a>
+                              <button
+                                type="button"
+                                onClick={() => onInspectDockerLogs(prj.slug)}
+                                className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] font-mono text-slate-300 hover:border-sky-400 hover:text-sky-200 cursor-pointer"
+                                title="Inspect container logs"
+                              >
+                                <Terminal className="h-3 w-3" />
+                                {t.viewLogsBtn}
+                              </button>
                               <button
                                 onClick={() => void onStopDocker(prj.slug)}
                                 className="inline-flex items-center gap-1 rounded border border-rose-500/50 bg-rose-500/15 px-2.5 py-1 text-[11px] font-semibold text-rose-300 hover:bg-rose-500/25 cursor-pointer"

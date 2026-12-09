@@ -288,6 +288,23 @@ test('Generated product server handles health, items CRUD, and lead capture', as
 `;
   }
 
+  public generatePythonDockerfile(): string {
+    return `FROM python:3.12-alpine
+WORKDIR /app
+ENV PORT=3000
+ENV PYTHONUNBUFFERED=1
+
+COPY . .
+
+EXPOSE 3000
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \\
+  CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:3000/api/health')"
+
+CMD ["python", "src/server.py"]
+`;
+  }
+
   public generateProjectDockerfile(): string {
     return `FROM node:22-alpine
 WORKDIR /app

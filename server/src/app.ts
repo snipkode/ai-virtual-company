@@ -31,6 +31,7 @@ export interface ServerOptions {
   mcpDockerUrl?: string;
   mcpDockerToken?: string;
   dockerPublicHost?: string;
+  boardAuthToken?: string;
 }
 
 export interface VirtualCompanyServer {
@@ -108,11 +109,33 @@ export function createVirtualCompanyServer(
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('X-Frame-Options', 'SAMEORIGIN');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
-    res.setHeader('Permissions-Policy', 'camera=(), microphone=()');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(self)');
     next();
   });
 
   app.use(express.json({ limit: '512kb' }));
+
+  const boardAuthToken =
+    options.boardAuthToken?.trim() ?? process.env.AVC_BOARD_TOKEN?.trim() ?? '';
+
+  const requireBoardAuth = (req: Request, res: Response, next: NextFunction) => {
+    if (!boardAuthToken) {
+      next();
+      return;
+    }
+    const authHeader = req.headers.authorization?.trim() ?? '';
+    const bearer = authHeader.startsWith('Bearer ')
+      ? authHeader.slice(7).trim()
+      : '';
+    if (bearer === boardAuthToken) {
+      next();
+      return;
+    }
+    res.status(401).json({
+      error: 'Unauthorized: valid Board Bearer token required.',
+      authRequired: true,
+    });
+  };
 
   const writeLimiter = createRateLimiter(options.rateLimitMax ?? 120, 60_000);
 
@@ -133,12 +156,23 @@ export function createVirtualCompanyServer(
   };
 
   const db = new CompanyDatabase(options.dbPath);
-  const brain = new HybridAiBrain({
-    mode: options.llmMode,
-    apiKey: options.llmApiKey,
-    baseUrl: options.llmBaseUrl,
-    model: options.llmModel,
-  });
+  const savedLlm = db.loadLlmSettings();
+
+  const brain = new HybridAiBrain(
+    savedLlm
+      ? {
+          mode: savedLlm.mode,
+          apiKey: savedLlm.apiKey,
+          baseUrl: savedLlm.baseUrl,
+          model: savedLlm.model,
+        }
+      : {
+          mode: options.llmMode,
+          apiKey: options.llmApiKey,
+          baseUrl: options.llmBaseUrl,
+          model: options.llmModel,
+        }
+  );
 
   const simulation = new CompanySimulation(
     db,
@@ -187,11 +221,15 @@ export function createVirtualCompanyServer(
     res.json({ ok: true, status: 'ready', db: true });
   });
 
+  app.get('/api/auth/status', (_req, res) => {
+    res.json({ required: Boolean(boardAuthToken) });
+  });
+
   app.get('/api/state', (_req, res) => {
     res.json(simulation.getSnapshot());
   });
 
-  app.post('/api/directives', writeLimiter, (req, res) => {
+  app.post('/api/directives', writeLimiter, requireBoardAuth, (req, res) => {
     const body = req.body as {
       title?: string;
       description?: string;
@@ -230,7 +268,7 @@ export function createVirtualCompanyServer(
     res.status(201).json({ ...directive, project });
   });
 
-  app.post('/api/approvals/:id/decide', writeLimiter, (req, res) => {
+  app.post('/api/approvals/:id/decide', writeLimiter, requireBoardAuth, (req, res) => {
     const { decision, decidedBy } = (req.body ?? {}) as {
       decision?: 'approved' | 'rejected';
       decidedBy?: string;
@@ -251,7 +289,7 @@ export function createVirtualCompanyServer(
     res.json(updated);
   });
 
-  app.post('/api/agents/:id/chat', writeLimiter, async (req, res, next) => {
+  app.post('/api/agents/:id/chat', writeLimiter, requireBoardAuth, async (req, res, next) => {
     try {
       const { message, language, currency } = (req.body ?? {}) as {
         message?: string;
@@ -281,7 +319,7 @@ export function createVirtualCompanyServer(
     }
   });
 
-  app.post('/api/simulation/control', writeLimiter, (req, res) => {
+  app.post('/api/simulation/control', writeLimiter, requireBoardAuth, (req, res) => {
     const body = (req.body ?? {}) as {
       paused?: boolean;
       speed?: 1 | 2 | 4;
@@ -304,7 +342,7 @@ export function createVirtualCompanyServer(
     }
   });
 
-  app.post('/api/settings/llm', writeLimiter, (req, res) => {
+  app.post('/api/settings/llm', writeLimiter, requireBoardAuth, (req, res) => {
     const body = (req.body ?? {}) as {
       mode?: LlmBrainMode;
       apiKey?: string;
@@ -324,12 +362,13 @@ export function createVirtualCompanyServer(
       }
     }
     const status = brain.updateSettings(body);
+    db.saveLlmSettings(brain.getPersistedSettings());
     broadcast({ type: 'llm_status', payload: status });
     res.json(status);
   });
 
   // Real Digital Product / Landing Page Project Endpoints
-  app.post('/api/projects/launch', writeLimiter, (req, res) => {
+  app.post('/api/projects/launch', writeLimiter, requireBoardAuth, (req, res) => {
     const body = (req.body ?? {}) as {
       title?: string;
       template?: 'landing_page' | 'digital_product';
@@ -369,7 +408,7 @@ export function createVirtualCompanyServer(
     res.json({ leads: simulation.listProjectLeads(slug) });
   });
 
-  app.post('/api/projects/:slug/verify', writeLimiter, async (req, res, next) => {
+  app.post('/api/projects/:slug/verify', writeLimiter, requireBoardAuth, async (req, res, next) => {
     try {
       const slug = paramStr(req.params.slug);
       if (!SAFE_SLUG_RE.test(slug)) {
@@ -427,6 +466,38 @@ export function createVirtualCompanyServer(
     });
   });
 
+  app.get('/api/projects/:slug/prs/:ref', async (req, res, next) => {
+    try {
+      const slug = paramStr(req.params.slug);
+      const ref = paramStr(req.params.ref);
+      if (!SAFE_SLUG_RE.test(slug)) {
+        res.status(400).json({ error: 'Invalid project slug.' });
+        return;
+      }
+      const diff = await simulation.gitManager.getCommitDiff(
+        simulation.workspace.getProjectDir(slug),
+        ref
+      );
+      res.json({ slug, ref, diff });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.get('/api/projects/:slug/docker-logs', async (req, res, next) => {
+    try {
+      const slug = paramStr(req.params.slug);
+      if (!SAFE_SLUG_RE.test(slug)) {
+        res.status(400).json({ error: 'Invalid project slug.' });
+        return;
+      }
+      const result = await simulation.docker.getContainerLogs(slug, 100);
+      res.json(result);
+    } catch (err) {
+      next(err);
+    }
+  });
+
   app.get('/api/docker/status', async (_req, res, next) => {
     try {
       const status = await simulation.docker.checkStatus();
@@ -436,7 +507,35 @@ export function createVirtualCompanyServer(
     }
   });
 
-  app.post('/api/projects/:slug/deploy-docker', writeLimiter, async (req, res, next) => {
+  app.get('/api/docker/containers', async (_req, res, next) => {
+    try {
+      const containers = await simulation.docker.listAllManagedContainers();
+      res.json({ containers });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.delete(
+    '/api/docker/containers/:name',
+    writeLimiter,
+    requireBoardAuth,
+    async (req, res, next) => {
+      try {
+        const name = paramStr(req.params.name);
+        const removed = await simulation.docker.removeContainer(name);
+        if (!removed) {
+          res.status(400).json({ error: 'Failed to remove container.' });
+          return;
+        }
+        res.json({ ok: true, containerName: name });
+      } catch (err) {
+        next(err);
+      }
+    }
+  );
+
+  app.post('/api/projects/:slug/deploy-docker', writeLimiter, requireBoardAuth, async (req, res, next) => {
     try {
       const slug = paramStr(req.params.slug);
       if (!SAFE_SLUG_RE.test(slug)) {
@@ -455,7 +554,7 @@ export function createVirtualCompanyServer(
     }
   });
 
-  app.post('/api/projects/:slug/stop-docker', writeLimiter, async (req, res, next) => {
+  app.post('/api/projects/:slug/stop-docker', writeLimiter, requireBoardAuth, async (req, res, next) => {
     try {
       const slug = paramStr(req.params.slug);
       if (!SAFE_SLUG_RE.test(slug)) {
