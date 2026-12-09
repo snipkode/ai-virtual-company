@@ -34,6 +34,7 @@ import {
   resolveStaircaseElevation,
 } from './OfficeStairElevatorBuilder';
 import { createSpeechTexture, drawAgentScreenCanvas } from './OfficeTextures';
+import { buildUpperFloorsHD } from './OfficeUpperFloorsBuilder';
 
 export type { RoofMode };
 export type AtmosphereMode = 'auto' | 'day' | 'sunset' | 'night';
@@ -117,6 +118,7 @@ export class OfficeScene3D {
   private readonly cabDoorRight: THREE.Mesh;
   private readonly doorGateItems: Array<{ item: AnimatedGateOrDoor; openAmount: number; wasOpen: boolean }> = [];
   private readonly setRoofModeFn: (mode: RoofMode) => void;
+  private readonly setUpperRoofModeFn: (mode: RoofMode) => void;
   private readonly envTextures: THREE.Texture[];
   private readonly selectionRing: THREE.Mesh;
 
@@ -270,7 +272,7 @@ export class OfficeScene3D {
     this.controls.panSpeed = 0.75;
     this.controls.maxPolarAngle = Math.PI * 0.49;
     this.controls.minDistance = 4;
-    this.controls.maxDistance = 54;
+    this.controls.maxDistance = 90;
     this.controls.target.set(
       initialPreset.lookAt.x,
       initialPreset.lookAt.y,
@@ -310,6 +312,12 @@ export class OfficeScene3D {
     this.windsock = roofResult.windsock;
     this.setRoofModeFn = roofResult.setRoofMode;
     this.envTextures.push(...roofResult.textures);
+
+    roofResult.roofGroup.position.y = ROOFTOP_FLOOR_Y - 3.92;
+
+    const upperFloors = buildUpperFloorsHD(this.scene, maxAnisotropy);
+    this.setUpperRoofModeFn = upperFloors.setUpperRoofMode;
+    this.envTextures.push(...upperFloors.textures);
 
     const exteriorResult = buildOfficeExteriorHD(this.scene, maxAnisotropy);
     this.skyUniforms = exteriorResult.skyUniforms;
@@ -644,6 +652,7 @@ export class OfficeScene3D {
   public setRoofMode(mode: RoofMode): void {
     this.roofMode = mode;
     this.setRoofModeFn(mode);
+    this.setUpperRoofModeFn(mode);
     this.syncQuadCameraViews();
 
     if (!this.ghostMode && !this.quadMode && this.followMode === 'off') {

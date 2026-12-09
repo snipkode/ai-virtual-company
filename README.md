@@ -5,6 +5,7 @@ A production-ready full-stack autonomous AI company simulation with a **3D Offli
 ## Key Capabilities
 
 - **3D CCTV Office Surveillance POV**
+  - **4-Story HQ Tower**: Ground-floor operations plus furnished 2F (R&D Lab, Motion Studio, GPU Annex), 3F (Briefing Theater, War Room, Broadcast Studio) and 4F (VIP Penthouse, Wellness/Billiards, Sky Bistro), connected by a stacked switchback staircase and a panoramic glass elevator.
   - **5 Switchable CCTV Feeds**: Main Floor Overview (`CAM-01`), Executive Suite & Boardroom (`CAM-02`), Engineering Bullpen (`CAM-03`), Business/Marketing/Lounge (`CAM-04`), Data Center & Boardroom (`CAM-05`).
   - **Quad 2x2 Matrix View**: Monitor 4 security camera feeds simultaneously in real time; click any quadrant to maximize.
   - **PTZ Pan / Tilt / Zoom & Employee Auto-Track**: Orbit freely above ceiling mounts or lock onto any walking AI employee to follow them across departments.

@@ -174,8 +174,8 @@ export const CCTV_CAMERAS: CctvCameraPreset[] = [
     code: 'CAM-01',
     label: 'MAIN FLOOR OVERVIEW',
     zone: 'overview',
-    position: { x: -21, y: 18, z: 18 },
-    lookAt: { x: 0, y: 0.5, z: 0 },
+    position: { x: -32, y: 26, z: 30 },
+    lookAt: { x: 0, y: 6.5, z: 0 },
     fov: 46,
   },
   {
@@ -219,8 +219,8 @@ export const CCTV_CAMERAS: CctvCameraPreset[] = [
     code: 'CAM-06',
     label: 'ROOFTOP & HELIPAD',
     zone: 'overview',
-    position: { x: -22.5, y: 12.5, z: 17.5 },
-    lookAt: { x: 0, y: 4.4, z: 0 },
+    position: { x: -23.5, y: 24.5, z: 18.5 },
+    lookAt: { x: 0, y: 14.8, z: 0 },
     fov: 48,
   },
 ];
