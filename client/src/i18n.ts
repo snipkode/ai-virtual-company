@@ -39,6 +39,7 @@ export interface UiTranslations {
   nightMode: string;
   contrastMode: string;
   crtBtn: string;
+  hdBtn: string;
   walkingLabel: string;
   activeWorkLabel: string;
   meetingLabel: string;
@@ -208,6 +209,7 @@ export const TRANSLATIONS: Record<LanguageCode, UiTranslations> = {
     nightMode: 'IR Night',
     contrastMode: 'Contrast',
     crtBtn: 'CRT',
+    hdBtn: 'HD',
     walkingLabel: 'WALKING:',
     activeWorkLabel: 'ACTIVE WORK:',
     meetingLabel: 'MEETING:',
@@ -419,6 +421,7 @@ export const TRANSLATIONS: Record<LanguageCode, UiTranslations> = {
     nightMode: 'IR Malam',
     contrastMode: 'Kontras',
     crtBtn: 'CRT',
+    hdBtn: 'HD',
     walkingLabel: 'BERJALAN:',
     activeWorkLabel: 'BEKERJA:',
     meetingLabel: 'RAPAT:',

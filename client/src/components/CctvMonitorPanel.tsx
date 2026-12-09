@@ -13,6 +13,7 @@ import {
   Radio,
   RotateCcw,
   ScanLine,
+  Sparkles,
   Terminal,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
@@ -59,6 +60,7 @@ export function CctvMonitorPanel({
   const [ghostZone, setGhostZone] = useState<string>('CENTRAL CORRIDOR');
   const [visionFilter, setVisionFilter] = useState<VisionFilter>('rgb');
   const [scanlines, setScanlines] = useState(true);
+  const [hdMode, setHdMode] = useState(true);
   const [showLiveLogs, setShowLiveLogs] = useState(true);
   const [followTarget, setFollowTarget] = useState(false);
 
@@ -148,6 +150,12 @@ export function CctvMonitorPanel({
       sceneRef.current?.setQuadMode(false);
     }
     sceneRef.current?.setFollowSelected(next);
+  };
+
+  const handleToggleHd = () => {
+    const next = !hdMode;
+    setHdMode(next);
+    sceneRef.current?.setHdMode(next);
   };
 
   const handleResetCam = () => {
@@ -333,6 +341,19 @@ export function CctvMonitorPanel({
                 ? t.nightMode
                 : t.contrastMode}
           </span>
+        </button>
+
+        <button
+          onClick={handleToggleHd}
+          className={`inline-flex items-center gap-1 rounded-xl px-2 py-1 text-[11px] font-semibold transition active:scale-95 cursor-pointer ${
+            hdMode
+              ? 'bg-sky-500/25 text-sky-200'
+              : 'text-slate-400 hover:bg-white/10'
+          }`}
+          title="Toggle HD 3D Rendering (MSAA + Bloom + IBL Reflections)"
+        >
+          <Sparkles className="h-3.5 w-3.5" />
+          <span className="hidden xl:inline">{t.hdBtn}</span>
         </button>
 
         <button
