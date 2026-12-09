@@ -33,6 +33,8 @@ export interface AgentRunnerOptions {
   maxConcurrent?: number;
   /** Called on task created/finished/cancelled (e.g. WS broadcast in app.ts). */
   onTaskUpdate?: (task: AgentTaskSummary) => void;
+  /** Called per output line (e.g. live monitor/log forwarding in app.ts). */
+  onLine?: (task: AgentTaskSummary, line: AgentLine) => void;
 }
 
 export interface CreateAgentTaskInput {
@@ -41,6 +43,20 @@ export interface CreateAgentTaskInput {
   model?: unknown;
   agent?: unknown;
   planAnalysis?: unknown;
+}
+
+function summarizeToolPart(part: {
+  tool?: unknown;
+  state?: { status?: unknown; input?: unknown };
+}): string {
+  const tool = typeof part.tool === 'string' ? part.tool : 'tool';
+  const input = (part.state?.input ?? {}) as Record<string, unknown>;
+  const detailRaw =
+    input.command ?? input.filePath ?? input.file_path ?? input.pattern ?? input.url ?? input.path;
+  const detail =
+    typeof detailRaw === 'string' ? (detailRaw.split('\n')[0] ?? '').slice(0, 60) : '';
+  const status = typeof part.state?.status === 'string' ? part.state.status : '';
+  return [detail ? `${tool}: ${detail}` : tool, status].filter(Boolean).join(' · ');
 }
 
 function extractAgentLineText(
@@ -126,6 +142,7 @@ export class AgentRunner {
   readonly maxConcurrent: number;
   private readonly workspaceRoot: string;
   private readonly onTaskUpdate?: (task: AgentTaskSummary) => void;
+  private readonly onLine?: (task: AgentTaskSummary, line: AgentLine) => void;
   private readonly tasks = new Map<string, TaskRecord>();
 
   constructor(options: AgentRunnerOptions) {
@@ -145,6 +162,7 @@ export class AgentRunner {
         ? Math.floor(options.maxConcurrent)
         : 2;
     this.onTaskUpdate = options.onTaskUpdate;
+    this.onLine = options.onLine;
   }
 
   private notify(record: TaskRecord): void {
@@ -364,6 +382,39 @@ export class AgentRunner {
     });
   }
 
+  // Human-readable final text of a task, extracted from its streamed
+  // output lines (text parts and plain lines; tool/other JSON events skipped).
+  // JSON events without a part (session idle, errors, …) must not leak their
+  // raw envelope into the result — only a top-level `text` field counts there.
+  public getTaskFinalText(id: string): string {
+    const detail = this.getDetail(id);
+    if (!detail) return '';
+    const partTexts = new Map<string, string>();
+    const plainTexts: string[] = [];
+    let anonymousPart = 0;
+    for (const line of detail.lines) {
+      const data =
+        line.data && typeof line.data === 'object'
+          ? (line.data as { part?: { id?: unknown; type?: unknown; text?: unknown }; text?: unknown })
+          : undefined;
+      if (data) {
+        const part = data.part;
+        if (part?.type === 'text' && typeof part.text === 'string') {
+          const key = typeof part.id === 'string' ? part.id : `__anon_${anonymousPart++}`;
+          partTexts.set(key, part.text);
+        } else if (!part && typeof data.text === 'string' && data.text.trim()) {
+          plainTexts.push(data.text);
+        }
+        continue;
+      }
+      const text = line.text.trim();
+      if (text) plainTexts.push(line.text);
+    }
+    const texts = partTexts.size > 0 ? [...partTexts.values()] : plainTexts;
+    const joined = texts.join('\n').trim();
+    return joined.length > 2000 ? joined.slice(-2000) : joined;
+  }
+
   cancel(id: string): AgentTaskSummary | null {
     const record = this.tasks.get(id);
     if (!record) return null;
@@ -460,6 +511,10 @@ export class AgentRunner {
           part.text.length > MAX_LINE_CHARS
             ? `${part.text.slice(0, MAX_LINE_CHARS)}…`
             : part.text;
+      } else if (part && typeof (part as { tool?: unknown }).tool === 'string') {
+        text = summarizeToolPart(
+          part as Parameters<typeof summarizeToolPart>[0]
+        );
       }
     }
     return data === undefined
@@ -481,6 +536,7 @@ export class AgentRunner {
             taskId: record.id,
             line,
           } satisfies AgentTaskEvent);
+          this.notifyLine(record, line);
           return;
         }
       }
@@ -490,6 +546,14 @@ export class AgentRunner {
       record.lines.splice(0, record.lines.length - MAX_STORED_LINES);
     }
     record.emitter.emit('event', { type: 'line', taskId: record.id, line } satisfies AgentTaskEvent);
+    this.notifyLine(record, line);
+  }
+
+  private notifyLine(record: TaskRecord, line: AgentLine): void {
+    if (!this.onLine) return;
+    try {
+      this.onLine(this.summarize(record), line);
+    } catch { /* a line subscriber must never break the runner */ }
   }
 
   private terminate(record: TaskRecord): void {

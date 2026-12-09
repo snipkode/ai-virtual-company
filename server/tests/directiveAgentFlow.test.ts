@@ -156,6 +156,52 @@ test('new directive: Agent Code build auto-executes directly (no planner, no aut
       assert.equal(reviewOf('release'), 'approved');
     }
 
+    // QA keeps failing on the minimal fake project: bounded auto-fix retries
+    // run, then the flow stops and escalates for manual intervention.
+    let exhausted = false;
+    for (let i = 0; i < 100; i++) {
+      const page = (await (await fetch(`${baseUrl}/api/messages?limit=50`)).json()) as {
+        messages: Array<{ content: string }>;
+      };
+      if (page.messages.some((m) => m.content.includes('manual intervention'))) {
+        exhausted = true;
+        break;
+      }
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    assert.ok(exhausted, 'QA retry exhaustion is reported');
+    const commsPage = (await (await fetch(`${baseUrl}/api/messages?limit=50`)).json()) as {
+      messages: Array<{ content: string; fromAgentId: string }>;
+    };
+    assert.ok(
+      commsPage.messages.some(
+        (m) =>
+          m.fromAgentId === 'cto' &&
+          m.content.includes('Agent Code (') &&
+          m.content.includes('fake-executed')
+      ),
+      'agent code response posted to comms chat'
+    );
+    const allTasks = (await (await fetch(`${baseUrl}/api/agent/tasks`)).json()) as {
+      tasks: Array<{ slug: string | null; agent?: string; status: string }>;
+    };
+    assert.equal(
+      allTasks.tasks.filter((t) => t.slug === body.project?.slug && t.agent === 'build').length,
+      3,
+      'initial build + 2 bounded QA fix retries'
+    );
+
+    // Live output reached the executor's monitor log and completion bubble.
+    const ctoLive = srv.simulation.getSnapshot().agents.find((a) => a.id === 'cto');
+    assert.ok(
+      ctoLive?.logs?.some((l) => l.message.includes('fake-executed')),
+      'agent monitor log streamed from build output'
+    );
+    assert.ok(
+      ctoLive?.speechBubble?.includes('fake-executed'),
+      'completion speech bubble shows the result'
+    );
+
     // Executor agent (CTO) reflects the finished real task, then goes idle.
     const cto = srv.simulation.getSnapshot().agents.find((a) => a.id === 'cto');
     assert.equal(cto?.activity, 'idle');

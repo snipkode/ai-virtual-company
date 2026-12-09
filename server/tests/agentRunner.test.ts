@@ -124,10 +124,18 @@ test('agent runner coalesces streaming text parts and extracts readable text', a
         'echo \'{"type":"message.part.updated","part":{"id":"p1","type":"text","text":"Hello "}}\'',
         'echo \'{"type":"message.part.updated","part":{"id":"p1","type":"text","text":"Hello world"}}\'',
         'echo \'{"type":"message.part.updated","part":{"id":"p2","type":"text","text":"Second part"}}\'',
+        'echo \'{"type":"tool_use","part":{"id":"t1","type":"tool","tool":"bash","state":{"status":"completed","input":{"command":"npm test"}}}}\'',
       ].join('\n')
     );
-    const runner = new AgentRunner({ enabled: true, binary: fake, workspaceRoot: root });
+    const streamed: string[] = [];
+    const runner = new AgentRunner({
+      enabled: true,
+      binary: fake,
+      workspaceRoot: root,
+      onLine: (_task, line) => streamed.push(line.text),
+    });
     const run = await runner.runTaskAndCollect({ prompt: 'stream please', slug: 'demo' });
+    assert.ok(streamed.some((t) => t.includes('Hello world')), 'onLine received streamed text');
     assert.equal(run.task.status, 'done');
     assert.ok(run.output.includes('Hello world'), `output: ${run.output}`);
     assert.ok(run.output.includes('Second part'));
@@ -139,6 +147,13 @@ test('agent runner coalesces streaming text parts and extracts readable text', a
     );
     assert.equal(p1Lines.length, 1);
     assert.equal(p1Lines[0]?.text, 'Hello world');
+    const toolLine = detail?.lines.find(
+      (l) => (l.data as { part?: { id?: string } } | undefined)?.part?.id === 't1'
+    );
+    assert.equal(toolLine?.text, 'bash: npm test · completed');
+    const finalText = runner.getTaskFinalText(run.task.id);
+    assert.ok(finalText.includes('Hello world'));
+    assert.ok(!finalText.includes('message.part.updated'));
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

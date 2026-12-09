@@ -5,6 +5,7 @@ import {
   ChevronDown,
   ChevronUp,
   Container,
+  Crosshair,
   Download,
   ExternalLink,
   FileCode2,
@@ -13,7 +14,6 @@ import {
   GitBranch,
   GitPullRequest,
   Layers,
-  Lock,
   Maximize2,
   MessageSquare,
   Plus,
@@ -57,19 +57,34 @@ type SidebarTab = 'comms' | 'workflows' | 'org' | 'sdlc' | 'rpg';
 function formatAgentLine(line: { text: string; data?: unknown }): string {
   if (line.data && typeof line.data === 'object') {
     const data = line.data as {
-      part?: { type?: unknown; text?: unknown; tool?: unknown; state?: { status?: unknown } };
+      part?: {
+        type?: unknown;
+        text?: unknown;
+        tool?: unknown;
+        state?: { status?: unknown; input?: unknown };
+      };
       text?: unknown;
     };
     if (data.part?.type === 'text' && typeof data.part.text === 'string') {
       return data.part.text;
     }
-    if (data.part?.type === 'tool') {
+    if (data.part?.type === 'tool' || typeof data.part?.tool === 'string') {
       const tool = typeof data.part.tool === 'string' ? data.part.tool : 'tool';
+      const input = (data.part.state?.input ?? {}) as Record<string, unknown>;
+      const detailRaw =
+        input.command ??
+        input.filePath ??
+        input.file_path ??
+        input.pattern ??
+        input.url ??
+        input.path;
+      const detail =
+        typeof detailRaw === 'string' ? (detailRaw.split('\n')[0] ?? '').slice(0, 48) : '';
       const status = typeof data.part.state?.status === 'string' ? data.part.state.status : '';
-      return status ? `${tool} · ${status}` : tool;
+      return [detail ? `${tool}: ${detail}` : tool, status].filter(Boolean).join(' · ');
     }
     if (typeof data.text === 'string' && data.text.trim()) return data.text;
-    return line.text;
+    return '';
   }
   if (typeof line.data === 'string') return line.data;
   return line.text;
@@ -125,6 +140,7 @@ interface RightSidebarProps {
   ) => void;
   onOpenDirectiveModal?: () => void;
   onSendMessage?: (agentId: string, text: string) => Promise<void>;
+  onSendAgentCommand?: (agentId: string, text: string) => Promise<void>;
   playerStats?: PlayerStats | null;
   leaderboard?: LeaderboardEntry[];
   rpgOpenNonce?: number;
@@ -161,6 +177,7 @@ export function RightSidebar({
   onOpenProjectModal,
   onOpenDirectiveModal,
   onSendMessage,
+  onSendAgentCommand,
   playerStats,
   leaderboard = [],
   rpgOpenNonce = 0,
@@ -274,7 +291,7 @@ export function RightSidebar({
   const selectedAgentProject = selectedAgentTask?.slug
     ? projects.find((p) => p.slug === selectedAgentTask.slug)
     : undefined;
-  const selectedExecutor = agentLookup.get('cto');
+  const selectedExecutor = agentLookup.get(selectedAgentTask?.agent === 'plan' ? 'ceo' : 'cto');
   const selectedTitle = selectedAgentTask
     ? (
         selectedAgentTask.prompt
@@ -291,6 +308,7 @@ export function RightSidebar({
   const selectedLines: string[] = [];
   if (expandedAgentId) {
     for (const line of agentLines[expandedAgentId] ?? []) {
+      if (!line.trim()) continue;
       const prevLine = selectedLines[selectedLines.length - 1];
       if (prevLine && (line.startsWith(prevLine) || prevLine.startsWith(line))) {
         if (line.length >= prevLine.length) selectedLines[selectedLines.length - 1] = line;
@@ -470,9 +488,10 @@ export function RightSidebar({
 
   const renderAgentTaskRow = (task: AgentTaskSummary) => {
     const taskLines = agentLines[task.id] ?? [];
-    const lastLine = taskLines.length ? taskLines[taskLines.length - 1] : '';
+    const lastLine = [...taskLines].reverse().find((l) => l.trim()) ?? '';
     const previewLine = lastLine.length > 140 ? lastLine.slice(-140) : lastLine;
-    const executor = agentLookup.get('cto');
+    const roleAgentId = task.agent === 'plan' ? 'ceo' : 'cto';
+    const executor = agentLookup.get(roleAgentId);
     const rowTitle = (
       task.prompt
         .split('\n')
@@ -503,6 +522,17 @@ export function RightSidebar({
         <span className="shrink-0 rounded bg-violet-500/20 px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase text-violet-200">
           {task.agent === 'plan' ? 'Plan' : 'Build'}
         </span>
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onSelectAgent(roleAgentId);
+          }}
+          className="shrink-0 cursor-pointer rounded border border-cyan-500/40 bg-cyan-500/15 p-1 text-cyan-200 transition hover:bg-cyan-500/25"
+          title={executor ? formatAgentLabel(executor) : roleAgentId}
+        >
+          <Crosshair className="h-3 w-3" />
+        </button>
         <span
           className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-px font-mono text-[9px] font-bold uppercase ${agentStatusBadgeClass(task.status)}`}
         >
@@ -529,12 +559,16 @@ export function RightSidebar({
 
   const handleCommsSend = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!onSendMessage || !chatInput.trim() || chatSending) return;
+    // Communications is a command channel: sending executes an Agent Code
+    // task (the command is echoed as a user message; the result comes back
+    // as an agent chat message). Falls back to plain chat if unavailable.
+    const sendCommand = onSendAgentCommand ?? onSendMessage;
+    if (!sendCommand || !chatInput.trim() || chatSending) return;
     const txt = chatInput.trim();
     setChatInput('');
     setChatSending(true);
     try {
-      await onSendMessage(chatTargetId, txt);
+      await sendCommand(chatTargetId, txt);
     } finally {
       setChatSending(false);
     }
@@ -797,7 +831,7 @@ export function RightSidebar({
                         </span>
                       </div>
 
-                      <div className="rounded-2xl rounded-bl-sm border border-slate-700/75 bg-slate-800/90 px-3.5 py-2 text-xs leading-relaxed text-slate-100 shadow-sm">
+                      <div className="whitespace-pre-wrap break-words rounded-2xl rounded-bl-sm border border-slate-700/75 bg-slate-800/90 px-3.5 py-2 text-xs leading-relaxed text-slate-100 shadow-sm">
                         <StreamingText
                           text={msg.content}
                           animate={isLive(msg.id)}
@@ -818,7 +852,7 @@ export function RightSidebar({
               <div ref={commsEndRef} />
             </div>
 
-            {onSendMessage && (
+            {(onSendAgentCommand || onSendMessage) && (
               <form
                 onSubmit={handleCommsSend}
                 className="shrink-0 space-y-1.5 border-t border-slate-800/90 pt-2.5"
@@ -1377,10 +1411,6 @@ export function RightSidebar({
                     {showDirectives ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
                   </button>
                 </div>
-                <p className="flex items-center gap-1 text-[10px] text-slate-500">
-                  <Lock className="h-3 w-3 shrink-0" />
-                  {t.directivesReadOnlyHint}
-                </p>
                   {!isClientPortal && (
                     <>
                       <form onSubmit={handleRunAgentTask} className="flex gap-1.5">
@@ -1608,6 +1638,14 @@ export function RightSidebar({
                             <span>
                               {t.sdlcReviewer}: {review.reviewerName}
                             </span>
+                            <button
+                              type="button"
+                              onClick={() => onSelectAgent(review.reviewerAgentId)}
+                              className="inline-flex shrink-0 cursor-pointer items-center rounded border border-cyan-500/40 bg-cyan-500/15 p-1 text-cyan-200 transition hover:bg-cyan-500/25"
+                              title={review.reviewerName}
+                            >
+                              <Crosshair className="h-3 w-3" />
+                            </button>
                             {review.decidedAt && (
                               <span>
                                 {new Date(review.decidedAt).toLocaleTimeString(

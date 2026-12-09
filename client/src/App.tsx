@@ -455,6 +455,14 @@ export function App() {
     });
   };
 
+  const handleSendAgentCommand = async (agentId: string, message: string) => {
+    await apiMutate('/api/agent/tasks', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ prompt: message, agent: 'build', announceTo: agentId }),
+    });
+  };
+
   const fetchProjectFileContent = async (
     slug: string,
     filename: string
@@ -820,6 +828,7 @@ export function App() {
             agents={state.agents}
             messages={state.messages}
             onLoadOlderMessages={loadOlderMessages}
+            onSendAgentCommand={handleSendAgentCommand}
             agentTasks={Object.values(agentTasksById).sort((a, b) => b.startedAt - a.startedAt)}
             directives={state.directives}
             financials={state.financials}

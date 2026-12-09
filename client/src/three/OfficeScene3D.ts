@@ -893,7 +893,10 @@ export class OfficeScene3D {
       ringMat.color.setHex(ACTIVITY_COLORS[agent.activity] ?? 0x64748b);
 
       this.renderAgentScreenTexture(rig, now);
-      this.updateSpeechSprite(rig, agent.speechBubble);
+      this.updateSpeechSprite(
+        rig,
+        agent.speechExpiresAt && now > agent.speechExpiresAt ? null : agent.speechBubble
+      );
     }
   }
 

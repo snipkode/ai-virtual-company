@@ -384,6 +384,10 @@ export function createVirtualCompanyServer(
     process.env.AVC_WEBHOOK_SECRET?.trim() ??
     '';
 
+  const MAX_QA_AUTO_RETRIES = 2;
+  const qaFixAttempts = new Map<string, number>();
+  const lastAgentLineAt = new Map<string, number>();
+
   const agentRunner = new AgentRunner({
     // Agent Code is on by default; AGENT_RUNNER_ENABLED=false turns it off.
     enabled:
@@ -414,12 +418,82 @@ export function createVirtualCompanyServer(
         if (task.agent !== 'plan') {
           simulation.syncProjectFilesFromDisk(task.slug);
           // Track QA & Security (and CTO release on pass) from the real
-          // verification of the agent's output, without blocking the feed.
-          void simulation.verifyProjectNow(task.slug).catch(() => {});
+          // verification; on rejection, dispatch bounded Agent Code fix
+          // tasks, then stop and escalate for manual intervention.
+          void simulation
+            .verifyProjectNow(task.slug)
+            .then((verified) => {
+              if (!verified || !task.slug) return;
+              if (verified.buildPassed && verified.qaPassed && verified.securityPassed) {
+                qaFixAttempts.delete(task.slug);
+                return;
+              }
+              const attempts = qaFixAttempts.get(task.slug) ?? 0;
+              if (attempts >= MAX_QA_AUTO_RETRIES) {
+                simulation.noteQaRetriesExhausted(task.slug, attempts);
+                return;
+              }
+              qaFixAttempts.set(task.slug, attempts + 1);
+              agentRunner.createTask({
+                prompt:
+                  `Fix the verification failures for this project workspace.\n\n` +
+                  `Project: ${verified.title} (${task.slug})\n` +
+                  `Gate results — build: ${verified.buildPassed ? 'PASS' : 'FAIL'}, QA: ${verified.qaPassed ? 'PASS' : 'FAIL'}, security: ${verified.securityPassed ? 'PASS' : 'FAIL'}.\n` +
+                  `Test summary: ${verified.testSummary ?? 'see reports'}\n` +
+                  `Read 04-code-review.md, 05-qa-report.md and 06-security-audit.md in this workspace for the exact failures, fix them, rerun the project's tests/build yourself, and finish with a summary of changed files and verification results.`,
+                slug: task.slug,
+                agent: 'build',
+              });
+            })
+            .catch(() => {});
         }
         simulation.syncSdlcForAgentTask(task);
       }
-      simulation.syncAgentCodeActivity(task);
+      let finalText = '';
+      if (task.status === 'done' || task.status === 'error') {
+        finalText = agentRunner.getTaskFinalText(task.id) || task.error || '';
+        if (finalText) simulation.postAgentCodeResult(task, finalText);
+      }
+      simulation.syncAgentCodeActivity(task, finalText || undefined);
+    },
+    onLine: (task, line) => {
+      const now = Date.now();
+      if (now - (lastAgentLineAt.get(task.id) ?? 0) < 1000) return;
+      lastAgentLineAt.set(task.id, now);
+      const data = line.data as
+        | {
+            part?: {
+              type?: unknown;
+              text?: unknown;
+              tool?: unknown;
+              state?: { status?: unknown; input?: unknown };
+            };
+          }
+        | undefined;
+      let text = '';
+      if (data?.part?.type === 'text' && typeof data.part.text === 'string') {
+        text = data.part.text;
+      } else if (data?.part?.type === 'tool' || typeof data?.part?.tool === 'string') {
+        const input = (data.part.state?.input ?? {}) as Record<string, unknown>;
+        const detailRaw =
+          input.command ??
+          input.filePath ??
+          input.file_path ??
+          input.pattern ??
+          input.url ??
+          input.path;
+        const detail =
+          typeof detailRaw === 'string' ? (detailRaw.split('\n')[0] ?? '').slice(0, 60) : '';
+        const toolName = typeof data.part.tool === 'string' ? data.part.tool : 'tool';
+        const status =
+          typeof data.part.state?.status === 'string' ? data.part.state.status : '';
+        text = [detail ? `${toolName}: ${detail}` : toolName, status]
+          .filter(Boolean)
+          .join(' · ');
+      } else if (!data) {
+        text = line.text;
+      }
+      if (text.trim()) simulation.appendAgentCodeLog(task, text.trim());
     },
   });
 
@@ -686,6 +760,7 @@ export function createVirtualCompanyServer(
       slug?: unknown;
       model?: unknown;
       agent?: unknown;
+      announceTo?: unknown;
     };
     try {
       const task = agentRunner.createTask({
@@ -694,6 +769,14 @@ export function createVirtualCompanyServer(
         model: body.model,
         agent: body.agent,
       });
+      if (
+        typeof body.announceTo === 'string' &&
+        body.announceTo.trim() &&
+        typeof body.prompt === 'string' &&
+        body.prompt.trim()
+      ) {
+        simulation.postAgentCodeCommand(body.announceTo.trim(), body.prompt.trim());
+      }
       res.status(202).json({ task });
     } catch (err) {
       if (err instanceof AgentTaskError) {

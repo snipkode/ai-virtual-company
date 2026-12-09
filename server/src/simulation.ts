@@ -605,17 +605,61 @@ export class CompanySimulation {
 
   // Reflect a real Agent Code task on the executor agent's 3D activity.
   // There is no simulation tick anymore: agents only act on real tasks.
-  public syncAgentCodeActivity(task: AgentTaskSummary): void {
-    const agent = this.agents.find((a) => a.id === 'cto') ?? this.agents[0];
+  // Publish an Agent Code task's final response as a readable comms message
+  // from the executor agent, so it appears in the Communications tab.
+  public postAgentCodeResult(task: AgentTaskSummary, text: string): void {
+    if (!text.trim()) return;
+    this.postMessage(
+      'cto',
+      'all',
+      'engineering',
+      `Agent Code (${task.slug ?? 'workspace'}): ${text.trim().slice(0, 2000)}`
+    );
+    this.persist();
+  }
+
+  // A board command typed in Communications: recorded as a user message to
+  // the addressed agent before the Agent Code task executes it.
+  public postAgentCodeCommand(toAgentId: string, text: string): void {
+    if (!text.trim()) return;
+    this.postMessage('board_user', toAgentId.trim() || 'cto', 'direct', text.trim().slice(0, 2000));
+    this.persist();
+  }
+
+  // Forward a live Agent Code output line into the executor agent's work
+  // log — this is what their desk monitors and the live logs popup display.
+  public appendAgentCodeLog(task: AgentTaskSummary, text: string): void {
+    const trimmed = text.trim();
+    if (!trimmed) return;
+    const agentId = task.agent === 'plan' ? 'ceo' : 'cto';
+    this.appendAgentLog(agentId, 'work', trimmed.slice(0, 180));
+  }
+
+  public syncAgentCodeActivity(task: AgentTaskSummary, outputPreview?: string): void {
+    const agent =
+      this.agents.find((a) => a.id === (task.agent === 'plan' ? 'ceo' : 'cto')) ?? this.agents[0];
     if (!agent) return;
     if (task.status === 'running') {
       agent.activity = 'working';
       agent.currentTaskId = task.id;
-      agent.statusNote = `Agent Code: ${task.prompt.slice(0, 42)}`;
+      agent.statusNote =
+        task.agent === 'plan'
+          ? `Brain Planner: ${task.prompt.slice(0, 42)}`
+          : `Agent Code: ${task.prompt.slice(0, 42)}`;
       agent.position = { ...agent.deskPos };
       agent.targetPosition = { ...agent.deskPos };
-      agent.speechBubble = this.txt('Executing code task', 'Menjalankan task kode');
+      agent.speechBubble =
+        task.agent === 'plan'
+          ? this.txt('Planning execution', 'Menyusun rencana eksekusi')
+          : this.txt('Executing code task', 'Menjalankan task kode');
       agent.speechExpiresAt = Date.now() + 4500;
+      if (task.agent !== 'plan') {
+        const ceo = this.agents.find((a) => a.id === 'ceo');
+        if (ceo && ceo.id !== agent.id) {
+          ceo.speechBubble = this.txt('Task assigned to CTO', 'Tugas diberikan ke CTO');
+          ceo.speechExpiresAt = Date.now() + 4500;
+        }
+      }
     } else {
       agent.activity = 'idle';
       agent.currentTaskId = null;
@@ -625,7 +669,12 @@ export class CompanySimulation {
           : task.status === 'cancelled'
             ? this.txt('Code task cancelled', 'Task kode dibatalkan')
             : this.txt('Code task failed', 'Task kode gagal');
-      agent.speechBubble = null;
+      agent.speechBubble = outputPreview
+        ? outputPreview.slice(0, 90)
+        : task.status === 'error'
+          ? (task.error ?? '').slice(0, 90) || null
+          : null;
+      if (agent.speechBubble) agent.speechExpiresAt = Date.now() + 8000;
     }
     this.broadcast({ type: 'snapshot', payload: this.getSnapshot() });
   }
@@ -716,6 +765,27 @@ export class CompanySimulation {
         ),
         'code_reviewer'
       );
+    this.persist();
+  }
+
+  public noteQaRetriesExhausted(slug: string, attempts: number): void {
+    const project = this.projects.find((p) => p.slug === slug);
+    if (!project) return;
+    this.appendProjectBuildLog(
+      project,
+      'codegen',
+      'stderr',
+      `QA verification still failing after ${attempts} automatic fix attempt(s) — manual intervention required.`
+    );
+    this.postMessage(
+      'qa',
+      'cto',
+      'operations',
+      this.txt(
+        `QA sign-off rejected for "${project.title}" after ${attempts} automatic fix attempt(s). CTO, manual intervention required.`,
+        `Sign-off QA ditolak untuk "${project.title}" setelah ${attempts} percobaan perbaikan otomatis. CTO, intervensi manual diperlukan.`
+      )
+    );
     this.persist();
   }
 

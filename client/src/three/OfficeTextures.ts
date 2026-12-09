@@ -620,7 +620,7 @@ export function drawAgentScreenCanvas(
     {
       num: '02',
       text: isWorking
-        ? `> exec: ${rig.latestLog || rig.statusNote}`
+        ? `> exec: ${(rig.latestLog || rig.statusNote).slice(0, 42)}`
         : `~ standby: ${rig.latestLog || 'awaiting next sprint'}`,
       color: '#34d399',
     },

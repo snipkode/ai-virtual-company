@@ -55,7 +55,6 @@ export interface UiTranslations {
   agentExecutorLabel: string;
   newAgentTaskBtn: string;
   legacyTasksBtn: string;
-  directivesReadOnlyHint: string;
   liveLlm: string;
   offlineRules: string;
   resetTooltip: string;
@@ -310,7 +309,6 @@ export const TRANSLATIONS: Record<LanguageCode, UiTranslations> = {
     agentExecutorLabel: 'Code Executor',
     newAgentTaskBtn: 'New task',
     legacyTasksBtn: 'Legacy simulation tasks',
-    directivesReadOnlyHint: 'Read-only · progress from Agent Code',
     liveLlm: 'Live LLM',
     offlineRules: 'Local AI · Offline',
     resetTooltip: 'Reset Virtual Company State',
@@ -498,7 +496,7 @@ export const TRANSLATIONS: Record<LanguageCode, UiTranslations> = {
     roleBoardAdmin: 'Board Admin',
     roleClientPortal: 'Client Portal',
     loginTitle: 'AI Virtual Company Portal Access',
-    loginSubtitle: 'Sign in with your Board Admin or read-only Client Portal token.',
+    loginSubtitle: 'Sign in with your Board Admin or Client Portal token.',
     loginTokenLabel: 'Access Token',
     loginBtn: 'Sign In',
     logoutBtn: 'Sign Out',
@@ -625,7 +623,6 @@ export const TRANSLATIONS: Record<LanguageCode, UiTranslations> = {
     agentExecutorLabel: 'Pelaksana Kode',
     newAgentTaskBtn: 'Task baru',
     legacyTasksBtn: 'Tugas simulasi lama',
-    directivesReadOnlyHint: 'Read-only · progres dari Agent Code',
     liveLlm: 'LLM Aktif',
     offlineRules: 'AI Lokal · Offline',
     resetTooltip: 'Reset Status Perusahaan Virtual',
@@ -813,7 +810,7 @@ export const TRANSLATIONS: Record<LanguageCode, UiTranslations> = {
     roleBoardAdmin: 'Board Admin',
     roleClientPortal: 'Portal Klien',
     loginTitle: 'Akses Portal Perusahaan Virtual AI',
-    loginSubtitle: 'Masuk dengan token Board Admin atau token Portal Klien (read-only).',
+    loginSubtitle: 'Masuk dengan token Board Admin atau token Portal Klien.',
     loginTokenLabel: 'Token Akses',
     loginBtn: 'Masuk Portal',
     logoutBtn: 'Keluar',
