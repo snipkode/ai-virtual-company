@@ -27,7 +27,8 @@ test('CompanySimulation starts clean with zero hardcoded tasks and executes Boar
     );
 
     const initial = sim.getSnapshot();
-    assert.equal(initial.agents.length, 22);
+    assert.equal(initial.agents.length, 25);
+    assert.ok(initial.agents.some((a) => a.department === 'compliance'));
     assert.equal(initial.config.autopilotEnabled, false);
     assert.equal(initial.directives.length, 0);
     assert.equal(initial.tasks.length, 0);
@@ -44,7 +45,8 @@ test('CompanySimulation starts clean with zero hardcoded tasks and executes Boar
 
     const afterDirective = sim.getSnapshot();
     assert.equal(afterDirective.directives.length, 1);
-    assert.equal(afterDirective.tasks.length, 8);
+    assert.equal(afterDirective.tasks.length, 9);
+    assert.ok(afterDirective.tasks.some((tk) => tk.domain === 'compliance'));
 
     // Speed up and advance ticks until an approval gate appears or tasks complete
     sim.updateControl({ speed: 4 });

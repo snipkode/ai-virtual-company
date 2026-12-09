@@ -232,7 +232,7 @@ export function RightSidebar({
         {tab === 'comms' && (
           <div className="flex h-full flex-col gap-2.5 overflow-hidden">
             <div className="flex flex-wrap gap-1 shrink-0">
-              {['all', 'executive', 'engineering', 'business', 'operations', 'direct'].map(
+              {['all', 'executive', 'engineering', 'business', 'compliance', 'operations', 'direct'].map(
                 (ch) => (
                   <button
                     key={ch}
@@ -986,18 +986,18 @@ export function RightSidebar({
 
             {/* Department Filter + Employee Roster */}
             <div className="space-y-2">
-              <div className="flex gap-1">
-                {(['all', 'executive', 'engineering', 'business'] as const).map((d) => (
+              <div className="flex flex-wrap gap-1">
+                {(['all', 'executive', 'engineering', 'business', 'compliance'] as const).map((d) => (
                   <button
                     key={d}
                     onClick={() => setDeptFilter(d)}
-                    className={`flex-1 rounded py-1 text-[11px] font-medium capitalize cursor-pointer ${
+                    className={`flex-1 min-w-[60px] rounded-lg py-1 px-1.5 text-[10px] font-medium cursor-pointer transition ${
                       deptFilter === d
                         ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/40'
-                        : 'bg-slate-900 text-slate-400 border border-slate-800'
+                        : 'bg-slate-900 text-slate-400 border border-slate-800 hover:text-slate-200'
                     }`}
                   >
-                    {d}
+                    {t.departmentLabels[d]}
                   </button>
                 ))}
               </div>

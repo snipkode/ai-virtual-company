@@ -33,6 +33,7 @@ export const DEFAULT_OPENAI_MODEL = 'gpt-4o-mini';
 export class HybridAiBrain {
   private settings: LlmRuntimeSettings;
   private activeCalls = 0;
+  private codegenActive = false;
   private readonly maxConcurrentCalls = 2;
 
   constructor(initial?: Partial<LlmRuntimeSettings>) {
@@ -273,15 +274,15 @@ export class HybridAiBrain {
       return null;
     }
 
-    if (!isInteractive && this.activeCalls >= this.maxConcurrentCalls) {
+    if (!isInteractive && (this.codegenActive || this.activeCalls >= this.maxConcurrentCalls)) {
       return null;
     }
 
     const controller = new AbortController();
     const timeoutMs = isLocal
       ? maxTokens > 1000
-        ? 120000
-        : 45000
+        ? 360_000
+        : 45_000
       : Math.max(18000, maxTokens > 1000 ? 65000 : 18000);
     const timeout = setTimeout(() => controller.abort(), timeoutMs);
     this.activeCalls += 1;
@@ -535,16 +536,22 @@ export class HybridAiBrain {
     if (this.settings.mode === 'offline_autopilot') return null;
 
     const uiLang = language === 'id' ? 'Bahasa Indonesia' : 'English';
+    const isLocalOllama = this.settings.mode === 'ollama_q4';
     const preferPython = /\b(python|fastapi|flask|chatbot|llm|ml|ai|nlp|bot|data)\b/i.test(
       `${title} ${description}`
     );
-    const stackGuidance = preferPython
-      ? `Use Python 3.12 stdlib (http.server, json, sqlite3, urllib) so it runs in python:3.12-alpine container with ZERO pip install needed. Required files:
+    const stackGuidance = isLocalOllama
+      ? `Generate a bespoke interactive web frontend tailored specifically to this directive (backend APIs, tests & Dockerfile are wired automatically):
+- index.html (complete responsive HTML5 page linking ./styles.css and ./app.js with real interactive UI tailored to the domain)
+- styles.css (clean modern dark/light CSS tailored to the domain)
+- app.js (interactive client JS using textContent/createElement, NEVER innerHTML =, NEVER eval())`
+      : preferPython
+        ? `Use Python 3.12 stdlib (http.server, json, sqlite3, urllib) so it runs in python:3.12-alpine container with ZERO pip install needed. Required files:
 - Dockerfile (FROM python:3.12-alpine, WORKDIR /app, COPY . ., EXPOSE 3000, CMD ["python", "src/server.py"])
 - src/server.py (HTTP server on PORT env default 3000, serving GET / -> index.html, /styles.css, /app.js, GET /api/health, plus domain APIs)
 - tests/test_app.py (unittest.TestCase testing domain logic & health)
 - index.html, styles.css, app.js`
-      : `Use Node.js 22 ESM stdlib (node:http, node:fs, node:path) or Python 3.12 stdlib. Required files:
+        : `Use Node.js 22 ESM stdlib (node:http, node:fs, node:path) or Python 3.12 stdlib. Required files:
 - Dockerfile
 - src/server.mjs (exporting createProductServer() serving GET /api/health + domain APIs + static files)
 - tests/app.test.mjs (node:test + node:assert/strict)
@@ -565,25 +572,35 @@ Directive Details: ${description}
 Project Slug: ${slug}
 Generate all required project files using ===FILE: <path>=== ... ===END_FILE=== blocks.`;
 
-    const live = await this.callChatCompletion(systemPrompt, userPrompt, 3600, true);
+    this.codegenActive = true;
+    let live: { text: string; tokens: number } | null = null;
+    try {
+      live = await this.callChatCompletion(
+        systemPrompt,
+        userPrompt,
+        isLocalOllama ? 1400 : 3600,
+        true
+      );
+    } finally {
+      this.codegenActive = false;
+    }
     if (!live) return null;
 
     const files = this.parseDelimitedFiles(live.text);
+    const htmlContent = files['index.html'] ?? '';
     const hasHtml =
-      typeof files['index.html'] === 'string' && files['index.html'].includes('<html');
-    const hasCss =
-      typeof files['styles.css'] === 'string' && files['styles.css'].length > 80;
-    const hasJs =
-      typeof files['app.js'] === 'string' && files['app.js'].length > 50;
+      htmlContent.length > 120 && /(<html|<!doctype)/i.test(htmlContent);
 
-    if (!hasHtml || !hasCss || !hasJs) {
+    if (!hasHtml) {
       return null;
     }
 
     const techStack: 'nodejs' | 'python' =
       files['src/server.py'] || files['Dockerfile']?.includes('python:')
         ? 'python'
-        : 'nodejs';
+        : preferPython && !isLocalOllama
+          ? 'python'
+          : 'nodejs';
 
     return {
       source: this.settings.mode,
@@ -632,6 +649,7 @@ Generate all required project files using ===FILE: <path>=== ... ===END_FILE=== 
             review: `## Persetujuan Review Kode (${agent.name})\n- Memeriksa kompleksitas kode, error boundary, dan tipe TypeScript strict.\n- Tidak ada duplikasi logika.\n- **Keputusan**: DISETUJUI untuk tahap QA & Keamanan.`,
             qa_report: `## Verifikasi QA Otomatis (${agent.name})\n- Asersi unit & integrasi: **18/18 LULUS**\n- Suite regresi (${task.domain}): **0 gagal**\n- Skenario diuji: payload kosong, pembaruan konkuren, pemulihan timeout.`,
             security_audit: `## Audit Keamanan & Kepatuhan (${agent.name})\n- Validasi input & kontrol akses RBAC terverifikasi.\n- Pemindaian kebocoran rahasia: **BERSIH** | Kerentanan kritis: **0**\n- **Izin**: Layak masuk gate deployment produksi.`,
+            compliance_audit: `## Laporan Audit Kepatuhan & Privasi (${agent.name})\n- **Regulasi**: UU PDP / GDPR & kontrol akses ISO 27001.\n- **Kebijakan & Lisensi**: Privasi data, retensi log audit, dan lisensi dependensi terverifikasi.\n- **Status Kepatuhan**: PATUH & disetujui untuk rilis produksi.`,
             campaign: `## Ringkasan Kampanye & Pertumbuhan (${agent.name})\n- **Kanal**: SEO Teknis + Konten LinkedIn + Funnel Demo Produk\n- **Target KPI**: +24% prospek berkualitas, payback CAC < 3,2 bulan.`,
             financial_report: `## Catatan Keuangan & Unit Ekonomi (${agent.name})\n- **Estimasi Biaya Compute**: ${formattedCost}\n- **Proyeksi ROI**: 3,8x dalam 2 kuartal\n- **Kepatuhan Anggaran**: Sesuai alokasi kuartalan departemen.`,
             hr_eval: `## Evaluasi Kinerja Tim (${agent.name})\n- Meninjau kecepatan penyelesaian tugas, rasio lolos QA, dan keseimbangan energi tim.\n- Efisiensi kerja terjaga dengan penjadwalan istirahat otomatis.`,
@@ -642,6 +660,7 @@ Generate all required project files using ===FILE: <path>=== ... ===END_FILE=== 
             review: `## Code Review Sign-off (${agent.name})\n- Checked cyclomatic complexity, error boundaries, and strict TypeScript types.\n- Verified zero duplicated helper paths and clean early returns.\n- **Verdict**: APPROVED for QA & Security gate.`,
             qa_report: `## Automated QA Verification (${agent.name})\n- Unit & integration assertions: **18/18 PASSED**\n- Regression suite (${task.domain}): **0 failures**\n- Edge cases tested: empty payload, concurrent updates, timeout recovery.`,
             security_audit: `## Security & Compliance Audit (${agent.name})\n- Input validation & RBAC scope verified.\n- Secret leakage scan: **CLEAN** | Dependency advisory check: **0 critical**.\n- **Clearance**: Cleared for production deployment gate.`,
+            compliance_audit: `## Regulatory & Privacy Compliance Audit (${agent.name})\n- **Frameworks**: GDPR / PDP Law & ISO 27001 access controls.\n- **Policy & Licensing**: Privacy notices, audit trail retention, and OSS licenses verified.\n- **Compliance Verdict**: COMPLIANT & cleared for production release.`,
             campaign: `## Growth & Campaign Brief (${agent.name})\n- **Channel Mix**: Technical SEO + LinkedIn Thought Leadership + Product Demo Funnel\n- **Target KPI**: +24% qualified pipeline leads, CAC payback < 3.2 months.`,
             financial_report: `## Financial & Unit Economics Note (${agent.name})\n- **Task Compute Cost**: ${formattedCost}\n- **Projected ROI**: 3.8x over 2 quarters\n- **Budget Compliance**: Within quarterly department allocation.`,
             hr_eval: `## Workforce Performance Snapshot (${agent.name})\n- Evaluated delivery velocity, quality gate pass rate, and energy balance.\n- Team efficiency remains healthy with automated break scheduling active.`,

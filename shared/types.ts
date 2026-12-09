@@ -1,4 +1,4 @@
-export type DepartmentId = 'executive' | 'engineering' | 'business';
+export type DepartmentId = 'executive' | 'engineering' | 'business' | 'compliance';
 
 export type ZoneId =
   | 'executive_suite'
@@ -42,7 +42,8 @@ export type TaskDomain =
   | 'finance'
   | 'hr'
   | 'support'
-  | 'product';
+  | 'product'
+  | 'compliance';
 
 export interface Vec2 {
   x: number;
@@ -154,7 +155,7 @@ export interface DeliverableArtifact {
   id: string;
   taskId: string;
   authorId: string;
-  kind: 'plan' | 'code' | 'review' | 'qa_report' | 'security_audit' | 'campaign' | 'financial_report' | 'hr_eval';
+  kind: 'plan' | 'code' | 'review' | 'qa_report' | 'security_audit' | 'compliance_audit' | 'campaign' | 'financial_report' | 'hr_eval';
   title: string;
   content: string;
   createdAt: number;
@@ -183,7 +184,7 @@ export interface AgentMessage {
   id: string;
   fromAgentId: string;
   toAgentId: string | 'all';
-  channel: 'executive' | 'engineering' | 'business' | 'operations' | 'direct';
+  channel: 'executive' | 'engineering' | 'business' | 'compliance' | 'operations' | 'direct';
   content: string;
   taskId?: string;
   timestamp: number;

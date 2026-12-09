@@ -335,6 +335,36 @@ tests
 `;
   }
 
+  private wrapScaffoldHtml(
+    title: string,
+    badge: string,
+    bodyHtml: string,
+    slug: string,
+    footerLabel = 'Built by AI Virtual Company'
+  ): string {
+    const safeTitle = this.escapeHtml(title);
+    return `<!doctype html>
+<html lang="id">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>${safeTitle}</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <header class="container nav">
+      <div class="brand">${safeTitle}</div>
+      <span class="badge">${this.escapeHtml(badge)}</span>
+    </header>
+    <main class="container" style="padding: 28px 24px;">
+${bodyHtml}
+    </main>
+    <footer>${this.escapeHtml(footerLabel)} · Workspace: <code>${this.escapeHtml(slug)}</code></footer>
+    <script src="./app.js"></script>
+  </body>
+</html>`;
+  }
+
   public generateDomainAppScaffold(
     slug: string,
     title: string,
@@ -348,8 +378,463 @@ tests
     const text = `${title} ${description}`.toLowerCase();
     const safeTitle = this.escapeHtml(title);
     const safeDesc = this.escapeHtml(description);
+    const safeJsTitle = safeTitle.replace(/'/g, "\\'");
 
-    // Interactive Python Chatbot MVP Web App + Python HTTP Container
+    // 1. Lawyer / Legal Personal Branding & Consultation Booking
+    if (/(lawyer|pengacara|hukum|advokat|legal|notaris|personal.?brand|konsultan)/.test(text)) {
+      const indexHtml = this.wrapScaffoldHtml(
+        title,
+        'ADVOKAT & KONSULTAN HUKUM · QA & COMPLIANCE VERIFIED',
+        `      <section class="hero" style="padding: 36px 0 28px;">
+        <span class="badge" style="border-color: rgba(234,179,8,0.45); color:#fde047; background:rgba(234,179,8,0.12);">PARTNER HUKUM KORPORASI & LITIGASI</span>
+        <h1>${safeTitle}</h1>
+        <p>${safeDesc}</p>
+        <div class="cta-row">
+          <a href="#consult" class="btn-primary" style="background:#eab308; color:#0f172a;">Jadwalkan Konsultasi</a>
+          <a href="#practice" class="btn-secondary">Bidang Praktik</a>
+        </div>
+      </section>
+      <section id="practice" class="grid-3">
+        <article class="card"><h3>Hukum Korporasi & M&amp;A</h3><p>Pendampingan pendirian badan usaha, kontrak komersial, dan due diligence investasi.</p></article>
+        <article class="card"><h3>Litigasi &amp; Sengketa Bisnis</h3><p>Representasi strategis di pengadilan niaga, arbitrase BANI, dan mediasi korporasi.</p></article>
+        <article class="card"><h3>Kepatuhan UU PDP &amp; HKI</h3><p>Audit perlindungan data pribadi, pendaftaran merek, serta tata kelola regulasi teknologi.</p></article>
+      </section>
+      <section class="card" style="margin-bottom:24px;">
+        <h3 style="margin-top:0;">Rekam Jejak &amp; Testimoni Klien</h3>
+        <div class="grid-3" style="margin:12px 0 0;">
+          <div class="card" style="background:var(--surface-alt);"><strong>120+ Kasus &amp; Transaksi</strong><p>96% tingkat penyelesaian sengketa komersial &amp; kesepakatan M&amp;A tepat waktu.</p></div>
+          <div class="card" style="background:var(--surface-alt);"><strong>PT Nusantara Fintech</strong><p>"Pendampingan kepatuhan OJK dan kontrak investasi sangat presisi dan responsif."</p></div>
+          <div class="card" style="background:var(--surface-alt);"><strong>Lisensi PERADI Aktif</strong><p>Konsultasi rahasia terjamin NDA dan standar etika advokat Indonesia.</p></div>
+        </div>
+      </section>
+      <section id="consult" class="card">
+        <h3 style="margin-top:0;">Ajukan Jadwal Konsultasi Hukum</h3>
+        <form id="consultForm" class="lead-form" style="max-width:100%; margin:12px 0 0;">
+          <input id="clientName" type="text" required placeholder="Nama Lengkap / Perusahaan" />
+          <input id="clientEmail" type="email" required placeholder="email@perusahaan.co.id" />
+          <select id="practiceSelect" style="padding:12px; border-radius:10px; border:1px solid var(--border); background:var(--surface); color:var(--text);">
+            <option value="Korporasi & M&A">Korporasi &amp; M&amp;A</option>
+            <option value="Litigasi Bisnis">Litigasi Bisnis</option>
+            <option value="Kepatuhan & HKI">Kepatuhan &amp; HKI</option>
+          </select>
+          <button type="submit" class="btn-primary" style="background:#eab308; color:#0f172a;">Kirim Permintaan</button>
+        </form>
+        <div id="consultStatus" class="status-msg"></div>
+        <div id="consultList" class="grid-3" style="margin:16px 0 0;"></div>
+      </section>`,
+        slug
+      );
+
+      const appJs = `(() => {
+  const form = document.getElementById('consultForm');
+  const nameInput = document.getElementById('clientName');
+  const emailInput = document.getElementById('clientEmail');
+  const practiceSelect = document.getElementById('practiceSelect');
+  const statusEl = document.getElementById('consultStatus');
+  const listEl = document.getElementById('consultList');
+  const bookings = [
+    { name: 'PT Samudra Logistik', area: 'Korporasi & M&A', status: 'Terkonfirmasi' },
+    { name: 'Klinik Medika Utama', area: 'Kepatuhan & HKI', status: 'Jadwal Besok 10:00' },
+  ];
+
+  function render() {
+    if (!listEl) return;
+    listEl.replaceChildren();
+    bookings.forEach((b) => {
+      const card = document.createElement('div');
+      card.className = 'card';
+      const h = document.createElement('strong');
+      h.textContent = b.name;
+      const p = document.createElement('p');
+      p.textContent = b.area + ' · ' + b.status;
+      card.append(h, p);
+      listEl.appendChild(card);
+    });
+  }
+
+  form?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const name = nameInput?.value.trim();
+    const email = emailInput?.value.trim();
+    const area = practiceSelect?.value || 'Korporasi & M&A';
+    if (!name || !email) return;
+    bookings.unshift({ name, area, status: 'Menunggu Konfirmasi' });
+    render();
+    try {
+      await fetch('/api/items', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title: name + ' (' + area + ' - ' + email + ')' }),
+      });
+    } catch {}
+    if (nameInput) nameInput.value = '';
+    if (emailInput) emailInput.value = '';
+    if (statusEl) statusEl.textContent = 'Permintaan konsultasi untuk ' + name + ' berhasil dicatat.';
+  });
+
+  render();
+})();`;
+      return { techStack: 'nodejs', indexHtml, appJs };
+    }
+
+    // 2. News & Editorial Media Portal (Portal Berita)
+    if (/(berita|news|media|artikel|jurnal|koran|magazine|blog|redaksi)/.test(text)) {
+      const indexHtml = this.wrapScaffoldHtml(
+        title,
+        'PORTAL BERITA REALTIME · REDAKSI DIGITAL',
+        `      <div class="card" style="padding:12px 16px; margin-bottom:18px; border-color:rgba(239,68,68,0.4); display:flex; align-items:center; gap:12px; flex-wrap:wrap;">
+        <span class="badge" style="background:rgba(239,68,68,0.18); border-color:rgba(239,68,68,0.45); color:#fca5a5;">BREAKING</span>
+        <span id="tickerText" style="font-size:0.9rem; color:#f8fafc;">${safeTitle}: ${safeDesc}</span>
+      </div>
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; margin-bottom:18px;">
+        <div id="catFilters" style="display:flex; gap:8px; flex-wrap:wrap;"></div>
+        <input id="newsSearch" type="search" placeholder="Cari berita atau topik..." style="padding:10px 14px; border-radius:10px; border:1px solid var(--border); background:var(--surface); color:var(--text); min-width:240px;" />
+      </div>
+      <div id="readerPanel" class="card" style="margin-bottom:20px; border-color:var(--primary);">
+        <span id="readerCat" class="badge">UTAMA</span>
+        <h2 id="readerTitle" style="margin:12px 0 8px;">Memuat tajuk utama...</h2>
+        <p id="readerBody" style="color:var(--muted); margin:0;"></p>
+      </div>
+      <div id="newsGrid" class="grid-3" style="margin-top:0;"></div>
+      <section class="card" style="margin-top:24px;">
+        <h3 style="margin-top:0;">Meja Redaksi — Terbitkan Berita Baru</h3>
+        <form id="newsForm" class="lead-form" style="max-width:100%; margin:12px 0 0;">
+          <input id="newsTitle" type="text" required placeholder="Judul berita terbaru..." />
+          <select id="newsCat" style="padding:12px; border-radius:10px; border:1px solid var(--border); background:var(--surface); color:var(--text);">
+            <option value="Teknologi">Teknologi</option>
+            <option value="Bisnis">Bisnis</option>
+            <option value="Hukum">Hukum</option>
+          </select>
+          <button type="submit" class="btn-primary">Publikasikan</button>
+        </form>
+        <div id="newsStatus" class="status-msg"></div>
+      </section>`,
+        slug
+      );
+
+      const appJs = `(() => {
+  const articles = [
+    { id: 1, cat: 'Teknologi', title: '${safeJsTitle}: Akselerasi AI Lokal di Perusahaan Indonesia', summary: 'Implementasi model bahasa Q4 lokal membantu tim engineering mempercepat verifikasi kode dan efisiensi infrastruktur hingga 42%.' },
+    { id: 2, cat: 'Bisnis', title: 'Ekspansi Ekosistem Digital & Transaksi QRIS Tumbuh 38% Kuartal Ini', summary: 'Pelaku usaha ritel dan SaaS mulai mengadopsi otomatisasi billing dan analitik realtime untuk menjaga margin operasional.' },
+    { id: 3, cat: 'Hukum', title: 'Panduan Kepatuhan UU PDP bagi Platform Media & Aplikasi Publik', summary: 'Tim kepatuhan menekankan prinsip minimasi data, enkripsi audit log, dan persetujuan eksplisit pengguna pada setiap formulir web.' },
+  ];
+  let activeCat = 'Semua';
+  let query = '';
+
+  const catFilters = document.getElementById('catFilters');
+  const searchInput = document.getElementById('newsSearch');
+  const grid = document.getElementById('newsGrid');
+  const readerCat = document.getElementById('readerCat');
+  const readerTitle = document.getElementById('readerTitle');
+  const readerBody = document.getElementById('readerBody');
+  const form = document.getElementById('newsForm');
+  const titleInput = document.getElementById('newsTitle');
+  const catSelect = document.getElementById('newsCat');
+  const statusEl = document.getElementById('newsStatus');
+
+  function selectArticle(art) {
+    if (readerCat) readerCat.textContent = art.cat.toUpperCase();
+    if (readerTitle) readerTitle.textContent = art.title;
+    if (readerBody) readerBody.textContent = art.summary;
+  }
+
+  function renderFilters() {
+    if (!catFilters) return;
+    catFilters.replaceChildren();
+    ['Semua', 'Teknologi', 'Bisnis', 'Hukum'].forEach((cat) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = cat === activeCat ? 'btn-primary' : 'btn-secondary';
+      btn.style.padding = '8px 14px';
+      btn.textContent = cat;
+      btn.addEventListener('click', () => {
+        activeCat = cat;
+        renderFilters();
+        renderGrid();
+      });
+      catFilters.appendChild(btn);
+    });
+  }
+
+  function renderGrid() {
+    if (!grid) return;
+    grid.replaceChildren();
+    const list = articles.filter((a) => {
+      const matchCat = activeCat === 'Semua' || a.cat === activeCat;
+      const matchQ = !query || a.title.toLowerCase().includes(query) || a.summary.toLowerCase().includes(query);
+      return matchCat && matchQ;
+    });
+    list.forEach((art) => {
+      const card = document.createElement('article');
+      card.className = 'card';
+      const tag = document.createElement('span');
+      tag.className = 'badge';
+      tag.textContent = art.cat;
+      const h = document.createElement('h3');
+      h.style.marginTop = '12px';
+      h.textContent = art.title;
+      const p = document.createElement('p');
+      p.textContent = art.summary;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'btn-secondary';
+      btn.style.marginTop = '14px';
+      btn.textContent = 'Baca Selengkapnya';
+      btn.addEventListener('click', () => selectArticle(art));
+      card.append(tag, h, p, btn);
+      grid.appendChild(card);
+    });
+  }
+
+  searchInput?.addEventListener('input', () => {
+    query = (searchInput.value || '').trim().toLowerCase();
+    renderGrid();
+  });
+
+  form?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const t = titleInput?.value.trim();
+    const c = catSelect?.value || 'Teknologi';
+    if (!t) return;
+    const item = { id: Date.now(), cat: c, title: t, summary: 'Laporan redaksi terbaru dalam kategori ' + c + ' untuk pembaca ' + '${safeJsTitle}.' };
+    articles.unshift(item);
+    selectArticle(item);
+    renderGrid();
+    try {
+      await fetch('/api/items', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title: '[' + c + '] ' + t }) });
+    } catch {}
+    if (titleInput) titleInput.value = '';
+    if (statusEl) statusEl.textContent = 'Berita diterbitkan: ' + t;
+  });
+
+  selectArticle(articles[0]);
+  renderFilters();
+  renderGrid();
+})();`;
+      return { techStack: 'nodejs', indexHtml, appJs };
+    }
+
+    // 3. Enterprise Billing, Invoice & Subscription Portal
+    if (/(billing|invoice|tagihan|pembayaran|faktur|subscription|langganan|keuangan|finance|payroll)/.test(text)) {
+      const indexHtml = this.wrapScaffoldHtml(
+        title,
+        'ENTERPRISE BILLING & INVOICE PORTAL',
+        `      <p style="color:var(--muted); margin-top:0;">${safeDesc}</p>
+      <div class="grid-3" style="margin:18px 0;">
+        <div class="card"><h3>Total Terbayar</h3><div id="paidSum" class="roi-result" style="font-size:1.6rem;">Rp 0</div></div>
+        <div class="card"><h3>Menunggu Pembayaran</h3><div id="pendingSum" class="roi-result" style="font-size:1.6rem; color:#f59e0b;">Rp 0</div></div>
+        <div class="card"><h3>Total Faktur Aktif</h3><div id="invCount" class="roi-result" style="font-size:1.6rem; color:var(--primary);">0</div></div>
+      </div>
+      <div class="card" style="margin-bottom:20px;">
+        <h3 style="margin-top:0;">Buat Faktur / Tagihan Baru</h3>
+        <form id="invForm" class="lead-form" style="max-width:100%; margin:10px 0 0;">
+          <input id="invClient" type="text" required placeholder="Nama Klien / Perusahaan" />
+          <input id="invAmount" type="number" min="100000" step="100000" value="4500000" required />
+          <button type="submit" class="btn-primary">+ Terbitkan Invoice</button>
+        </form>
+        <div id="invStatus" class="status-msg"></div>
+      </div>
+      <div id="invGrid" class="grid-3" style="margin-top:0;"></div>`,
+        slug
+      );
+
+      const appJs = `(() => {
+  const invoices = [
+    { id: 'INV-2026-001', client: 'PT Garuda Digital', amount: 12500000, status: 'Lunas' },
+    { id: 'INV-2026-002', client: 'CV Karya Mandiri', amount: 6800000, status: 'Menunggu' },
+    { id: 'INV-2026-003', client: 'Finova Enterprise', amount: 18000000, status: 'Lunas' },
+  ];
+  const paidSum = document.getElementById('paidSum');
+  const pendingSum = document.getElementById('pendingSum');
+  const invCount = document.getElementById('invCount');
+  const grid = document.getElementById('invGrid');
+  const form = document.getElementById('invForm');
+  const clientInput = document.getElementById('invClient');
+  const amountInput = document.getElementById('invAmount');
+  const statusEl = document.getElementById('invStatus');
+
+  function render() {
+    let paid = 0;
+    let pending = 0;
+    invoices.forEach((inv) => {
+      if (inv.status === 'Lunas') paid += inv.amount;
+      else pending += inv.amount;
+    });
+    if (paidSum) paidSum.textContent = 'Rp ' + paid.toLocaleString('id-ID');
+    if (pendingSum) pendingSum.textContent = 'Rp ' + pending.toLocaleString('id-ID');
+    if (invCount) invCount.textContent = String(invoices.length);
+
+    if (!grid) return;
+    grid.replaceChildren();
+    invoices.forEach((inv) => {
+      const card = document.createElement('article');
+      card.className = 'card';
+      const idBadge = document.createElement('span');
+      idBadge.className = 'badge';
+      idBadge.textContent = inv.id + ' · ' + inv.status;
+      const h = document.createElement('h3');
+      h.style.marginTop = '12px';
+      h.textContent = inv.client;
+      const amt = document.createElement('div');
+      amt.style.cssText = 'font-weight:800; font-size:1.25rem; margin:8px 0; color:var(--accent);';
+      amt.textContent = 'Rp ' + inv.amount.toLocaleString('id-ID');
+      card.append(idBadge, h, amt);
+      if (inv.status !== 'Lunas') {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'btn-primary';
+        btn.style.marginTop = '8px';
+        btn.textContent = 'Tandai Lunas';
+        btn.addEventListener('click', () => {
+          inv.status = 'Lunas';
+          render();
+        });
+        card.appendChild(btn);
+      }
+      grid.appendChild(card);
+    });
+  }
+
+  form?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const client = clientInput?.value.trim();
+    const amount = Number(amountInput?.value || 0);
+    if (!client || amount <= 0) return;
+    const id = 'INV-2026-' + String(Math.floor(100 + Math.random() * 900));
+    invoices.unshift({ id, client, amount, status: 'Menunggu' });
+    render();
+    try {
+      await fetch('/api/items', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title: id + ' ' + client + ' Rp ' + amount.toLocaleString('id-ID') }) });
+    } catch {}
+    if (clientInput) clientInput.value = '';
+    if (statusEl) statusEl.textContent = 'Invoice ' + id + ' untuk ' + client + ' diterbitkan.';
+  });
+
+  render();
+})();`;
+      return { techStack: 'nodejs', indexHtml, appJs };
+    }
+
+    // 4. Fraud Guard, Cybersecurity & Compliance Monitor
+    if (/(fraud|security|keamanan|soc|compliance|kepatuhan|audit|risk|monitoring|siem|guard)/.test(text)) {
+      const indexHtml = this.wrapScaffoldHtml(
+        title,
+        'FRAUD GUARD & COMPLIANCE MONITOR',
+        `      <p style="color:var(--muted); margin-top:0;">${safeDesc}</p>
+      <div class="grid-3" style="margin:18px 0;">
+        <div class="card"><h3>Skor Kepatuhan</h3><div id="compScore" class="roi-result" style="font-size:1.7rem;">98%</div></div>
+        <div class="card"><h3>Insiden Aktif</h3><div id="activeAlerts" class="roi-result" style="font-size:1.7rem; color:#f43f5e;">0</div></div>
+        <div class="card"><h3>Insiden Termitigasi</h3><div id="resolvedAlerts" class="roi-result" style="font-size:1.7rem; color:var(--primary);">0</div></div>
+      </div>
+      <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:16px;" id="sevFilters"></div>
+      <div class="card" style="margin-bottom:20px;">
+        <h3 style="margin-top:0;">Catat Anomali / Pemeriksaan Kepatuhan Baru</h3>
+        <form id="alertForm" class="lead-form" style="max-width:100%; margin:10px 0 0;">
+          <input id="alertTitle" type="text" required placeholder="Deskripsi anomali transaksi atau kontrol audit..." />
+          <select id="alertSev" style="padding:12px; border-radius:10px; border:1px solid var(--border); background:var(--surface); color:var(--text);">
+            <option value="CRITICAL">CRITICAL</option>
+            <option value="HIGH">HIGH</option>
+            <option value="LOW">LOW</option>
+          </select>
+          <button type="submit" class="btn-primary">+ Tambah ke Antrean</button>
+        </form>
+        <div id="alertStatus" class="status-msg"></div>
+      </div>
+      <div id="alertGrid" class="grid-3" style="margin-top:0;"></div>`,
+        slug
+      );
+
+      const appJs = `(() => {
+  const alerts = [
+    { id: 1, sev: 'CRITICAL', title: 'Lonjakan Percobaan Login API dari IP Anomali', status: 'Aktif' },
+    { id: 2, sev: 'HIGH', title: 'Verifikasi Kebijakan Retensi Log UU PDP Kuartalan', status: 'Aktif' },
+    { id: 3, sev: 'LOW', title: 'Rotasi Token OAuth Layanan Eksternal Selesai', status: 'Mitigasi' },
+  ];
+  let sevFilter = 'ALL';
+  const activeAlerts = document.getElementById('activeAlerts');
+  const resolvedAlerts = document.getElementById('resolvedAlerts');
+  const compScore = document.getElementById('compScore');
+  const sevFilters = document.getElementById('sevFilters');
+  const grid = document.getElementById('alertGrid');
+  const form = document.getElementById('alertForm');
+  const titleInput = document.getElementById('alertTitle');
+  const sevSelect = document.getElementById('alertSev');
+  const statusEl = document.getElementById('alertStatus');
+
+  function renderFilters() {
+    if (!sevFilters) return;
+    sevFilters.replaceChildren();
+    ['ALL', 'CRITICAL', 'HIGH', 'LOW'].forEach((sev) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = sev === sevFilter ? 'btn-primary' : 'btn-secondary';
+      btn.style.padding = '8px 14px';
+      btn.textContent = sev;
+      btn.addEventListener('click', () => {
+        sevFilter = sev;
+        renderFilters();
+        renderAlerts();
+      });
+      sevFilters.appendChild(btn);
+    });
+  }
+
+  function renderAlerts() {
+    const activeCount = alerts.filter((a) => a.status === 'Aktif').length;
+    const doneCount = alerts.filter((a) => a.status !== 'Aktif').length;
+    if (activeAlerts) activeAlerts.textContent = String(activeCount);
+    if (resolvedAlerts) resolvedAlerts.textContent = String(doneCount);
+    if (compScore) compScore.textContent = Math.max(72, 100 - activeCount * 3) + '%';
+
+    if (!grid) return;
+    grid.replaceChildren();
+    alerts.filter((a) => sevFilter === 'ALL' || a.sev === sevFilter).forEach((al) => {
+      const card = document.createElement('article');
+      card.className = 'card';
+      const badge = document.createElement('span');
+      badge.className = 'badge';
+      badge.textContent = al.sev + ' · ' + al.status;
+      const h = document.createElement('h3');
+      h.style.marginTop = '12px';
+      h.textContent = al.title;
+      card.append(badge, h);
+      if (al.status === 'Aktif') {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'btn-primary';
+        btn.style.marginTop = '10px';
+        btn.textContent = 'Mitigasi Sekarang';
+        btn.addEventListener('click', () => {
+          al.status = 'Mitigasi';
+          renderAlerts();
+        });
+        card.appendChild(btn);
+      }
+      grid.appendChild(card);
+    });
+  }
+
+  form?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const t = titleInput?.value.trim();
+    const sev = sevSelect?.value || 'HIGH';
+    if (!t) return;
+    alerts.unshift({ id: Date.now(), sev, title: t, status: 'Aktif' });
+    renderAlerts();
+    try {
+      await fetch('/api/items', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title: '[' + sev + '] ' + t }) });
+    } catch {}
+    if (titleInput) titleInput.value = '';
+    if (statusEl) statusEl.textContent = 'Insiden ' + sev + ' ditambahkan ke antrean SOC & Kepatuhan.';
+  });
+
+  renderFilters();
+  renderAlerts();
+})();`;
+      return { techStack: 'nodejs', indexHtml, appJs };
+    }
+
+    // 5. Interactive Python Chatbot MVP Web App + Python HTTP Container
     if (/(chatbot|chat|bot|assistant|asisten|tanya|faq|cs|mvp)/.test(text)) {
       const indexHtml = `<!doctype html>
 <html lang="id">
@@ -750,23 +1235,17 @@ CMD ["python", "src/server.py"]
       return { techStack: 'nodejs', indexHtml, appJs };
     }
 
-    // Interactive Kanban / Task / CRM / Portal workspace app scaffold
-    if (/(kanban|task|tugas|crm|portal|dashboard|klinik|booking|reservasi|inventori|inventory|app|aplikasi|sistem)/.test(text)) {
-      const indexHtml = `<!doctype html>
-<html lang="id">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>${safeTitle}</title>
-    <link rel="stylesheet" href="./styles.css" />
-  </head>
-  <body>
-    <header class="container nav">
-      <div class="brand">${safeTitle}</div>
-      <span class="badge">INTERACTIVE WEB APP · QA & SECURITY VERIFIED</span>
-    </header>
-    <main class="container" style="padding: 28px 24px;">
-      <p style="color: var(--muted); margin-top: 0;">${safeDesc}</p>
+    // 7. Interactive Kanban / Task / CRM / Clinic Booking Workspace
+    if (/(kanban|task|tugas|crm|portal|dashboard|klinik|clinic|booking|reservasi|inventori|inventory|app|aplikasi|sistem)/.test(text)) {
+      const indexHtml = this.wrapScaffoldHtml(
+        title,
+        'INTERACTIVE WORKSPACE · QA & SECURITY VERIFIED',
+        `      <p style="color: var(--muted); margin-top: 0;">${safeDesc}</p>
+      <div class="grid-3" style="margin:16px 0;">
+        <div class="card"><h3>Antrean</h3><div id="countTodo" class="roi-result" style="font-size:1.5rem; color:#f59e0b;">0</div></div>
+        <div class="card"><h3>Proses</h3><div id="countProg" class="roi-result" style="font-size:1.5rem; color:var(--primary);">0</div></div>
+        <div class="card"><h3>Selesai</h3><div id="countDone" class="roi-result" style="font-size:1.5rem;">0</div></div>
+      </div>
       <div class="card" style="margin-bottom: 24px;">
         <h3 style="margin-top:0;">Tambah Data / Entri Baru</h3>
         <form id="itemForm" class="lead-form" style="margin: 12px 0 0; max-width: 100%;">
@@ -775,55 +1254,64 @@ CMD ["python", "src/server.py"]
         </form>
         <div id="itemStatus" class="status-msg"></div>
       </div>
-      <div id="itemsGrid" class="grid-3"></div>
-    </main>
-    <footer>Built by AI Virtual Company · Workspace: <code>${this.escapeHtml(slug)}</code></footer>
-    <script src="./app.js"></script>
-  </body>
-</html>`;
+      <div id="itemsGrid" class="grid-3"></div>`,
+        slug
+      );
 
       const appJs = `(() => {
   const items = [
-    { id: 1, title: '${safeTitle.replace(/'/g, "\\'")} — Item Awal #1', status: 'Aktif' },
-    { id: 2, title: 'Verifikasi Operasional & Antrean #2', status: 'Selesai' },
+    { id: 1, title: '${safeJsTitle} — Inisialisasi Operasional #1', status: 'Proses' },
+    { id: 2, title: 'Verifikasi QA, Kepatuhan & Rilis #2', status: 'Selesai' },
+    { id: 3, title: 'Review Sprint & Feedback Pengguna #3', status: 'Antrean' },
   ];
   const form = document.getElementById('itemForm');
   const input = document.getElementById('itemInput');
   const grid = document.getElementById('itemsGrid');
   const statusEl = document.getElementById('itemStatus');
+  const countTodo = document.getElementById('countTodo');
+  const countProg = document.getElementById('countProg');
+  const countDone = document.getElementById('countDone');
 
   function render() {
+    if (countTodo) countTodo.textContent = String(items.filter((i) => i.status === 'Antrean').length);
+    if (countProg) countProg.textContent = String(items.filter((i) => i.status === 'Proses').length);
+    if (countDone) countDone.textContent = String(items.filter((i) => i.status === 'Selesai').length);
     if (!grid) return;
     grid.replaceChildren();
     items.forEach((item) => {
       const card = document.createElement('article');
       card.className = 'card';
+      const badge = document.createElement('span');
+      badge.className = 'badge';
+      badge.textContent = item.status;
       const h = document.createElement('h3');
+      h.style.marginTop = '12px';
       h.textContent = item.title;
-      const p = document.createElement('p');
-      p.textContent = 'Status: ' + item.status;
       const toggleBtn = document.createElement('button');
       toggleBtn.type = 'button';
       toggleBtn.className = 'btn-secondary';
       toggleBtn.style.marginTop = '12px';
-      toggleBtn.textContent = item.status === 'Aktif' ? 'Tandai Selesai' : 'Aktifkan Lagi';
+      toggleBtn.textContent = item.status === 'Antrean' ? 'Mulai Proses' : item.status === 'Proses' ? 'Tandai Selesai' : 'Kembalikan ke Antrean';
       toggleBtn.addEventListener('click', () => {
-        item.status = item.status === 'Aktif' ? 'Selesai' : 'Aktif';
+        item.status = item.status === 'Antrean' ? 'Proses' : item.status === 'Proses' ? 'Selesai' : 'Antrean';
         render();
       });
-      card.append(h, p, toggleBtn);
+      card.append(badge, h, toggleBtn);
       grid.appendChild(card);
     });
   }
 
-  form?.addEventListener('submit', (e) => {
+  form?.addEventListener('submit', async (e) => {
     e.preventDefault();
     const val = input?.value.trim();
     if (!val) return;
-    items.unshift({ id: Date.now(), title: val, status: 'Aktif' });
+    items.unshift({ id: Date.now(), title: val, status: 'Antrean' });
+    render();
+    try {
+      await fetch('/api/items', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title: val }) });
+    } catch {}
     if (input) input.value = '';
     if (statusEl) statusEl.textContent = 'Tersimpan: ' + val;
-    render();
   });
 
   render();

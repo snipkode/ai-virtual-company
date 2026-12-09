@@ -8,12 +8,13 @@ import {
   Eye,
   Ghost,
   Grid2x2,
+  HelpCircle,
   Laptop,
   Moon,
-  Radio,
   RotateCcw,
   ScanLine,
   Terminal,
+  X,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type {
@@ -58,6 +59,7 @@ export function CctvMonitorPanel({
   const [scanlines, setScanlines] = useState(true);
   const [showLiveLogs, setShowLiveLogs] = useState(true);
   const [followTarget, setFollowTarget] = useState(false);
+  const [showHelpModal, setShowHelpModal] = useState(false);
 
   useEffect(() => {
     if (!mountRef.current) return;
@@ -190,28 +192,33 @@ export function CctvMonitorPanel({
 
       {/* Top-Left CCTV Telemetry Overlay */}
       <div className="pointer-events-none absolute left-2.5 top-2.5 z-30 flex flex-col gap-1">
-        <div className="flex items-center gap-1.5 rounded-xl border border-white/10 bg-slate-950/75 px-2.5 py-1 backdrop-blur-xl shadow-lg">
-          <span className="inline-flex items-center gap-1 font-mono text-[10px] sm:text-xs font-bold text-red-400">
+        <div className="flex items-center gap-1.5 rounded-xl border border-white/10 bg-slate-950/75 px-2 py-1 backdrop-blur-xl shadow-lg">
+          <span className="inline-flex items-center gap-1 font-mono text-[10px] font-bold text-red-400">
             <span className="h-2 w-2 rounded-full bg-red-500 animate-pulse" />
             REC
           </span>
           <span className="text-white/15">|</span>
-          <span className="max-w-[155px] sm:max-w-none truncate font-mono text-[10px] sm:text-xs font-semibold text-cyan-300">
+          <span className="max-w-[110px] sm:max-w-[145px] xl:max-w-none truncate font-mono text-[10px] font-semibold text-cyan-300">
             {ghostMode
-              ? `${t.ghostHudPrefix} // ${
-                  ghostZone === 'CENTRAL CORRIDOR' ? t.ghostCorridorLabel : ghostZone
-                }`
+              ? ghostZone === 'CENTRAL CORRIDOR'
+                ? t.ghostCorridorLabel
+                : ghostZone
               : quadMode
-                ? t.quadMatrixHud
-                : `${activePreset?.code ?? 'CAM-01'} // ${activePreset?.label ?? 'OVERVIEW'}`}
+                ? 'QUAD 2x2'
+                : activePreset?.code ?? 'CAM-01'}
           </span>
-          <span className="hidden md:inline text-white/15">|</span>
-          <span className="hidden md:inline font-mono text-[11px] text-slate-300">
+          {!ghostMode && !quadMode && activePreset?.label && (
+            <span className="hidden xl:inline font-mono text-[10px] text-cyan-300/80">
+              // {activePreset.label}
+            </span>
+          )}
+          <span className="hidden xl:inline text-white/15">|</span>
+          <span className="hidden xl:inline font-mono text-[11px] text-slate-300">
             {formattedClock} UTC
           </span>
         </div>
 
-        <div className="hidden sm:flex flex-wrap items-center gap-1 font-mono text-[10px]">
+        <div className="hidden lg:flex flex-wrap items-center gap-1 font-mono text-[10px]">
           <span className="rounded-lg bg-slate-950/70 border border-white/10 px-1.5 py-0.5 text-sky-300 backdrop-blur-md">
             {t.walkingLabel} {walkingCount}
           </span>
@@ -230,10 +237,10 @@ export function CctvMonitorPanel({
       </div>
 
       {/* Top-Right Apple Control Center Capsule */}
-      <div className="absolute right-2.5 top-2.5 z-30 flex items-center gap-1 rounded-2xl border border-white/10 bg-slate-950/75 p-1 shadow-xl backdrop-blur-xl">
+      <div className="absolute right-2.5 top-2.5 z-30 flex max-w-[calc(100%-145px)] items-center gap-0.5 overflow-x-auto rounded-2xl border border-white/10 bg-slate-950/75 p-1 shadow-xl backdrop-blur-xl">
         <button
           onClick={handleToggleGhostMode}
-          className={`inline-flex items-center gap-1 rounded-xl px-2 py-1 text-[11px] font-semibold transition active:scale-95 cursor-pointer ${
+          className={`inline-flex shrink-0 items-center gap-1 rounded-xl px-1.5 xl:px-2 py-1 text-[11px] font-semibold transition active:scale-95 cursor-pointer ${
             ghostMode
               ? 'bg-cyan-400 text-slate-950 shadow-sm shadow-cyan-400/40'
               : 'text-cyan-300 hover:bg-white/10'
@@ -241,14 +248,14 @@ export function CctvMonitorPanel({
           title={t.ghostControlsHint}
         >
           <Ghost className="h-3.5 w-3.5" />
-          <span className="hidden sm:inline">
+          <span className="hidden xl:inline">
             {ghostMode ? t.ghostModeActive : t.ghostModeBtn}
           </span>
         </button>
 
         <button
           onClick={handleToggleQuad}
-          className={`inline-flex items-center gap-1 rounded-xl px-2 py-1 text-[11px] font-medium transition active:scale-95 cursor-pointer ${
+          className={`inline-flex shrink-0 items-center gap-1 rounded-xl px-1.5 xl:px-2 py-1 text-[11px] font-medium transition active:scale-95 cursor-pointer ${
             quadMode
               ? 'bg-cyan-500/25 text-cyan-200'
               : 'text-slate-300 hover:bg-white/10'
@@ -267,7 +274,7 @@ export function CctvMonitorPanel({
                 setFollowTarget(false);
                 sceneRef.current?.focusAgentLaptop(selectedAgentId);
               }}
-              className="inline-flex items-center gap-1 rounded-xl bg-cyan-500/15 px-2 py-1 text-[11px] font-medium text-cyan-200 transition hover:bg-cyan-500/25 active:scale-95 cursor-pointer"
+              className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-cyan-500/15 px-1.5 xl:px-2 py-1 text-[11px] font-medium text-cyan-200 transition hover:bg-cyan-500/25 active:scale-95 cursor-pointer"
               title={t.focusLaptop3dBtn}
             >
               <Laptop className="h-3.5 w-3.5" />
@@ -275,7 +282,7 @@ export function CctvMonitorPanel({
             </button>
             <button
               onClick={handleToggleFollow}
-              className={`inline-flex items-center gap-1 rounded-xl px-2 py-1 text-[11px] font-medium transition active:scale-95 cursor-pointer ${
+              className={`inline-flex shrink-0 items-center gap-1 rounded-xl px-1.5 xl:px-2 py-1 text-[11px] font-medium transition active:scale-95 cursor-pointer ${
                 followTarget
                   ? 'bg-amber-500/25 text-amber-200'
                   : 'text-slate-300 hover:bg-white/10'
@@ -296,7 +303,7 @@ export function CctvMonitorPanel({
               prev === 'rgb' ? 'night' : prev === 'night' ? 'thermal' : 'rgb'
             )
           }
-          className={`inline-flex items-center gap-1 rounded-xl px-2 py-1 text-[11px] font-medium transition active:scale-95 cursor-pointer ${
+          className={`inline-flex shrink-0 items-center gap-1 rounded-xl px-1.5 xl:px-2 py-1 text-[11px] font-medium transition active:scale-95 cursor-pointer ${
             visionFilter !== 'rgb'
               ? 'bg-emerald-500/25 text-emerald-200'
               : 'text-slate-300 hover:bg-white/10'
@@ -308,7 +315,7 @@ export function CctvMonitorPanel({
           ) : (
             <Eye className="h-3.5 w-3.5" />
           )}
-          <span className="hidden lg:inline">
+          <span className="hidden xl:inline">
             {visionFilter === 'rgb'
               ? t.rgbMode
               : visionFilter === 'night'
@@ -319,7 +326,7 @@ export function CctvMonitorPanel({
 
         <button
           onClick={() => setScanlines((s) => !s)}
-          className={`inline-flex items-center gap-1 rounded-xl px-2 py-1 text-[11px] font-medium transition active:scale-95 cursor-pointer ${
+          className={`inline-flex shrink-0 items-center gap-1 rounded-xl px-1.5 xl:px-2 py-1 text-[11px] font-medium transition active:scale-95 cursor-pointer ${
             scanlines
               ? 'bg-white/10 text-cyan-300'
               : 'text-slate-400 hover:bg-white/10'
@@ -332,7 +339,7 @@ export function CctvMonitorPanel({
 
         <button
           onClick={() => setShowLiveLogs((v) => !v)}
-          className={`inline-flex items-center gap-1 rounded-xl px-2 py-1 text-[11px] font-medium transition active:scale-95 cursor-pointer ${
+          className={`inline-flex shrink-0 items-center gap-1 rounded-xl px-1.5 xl:px-2 py-1 text-[11px] font-medium transition active:scale-95 cursor-pointer ${
             showLiveLogs
               ? 'bg-emerald-500/20 text-emerald-300'
               : 'text-slate-400 hover:bg-white/10'
@@ -346,17 +353,28 @@ export function CctvMonitorPanel({
         {!quadMode && !ghostMode && (
           <button
             onClick={handleResetCam}
-            className="inline-flex items-center rounded-xl px-1.5 py-1 text-slate-300 hover:bg-white/10 transition active:scale-95 cursor-pointer"
+            className="inline-flex shrink-0 items-center rounded-xl px-1.5 py-1 text-slate-300 hover:bg-white/10 transition active:scale-95 cursor-pointer"
             title="Reset PTZ camera angle"
           >
             <RotateCcw className="h-3.5 w-3.5" />
           </button>
         )}
+
+        <div className="mx-0.5 h-3.5 w-px shrink-0 bg-white/10" />
+
+        <button
+          onClick={() => setShowHelpModal(true)}
+          className="inline-flex shrink-0 items-center gap-1 rounded-xl px-1.5 xl:px-2 py-1 text-[11px] font-medium text-cyan-300 hover:bg-white/10 transition active:scale-95 cursor-pointer"
+          title={t.helpBtn}
+        >
+          <HelpCircle className="h-3.5 w-3.5" />
+          <span className="hidden xl:inline">{t.helpBtn}</span>
+        </button>
       </div>
 
       {/* GTA-Style Ghost Observer Walk HUD */}
       {ghostMode && (
-        <div className="pointer-events-auto absolute bottom-16 left-3 z-30 flex items-center gap-3 rounded-xl border border-cyan-500/40 bg-slate-950/88 px-3 py-2 shadow-xl backdrop-blur-md">
+        <div className="pointer-events-auto absolute bottom-14 left-2.5 z-30 flex items-center gap-2.5 rounded-2xl border border-cyan-400/35 bg-slate-950/80 px-2.5 py-2 shadow-xl backdrop-blur-xl">
           <div className="grid grid-cols-3 gap-1">
             <div />
             <button
@@ -370,7 +388,7 @@ export function CctvMonitorPanel({
               onPointerLeave={() =>
                 sceneRef.current?.setGhostVirtualInput({ forward: false })
               }
-              className="flex h-7 w-7 items-center justify-center rounded border border-cyan-500/40 bg-slate-900 text-cyan-300 hover:bg-cyan-500/20 active:bg-cyan-500 active:text-slate-950 cursor-pointer"
+              className="flex h-7 w-7 items-center justify-center rounded-lg border border-cyan-400/35 bg-slate-900/90 text-cyan-300 hover:bg-cyan-500/20 active:bg-cyan-400 active:text-slate-950 cursor-pointer"
               title="W / Up"
             >
               <ArrowUp className="h-3.5 w-3.5" />
@@ -387,7 +405,7 @@ export function CctvMonitorPanel({
               onPointerLeave={() =>
                 sceneRef.current?.setGhostVirtualInput({ left: false })
               }
-              className="flex h-7 w-7 items-center justify-center rounded border border-cyan-500/40 bg-slate-900 text-cyan-300 hover:bg-cyan-500/20 active:bg-cyan-500 active:text-slate-950 cursor-pointer"
+              className="flex h-7 w-7 items-center justify-center rounded-lg border border-cyan-400/35 bg-slate-900/90 text-cyan-300 hover:bg-cyan-500/20 active:bg-cyan-400 active:text-slate-950 cursor-pointer"
               title="A / Left"
             >
               <ArrowLeft className="h-3.5 w-3.5" />
@@ -403,7 +421,7 @@ export function CctvMonitorPanel({
               onPointerLeave={() =>
                 sceneRef.current?.setGhostVirtualInput({ backward: false })
               }
-              className="flex h-7 w-7 items-center justify-center rounded border border-cyan-500/40 bg-slate-900 text-cyan-300 hover:bg-cyan-500/20 active:bg-cyan-500 active:text-slate-950 cursor-pointer"
+              className="flex h-7 w-7 items-center justify-center rounded-lg border border-cyan-400/35 bg-slate-900/90 text-cyan-300 hover:bg-cyan-500/20 active:bg-cyan-400 active:text-slate-950 cursor-pointer"
               title="S / Down"
             >
               <ArrowDown className="h-3.5 w-3.5" />
@@ -419,20 +437,25 @@ export function CctvMonitorPanel({
               onPointerLeave={() =>
                 sceneRef.current?.setGhostVirtualInput({ right: false })
               }
-              className="flex h-7 w-7 items-center justify-center rounded border border-cyan-500/40 bg-slate-900 text-cyan-300 hover:bg-cyan-500/20 active:bg-cyan-500 active:text-slate-950 cursor-pointer"
+              className="flex h-7 w-7 items-center justify-center rounded-lg border border-cyan-400/35 bg-slate-900/90 text-cyan-300 hover:bg-cyan-500/20 active:bg-cyan-400 active:text-slate-950 cursor-pointer"
               title="D / Right"
             >
               <ArrowRight className="h-3.5 w-3.5" />
             </button>
           </div>
-          <div className="space-y-0.5 text-[11px]">
-            <div className="flex items-center gap-1.5 font-mono font-bold text-cyan-300">
+          <div className="space-y-1">
+            <div className="flex items-center gap-1.5 font-mono text-[11px] font-bold text-cyan-300">
               <Ghost className="h-3.5 w-3.5" />
               {ghostZone === 'CENTRAL CORRIDOR' ? t.ghostCorridorLabel : ghostZone}
             </div>
-            <p className="max-w-[240px] text-[10px] leading-snug text-slate-300">
-              {t.ghostControlsHint}
-            </p>
+            <button
+              type="button"
+              onClick={() => setShowHelpModal(true)}
+              className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-white/[0.06] px-2 py-0.5 text-[10px] text-slate-300 hover:text-cyan-300 cursor-pointer"
+            >
+              <HelpCircle className="h-3 w-3" />
+              WASD / Shift · {t.helpBtn}
+            </button>
           </div>
         </div>
       )}
@@ -491,7 +514,7 @@ export function CctvMonitorPanel({
       )}
 
       {/* Bottom Apple-Style Frosted Camera Dock */}
-      <div className="absolute bottom-2.5 left-2.5 right-2.5 z-30 flex items-center justify-between gap-2">
+      <div className="absolute bottom-2.5 left-2.5 right-2.5 z-30 flex items-center justify-start gap-2">
         <div className="flex max-w-full flex-nowrap items-center gap-1 overflow-x-auto rounded-2xl border border-white/10 bg-slate-950/75 p-1 shadow-2xl backdrop-blur-xl">
           {cameras.map((cam) => {
             const active = !quadMode && !ghostMode && activeCamId === cam.id;
@@ -512,12 +535,72 @@ export function CctvMonitorPanel({
             );
           })}
         </div>
-
-        <div className="hidden xl:flex items-center gap-2 rounded-xl border border-white/10 bg-slate-950/75 px-3 py-1.5 font-mono text-[11px] text-slate-400 backdrop-blur-xl">
-          <Radio className="h-3.5 w-3.5 text-emerald-400" />
-          {t.cctvHint}
-        </div>
       </div>
+
+      {/* Navigation & Controls Help Popup Modal */}
+      {showHelpModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+          onClick={() => setShowHelpModal(false)}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl border border-white/15 bg-slate-950/95 p-5 shadow-2xl backdrop-blur-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-white/10 pb-3">
+              <div className="flex items-center gap-2">
+                <HelpCircle className="h-4 w-4 text-cyan-400" />
+                <h2 className="text-sm font-bold text-white">{t.helpModalTitle}</h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowHelpModal(false)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-white/10 hover:text-white cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="mt-4 space-y-4 text-xs">
+              <div className="rounded-xl border border-white/10 bg-white/[0.04] p-3.5 space-y-2">
+                <div className="flex items-center gap-1.5 font-semibold text-cyan-300">
+                  <Camera className="h-3.5 w-3.5" />
+                  {t.helpCctvSection}
+                </div>
+                <ul className="space-y-1.5 text-[11px] text-slate-300 list-disc pl-4 leading-relaxed">
+                  <li>{t.helpDragPan}</li>
+                  <li>{t.helpScrollZoom}</li>
+                  <li>{t.helpClickAgent}</li>
+                  <li>{t.helpQuadMode}</li>
+                </ul>
+              </div>
+
+              <div className="rounded-xl border border-cyan-500/25 bg-cyan-950/20 p-3.5 space-y-2">
+                <div className="flex items-center gap-1.5 font-semibold text-cyan-300">
+                  <Ghost className="h-3.5 w-3.5" />
+                  {t.helpGhostSection}
+                </div>
+                <ul className="space-y-1.5 text-[11px] text-slate-300 list-disc pl-4 leading-relaxed">
+                  <li>{t.helpGhostWalk}</li>
+                  <li>{t.helpGhostSprint}</li>
+                  <li>{t.helpGhostLook}</li>
+                  <li>{t.helpGhostExit}</li>
+                </ul>
+              </div>
+            </div>
+
+            <div className="mt-4 flex justify-end">
+              <button
+                type="button"
+                onClick={() => setShowHelpModal(false)}
+                className="rounded-xl bg-cyan-400 px-4 py-1.5 text-xs font-bold text-slate-950 hover:bg-cyan-300 transition cursor-pointer"
+              >
+                {t.helpCloseBtn}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

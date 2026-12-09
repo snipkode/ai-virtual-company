@@ -34,6 +34,10 @@ export class GitWorkspaceManager {
     return next;
   }
 
+  public runExclusive<T>(projectDir: string, fn: () => Promise<T>): Promise<T> {
+    return this.withLock(projectDir, fn);
+  }
+
   private async runGit(
     projectDir: string,
     args: string[]

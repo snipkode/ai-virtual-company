@@ -544,85 +544,70 @@ export class CompanySimulation {
       )
       .then(async (bundle) => {
         if (this.disposed) return;
-        if (!bundle) {
-          project.generationSource = 'offline_scaffold';
-          project.codegenStatus = 'scaffold_ready';
-          this.ensureFullstackProjectFiles(project, true);
-          const fallbackRes = await this.verifier.verifyProjectDirectory(
-            this.workspace.getProjectDir(slug),
-            slug
-          );
-          if (!this.disposed) this.applyVerificationResult(project, fallbackRes);
-          return;
-        }
-
-        project.generationSource = bundle.source;
-        project.techStack = bundle.techStack;
-        project.codegenStatus = 'ai_ready';
-
-        for (const [relPath, content] of Object.entries(bundle.files)) {
-          this.workspace.writeProjectFile(
-            project,
-            relPath,
-            content,
-            'fullstack',
-            `AI (${bundle.source})`
-          );
-        }
-
-        if (bundle.techStack === 'nodejs' && !bundle.files['package.json']) {
-          this.workspace.writeProjectFile(
-            project,
-            'package.json',
-            this.workspace.generatePackageJson(slug, directive.title),
-            'architect',
-            'AI Package'
-          );
-        }
-        if (!bundle.files['Dockerfile']) {
-          this.workspace.writeProjectFile(
-            project,
-            'Dockerfile',
-            bundle.techStack === 'python'
-              ? `FROM python:3.12-alpine\nWORKDIR /app\nCOPY . .\nEXPOSE 3000\nCMD ["python", "src/server.py"]\n`
-              : this.workspace.generateProjectDockerfile(),
-            'devops',
-            'Docker Spec'
-          );
-        }
-
-        this.postMessage(
-          'fullstack',
-          'code_reviewer',
-          'engineering',
-          this.txt(
-            `AI (${bundle.source}, ${bundle.techStack.toUpperCase()}) generated custom multi-file app for "${directive.title}". Running automated verification.`,
-            `AI (${bundle.source}, ${bundle.techStack.toUpperCase()}) selesai men-generate aplikasi khusus untuk "${directive.title}". Menjalankan verifikasi otomatis.`
-          )
-        );
-        const res = await this.verifier.verifyProjectDirectory(
-          this.workspace.getProjectDir(slug),
-          slug
-        );
-        if (!res.buildPassed || !res.qaPassed) {
-          // Keep AI custom UI/frontend while ensuring runnable container backend/tests
-          if (bundle.techStack === 'nodejs') {
-            if (!bundle.files['src/domain.mjs']) {
-              this.workspace.writeProjectFile(project, 'src/domain.mjs', this.workspace.generateBackendDomainMjs(directive.title), 'backend', 'Auto-Heal Domain');
-            }
-            if (!res.buildPassed) {
-              this.workspace.writeProjectFile(project, 'src/server.mjs', this.workspace.generateBackendServerMjs(), 'backend', 'Auto-Heal Server');
-            }
-            this.workspace.writeProjectFile(project, 'tests/app.test.mjs', this.workspace.generateProductTestMjs(), 'qa', 'Auto-Heal Tests');
+        const projectDir = this.workspace.getProjectDir(slug);
+        await this.gitManager.runExclusive(projectDir, async () => {
+          if (this.disposed) return;
+          if (!bundle) {
+            project.generationSource = 'offline_scaffold';
+            project.codegenStatus = 'scaffold_ready';
+            this.ensureFullstackProjectFiles(project, true);
+            const fallbackRes = await this.verifier.verifyProjectDirectory(
+              projectDir,
+              slug
+            );
+            if (!this.disposed) this.applyVerificationResult(project, fallbackRes);
+            return;
           }
-          const healed = await this.verifier.verifyProjectDirectory(
-            this.workspace.getProjectDir(slug),
+
+          project.generationSource = bundle.source;
+          project.techStack = bundle.techStack;
+          project.codegenStatus = 'ai_ready';
+
+          for (const [relPath, content] of Object.entries(bundle.files)) {
+            this.workspace.writeProjectFile(
+              project,
+              relPath,
+              content,
+              'fullstack',
+              `AI (${bundle.source})`
+            );
+          }
+
+          // Fill any missing backend, test, CSS/JS, or Docker files cleanly before verification
+          this.ensureFullstackProjectFiles(project, false);
+
+          this.postMessage(
+            'fullstack',
+            'code_reviewer',
+            'engineering',
+            this.txt(
+              `AI (${bundle.source}, ${bundle.techStack.toUpperCase()}) generated custom multi-file app for "${directive.title}". Running automated verification.`,
+              `AI (${bundle.source}, ${bundle.techStack.toUpperCase()}) selesai men-generate aplikasi khusus untuk "${directive.title}". Menjalankan verifikasi otomatis.`
+            )
+          );
+          const res = await this.verifier.verifyProjectDirectory(
+            projectDir,
             slug
           );
-          if (!this.disposed) this.applyVerificationResult(project, healed);
-        } else if (!this.disposed) {
-          this.applyVerificationResult(project, res);
-        }
+          if (!res.buildPassed || !res.qaPassed) {
+            if (bundle.techStack === 'nodejs') {
+              if (!bundle.files['src/domain.mjs']) {
+                this.workspace.writeProjectFile(project, 'src/domain.mjs', this.workspace.generateBackendDomainMjs(directive.title), 'backend', 'Auto-Heal Domain');
+              }
+              if (!res.buildPassed) {
+                this.workspace.writeProjectFile(project, 'src/server.mjs', this.workspace.generateBackendServerMjs(), 'backend', 'Auto-Heal Server');
+              }
+              this.workspace.writeProjectFile(project, 'tests/app.test.mjs', this.workspace.generateProductTestMjs(), 'qa', 'Auto-Heal Tests');
+            }
+            const healed = await this.verifier.verifyProjectDirectory(
+              projectDir,
+              slug
+            );
+            if (!this.disposed) this.applyVerificationResult(project, healed);
+          } else if (!this.disposed) {
+            this.applyVerificationResult(project, res);
+          }
+        });
       })
       .finally(() => {
         this.pendingPromises.delete(codegenJob);
@@ -708,6 +693,12 @@ export class CompanySimulation {
         domain: 'finance',
         assigneeId: 'bi_finance',
         cost: 240,
+      },
+      {
+        title: `${this.txt('Regulatory & Privacy Compliance Audit', 'Audit Kepatuhan Regulasi & Privasi')}: ${title}`,
+        domain: 'compliance',
+        assigneeId: 'cco',
+        cost: 320,
       },
     ];
 
@@ -1391,7 +1382,7 @@ export class CompanySimulation {
     this.postMessage(
       worker.id,
       worker.reportsTo ?? 'ceo',
-      'business',
+      worker.department === 'compliance' ? 'compliance' : 'business',
       this.txt(
         `Completed "${task.title}". Deliverable published to company workspace.`,
         `Menyelesaikan "${task.title}". Hasil kerja sudah dipublikasikan ke workspace perusahaan.`
@@ -1517,7 +1508,13 @@ export class CompanySimulation {
         this.triggerAgentConversation(
           speaker.id,
           listener.id,
-          speaker.department === 'executive' ? 'executive' : speaker.department === 'engineering' ? 'engineering' : 'business',
+          speaker.department === 'executive'
+            ? 'executive'
+            : speaker.department === 'engineering'
+              ? 'engineering'
+              : speaker.department === 'compliance'
+                ? 'compliance'
+                : 'business',
           topic
         );
       }
@@ -1686,6 +1683,7 @@ export class CompanySimulation {
     if (domain === 'marketing') return 'campaign';
     if (domain === 'finance') return 'financial_report';
     if (domain === 'hr') return 'hr_eval';
+    if (domain === 'compliance') return 'compliance_audit';
     return 'code';
   }
 
@@ -1766,6 +1764,14 @@ export class CompanySimulation {
         'Product Spec'
       );
       project.stage = 'design_copy';
+    } else if (phase === 'non_eng' && task.domain === 'compliance') {
+      this.workspace.writeProjectFile(
+        project,
+        '07-compliance-audit.md',
+        `# Compliance & Legal Audit — ${project.title}\n\n- **Reviewer**: AI Chief Compliance Officer & Legal Counsel\n- **Privacy & Data Governance**: Verified minimal data collection, consent notice, and audit trail.\n- **Regulatory Status**: APPROVED for release.\n`,
+        task.assigneeId,
+        'Compliance Audit'
+      );
     } else if (phase === 'non_eng' && task.domain === 'marketing') {
       if (!this.workspace.readProjectFile(project.slug, '02-marketing-copy.json')) {
         const copyJson = JSON.stringify(
@@ -1859,10 +1865,8 @@ export class CompanySimulation {
     project: RealProjectState,
     forceScaffold = false
   ): void {
-    // Do not overwrite with generic scaffold while LLM is actively generating bespoke code
-    if (project.codegenStatus === 'generating' && !forceScaffold) {
-      return;
-    }
+    const canWriteFrontend =
+      project.codegenStatus !== 'generating' || forceScaffold;
 
     const dir = this.directives.find((d) => d.id === project.directiveId);
     const domainScaffold = this.workspace.generateDomainAppScaffold(
@@ -1873,32 +1877,34 @@ export class CompanySimulation {
 
     if (domainScaffold) {
       project.techStack = domainScaffold.techStack;
-      if (!this.workspace.readProjectFile(project.slug, 'styles.css')) {
-        this.workspace.writeProjectFile(
-          project,
-          'styles.css',
-          this.workspace.generateDesignSystemCss(),
-          'uiux',
-          'UI/UX Design'
-        );
-      }
-      if (!this.workspace.readProjectFile(project.slug, 'index.html')) {
-        this.workspace.writeProjectFile(
-          project,
-          'index.html',
-          domainScaffold.indexHtml,
-          'frontend',
-          'Domain App Build'
-        );
-      }
-      if (!this.workspace.readProjectFile(project.slug, 'app.js')) {
-        this.workspace.writeProjectFile(
-          project,
-          'app.js',
-          domainScaffold.appJs,
-          'fullstack',
-          'Domain App JS'
-        );
+      if (canWriteFrontend) {
+        if (!this.workspace.readProjectFile(project.slug, 'styles.css')) {
+          this.workspace.writeProjectFile(
+            project,
+            'styles.css',
+            this.workspace.generateDesignSystemCss(),
+            'uiux',
+            'UI/UX Design'
+          );
+        }
+        if (!this.workspace.readProjectFile(project.slug, 'index.html')) {
+          this.workspace.writeProjectFile(
+            project,
+            'index.html',
+            domainScaffold.indexHtml,
+            'frontend',
+            'Domain App Build'
+          );
+        }
+        if (!this.workspace.readProjectFile(project.slug, 'app.js')) {
+          this.workspace.writeProjectFile(
+            project,
+            'app.js',
+            domainScaffold.appJs,
+            'fullstack',
+            'Domain App JS'
+          );
+        }
       }
       if (domainScaffold.extraFiles) {
         for (const [relPath, content] of Object.entries(domainScaffold.extraFiles)) {
@@ -1982,7 +1988,7 @@ export class CompanySimulation {
         'Integration Test Suite'
       );
     }
-    if (!this.workspace.readProjectFile(project.slug, 'styles.css')) {
+    if (canWriteFrontend && !this.workspace.readProjectFile(project.slug, 'styles.css')) {
       this.workspace.writeProjectFile(
         project,
         'styles.css',
@@ -1991,7 +1997,7 @@ export class CompanySimulation {
         'UI/UX Design'
       );
     }
-    if (!this.workspace.readProjectFile(project.slug, 'index.html')) {
+    if (canWriteFrontend && !this.workspace.readProjectFile(project.slug, 'index.html')) {
       const rawCopy = this.workspace.readProjectFile(
         project.slug,
         '02-marketing-copy.json'
@@ -2031,7 +2037,7 @@ export class CompanySimulation {
         'Frontend Build'
       );
     }
-    if (!this.workspace.readProjectFile(project.slug, 'app.js')) {
+    if (canWriteFrontend && !this.workspace.readProjectFile(project.slug, 'app.js')) {
       this.workspace.writeProjectFile(
         project,
         'app.js',
@@ -2364,17 +2370,16 @@ export class CompanySimulation {
   public async verifyProjectNow(slug: string): Promise<RealProjectState | null> {
     const project = this.projects.find((p) => p.slug === slug);
     if (!project) return null;
-    this.ensureFullstackProjectFiles(project);
     const projectDir = this.workspace.getProjectDir(project.slug);
     const gitState = await this.gitManager.ensureRepoInitialized(projectDir, project.title);
     if (project.gitRepo) {
       project.gitRepo.initialized = gitState.initialized || project.gitRepo.initialized;
       project.gitRepo.latestCommitSha = gitState.commitSha ?? project.gitRepo.latestCommitSha;
     }
-    const res = await this.verifier.verifyProjectDirectory(
-      projectDir,
-      project.slug
-    );
+    const res = await this.gitManager.runExclusive(projectDir, async () => {
+      this.ensureFullstackProjectFiles(project);
+      return this.verifier.verifyProjectDirectory(projectDir, project.slug);
+    });
     this.applyVerificationResult(project, res);
     return project;
   }
@@ -2383,13 +2388,15 @@ export class CompanySimulation {
     if (this.disposed || this.inFlightVerifications.has(project.slug)) return;
     this.inFlightVerifications.add(project.slug);
 
-    const job = this.verifier
-      .verifyProjectDirectory(
-        this.workspace.getProjectDir(project.slug),
-        project.slug
-      )
+    const projectDir = this.workspace.getProjectDir(project.slug);
+    const job = this.gitManager
+      .runExclusive(projectDir, async () => {
+        if (this.disposed) return null;
+        this.ensureFullstackProjectFiles(project);
+        return this.verifier.verifyProjectDirectory(projectDir, project.slug);
+      })
       .then((res) => {
-        if (this.disposed) return;
+        if (this.disposed || !res) return;
         this.applyVerificationResult(project, res);
       })
       .finally(() => {

@@ -1,5 +1,6 @@
 import type {
   DeliverableArtifact,
+  DepartmentId,
   LanguageCode,
   RealProjectState,
   TaskDomain,
@@ -158,12 +159,26 @@ export interface UiTranslations {
   priorityLabels: Record<TaskPriority, string>;
   projectStageLabels: Record<RealProjectState['stage'], string>;
   deliverableKindLabels: Record<DeliverableArtifact['kind'], string>;
+  departmentLabels: Record<DepartmentId | 'all', string>;
+  helpBtn: string;
+  helpModalTitle: string;
+  helpCctvSection: string;
+  helpDragPan: string;
+  helpScrollZoom: string;
+  helpClickAgent: string;
+  helpQuadMode: string;
+  helpGhostSection: string;
+  helpGhostWalk: string;
+  helpGhostSprint: string;
+  helpGhostLook: string;
+  helpGhostExit: string;
+  helpCloseBtn: string;
 }
 
 export const TRANSLATIONS: Record<LanguageCode, UiTranslations> = {
   en: {
     appTitle: 'AI VIRTUAL COMPANY',
-    appSubtitle: 'Full Autopilot Operations · 22 Autonomous AI Employees',
+    appSubtitle: 'Full Autopilot Operations · 25 Autonomous AI Employees',
     cctvLive: 'CCTV LIVE',
     reconnecting: 'RECONNECTING',
     cash: 'Cash:',
@@ -330,6 +345,7 @@ export const TRANSLATIONS: Record<LanguageCode, UiTranslations> = {
       finance: 'Finance',
       hr: 'HR & People',
       support: 'Support',
+      compliance: 'Compliance & Legal',
     },
     priorityLabels: {
       critical: 'Critical',
@@ -351,14 +367,35 @@ export const TRANSLATIONS: Record<LanguageCode, UiTranslations> = {
       review: 'Code Review',
       qa_report: 'QA Report',
       security_audit: 'Security Audit',
+      compliance_audit: 'Compliance Audit',
       campaign: 'Marketing',
       financial_report: 'Financial Report',
       hr_eval: 'HR Evaluation',
     },
+    departmentLabels: {
+      all: 'All',
+      executive: 'Executive',
+      engineering: 'Engineering',
+      business: 'Business',
+      compliance: 'Compliance',
+    },
+    helpBtn: 'Help',
+    helpModalTitle: '3D Office Navigation & Controls Guide',
+    helpCctvSection: 'CCTV Camera & Inspection',
+    helpDragPan: 'Drag (Left / Right Mouse or Touch): Pan, orbit & tilt camera angle',
+    helpScrollZoom: 'Scroll Wheel / Pinch: Zoom smoothly in and out',
+    helpClickAgent: 'Click any AI Employee: Inspect 3D laptop screen, live logs & direct chat',
+    helpQuadMode: 'Quad 2x2: Monitor 4 CCTV feeds at once; click any quadrant to maximize',
+    helpGhostSection: 'Ghost Observer Mode (GTA-Style Roam)',
+    helpGhostWalk: 'W A S D / Arrow Keys (or D-Pad): Walk across all rooms & pass through partitions',
+    helpGhostSprint: 'Hold Shift: Sprint faster between departments',
+    helpGhostLook: 'Drag Mouse: Rotate third-person camera around your Ghost Avatar',
+    helpGhostExit: 'Click CAM-01..05 or Exit Ghost to return to fixed CCTV feeds',
+    helpCloseBtn: 'Got It',
   },
   id: {
     appTitle: 'PERUSAHAAN VIRTUAL AI',
-    appSubtitle: 'Operasional Autopilot Penuh · 22 Karyawan AI Otonom',
+    appSubtitle: 'Operasional Autopilot Penuh · 25 Karyawan AI Otonom',
     cctvLive: 'CCTV AKTIF',
     reconnecting: 'MENYAMBUNG...',
     cash: 'Kas:',
@@ -525,6 +562,7 @@ export const TRANSLATIONS: Record<LanguageCode, UiTranslations> = {
       finance: 'Keuangan',
       hr: 'SDM & HR',
       support: 'Dukungan',
+      compliance: 'Kepatuhan & Legal',
     },
     priorityLabels: {
       critical: 'Kritis',
@@ -546,10 +584,31 @@ export const TRANSLATIONS: Record<LanguageCode, UiTranslations> = {
       review: 'Review Kode',
       qa_report: 'Laporan QA',
       security_audit: 'Audit Keamanan',
+      compliance_audit: 'Audit Kepatuhan',
       campaign: 'Pemasaran',
       financial_report: 'Laporan Keuangan',
       hr_eval: 'Evaluasi SDM',
     },
+    departmentLabels: {
+      all: 'Semua',
+      executive: 'Eksekutif',
+      engineering: 'Engineering',
+      business: 'Bisnis',
+      compliance: 'Kepatuhan',
+    },
+    helpBtn: 'Bantuan',
+    helpModalTitle: 'Panduan Navigasi & Kontrol Kantor 3D',
+    helpCctvSection: 'Kamera CCTV & Inspeksi Karyawan',
+    helpDragPan: 'Seret (Klik-Tahan / Geser Layar): Geser, putar & miringkan sudut kamera',
+    helpScrollZoom: 'Gulir Mouse / Cubit Layar: Perbesar (Zoom In) dan perkecil (Zoom Out)',
+    helpClickAgent: 'Klik Karyawan AI mana saja: Lihat layar laptop 3D, log live & chat langsung',
+    helpQuadMode: 'Quad 2x2: Pantau 4 kamera CCTV sekaligus; klik kuadran untuk perbesar',
+    helpGhostSection: 'Mode Hantu Dewan Pengawas (Gaya GTA)',
+    helpGhostWalk: 'W A S D / Tombol Panah (atau D-Pad): Berjalan ke seluruh ruangan menembus sekat',
+    helpGhostSprint: 'Tahan Shift: Lari lebih cepat antar departemen',
+    helpGhostLook: 'Seret Mouse: Putar kamera third-person mengelilingi avatar Hantu Anda',
+    helpGhostExit: 'Klik CAM-01..05 atau Keluar Hantu untuk kembali ke kamera CCTV',
+    helpCloseBtn: 'Tutup',
   },
 };
 
@@ -562,6 +621,7 @@ const TASK_TITLE_PREFIX_PAIRS: Array<[string, string]> = [
   ['Interactive Dashboard & Client UI:', 'Antarmuka Web & UI Interaktif:'],
   ['Go-To-Market & SEO Campaign:', 'Kampanye Pemasaran & SEO:'],
   ['ROI & Unit Economics Forecast:', 'Proyeksi ROI & Keuangan:'],
+  ['Regulatory & Privacy Compliance Audit:', 'Audit Kepatuhan Regulasi & Privasi:'],
 ];
 
 export function localizeTaskTitle(title: string, language: LanguageCode): string {

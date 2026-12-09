@@ -5,6 +5,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { createVirtualCompanyServer } from '../src/app.js';
+import { RealProjectWorkspace } from '../src/projectBuilder.js';
+import { ProjectSandboxVerifier } from '../src/projectVerifier.js';
 
 test('Board Directive Software Factory builds multi-file app, runs real node --test, saves CRM leads to SQLite, and exports ZIP', async () => {
   const tmpWorkspace = mkdtempSync(join(tmpdir(), 'avc-proj-'));
@@ -236,6 +238,70 @@ test('Board Directive Software Factory builds multi-file app, runs real node --t
     assert.match(chatHtml, /PYTHON CHATBOT MVP/);
   } finally {
     await srv.close();
+    rmSync(tmpWorkspace, { recursive: true, force: true });
+  }
+});
+
+test('All 7 production-ready offline scaffolds build, pass tests, and pass security scan', async () => {
+  const tmpWorkspace = mkdtempSync(join(tmpdir(), 'avc-7scaffolds-'));
+  const workspace = new RealProjectWorkspace(tmpWorkspace);
+  const verifier = new ProjectSandboxVerifier();
+
+  const cases = [
+    { slug: 'demo-lawyer', title: 'Landing Page Personal Branding Lawyer', desc: 'Konsultasi hukum dan advokat korporasi', badge: /ADVOKAT &amp; KONSULTAN HUKUM/ },
+    { slug: 'demo-berita', title: 'Luncurkan Portal Berita Nasional', desc: 'Portal berita dan redaksi digital', badge: /PORTAL BERITA REALTIME/ },
+    { slug: 'demo-billing', title: 'Portal Billing Enterprise v2', desc: 'Sistem faktur invoice dan pembayaran SaaS', badge: /ENTERPRISE BILLING/ },
+    { slug: 'demo-fraud', title: 'Real-Time Fraud Guard Monitor', desc: 'Keamanan transaksi dan audit kepatuhan', badge: /FRAUD GUARD &amp; COMPLIANCE/ },
+    { slug: 'demo-chatbot', title: 'Asisten Chatbot MVP', desc: 'Bot tanya jawab pelanggan otomatis', badge: /PYTHON CHATBOT MVP/ },
+    { slug: 'demo-pos', title: 'Aplikasi POS Kasir Cafe', desc: 'Kasir toko kopi dan cetak struk', badge: /POS KASIR INTERAKTIF/ },
+    { slug: 'demo-kanban', title: 'Klinik Booking & Kanban Portal', desc: 'Manajemen antrean dan tugas tim', badge: /INTERACTIVE WORKSPACE/ },
+  ];
+
+  try {
+    for (const c of cases) {
+      const scaffold = workspace.generateDomainAppScaffold(c.slug, c.title, c.desc);
+      assert.ok(scaffold, `Expected scaffold for ${c.slug}`);
+      assert.match(scaffold.indexHtml, c.badge);
+
+      const project = {
+        id: c.slug,
+        directiveId: 'dir-test',
+        slug: c.slug,
+        title: c.title,
+        template: 'fullstack_app' as const,
+        techStack: scaffold.techStack,
+        stage: 'building' as const,
+        previewUrl: `/preview/${c.slug}/index.html`,
+        files: [],
+        leadsCaptured: 0,
+        buildPassed: false,
+        qaPassed: false,
+        securityPassed: false,
+        testSummary: null,
+        deployedAt: null,
+      };
+
+      workspace.writeProjectFile(project, 'styles.css', workspace.generateDesignSystemCss(), 'uiux', 'CSS');
+      workspace.writeProjectFile(project, 'index.html', scaffold.indexHtml, 'frontend', 'HTML');
+      workspace.writeProjectFile(project, 'app.js', scaffold.appJs, 'fullstack', 'JS');
+
+      if (scaffold.extraFiles) {
+        for (const [rel, content] of Object.entries(scaffold.extraFiles)) {
+          workspace.writeProjectFile(project, rel, content, 'backend', 'Extra');
+        }
+      } else {
+        workspace.writeProjectFile(project, 'package.json', workspace.generatePackageJson(c.slug, c.title), 'architect', 'Pkg');
+        workspace.writeProjectFile(project, 'src/domain.mjs', workspace.generateBackendDomainMjs(c.title), 'backend', 'Domain');
+        workspace.writeProjectFile(project, 'src/server.mjs', workspace.generateBackendServerMjs(), 'backend', 'Server');
+        workspace.writeProjectFile(project, 'tests/app.test.mjs', workspace.generateProductTestMjs(), 'qa', 'Test');
+      }
+
+      const res = await verifier.verifyProjectDirectory(workspace.getProjectDir(c.slug), c.slug);
+      assert.equal(res.buildPassed, true, `${c.slug} buildPassed failed`);
+      assert.equal(res.qaPassed, true, `${c.slug} qaPassed failed: ${res.testSummary}`);
+      assert.equal(res.securityPassed, true, `${c.slug} securityPassed failed`);
+    }
+  } finally {
     rmSync(tmpWorkspace, { recursive: true, force: true });
   }
 });
