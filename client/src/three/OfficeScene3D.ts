@@ -32,6 +32,10 @@ function shortestAngleDiff(from: number, to: number): number {
   return diff;
 }
 
+function dampFactor(lambda: number, dt: number): number {
+  return 1 - Math.exp(-lambda * dt);
+}
+
 export class OfficeScene3D {
   private readonly container: HTMLElement;
   private readonly scene = new THREE.Scene();
@@ -62,8 +66,21 @@ export class OfficeScene3D {
   private ghostCameraMode: GhostCameraMode = 'chase';
   private fpYaw = Math.PI;
   private fpPitch = -0.05;
+  private targetFpYaw = Math.PI;
+  private targetFpPitch = -0.05;
   private empFpYawOffset = 0;
   private empFpPitch = -0.04;
+  private targetEmpFpYawOffset = 0;
+  private targetEmpFpPitch = -0.04;
+  private empSmoothedYaw = 0;
+  private empSmoothedEyeY = 1.54;
+  private ghostVelX = 0;
+  private ghostVelZ = 0;
+  private camGlide: {
+    pos: THREE.Vector3;
+    target: THREE.Vector3;
+    fov: number;
+  } | null = null;
   private isPointerLooking = false;
   private pointerDownPos = { x: 0, y: 0 };
   private lastPointerPos = { x: 0, y: 0 };
@@ -170,7 +187,10 @@ export class OfficeScene3D {
 
     this.controls = new OrbitControls(this.primaryCamera, this.renderer.domElement);
     this.controls.enableDamping = true;
-    this.controls.dampingFactor = 0.08;
+    this.controls.dampingFactor = 0.055;
+    this.controls.rotateSpeed = 0.72;
+    this.controls.zoomSpeed = 0.85;
+    this.controls.panSpeed = 0.75;
     this.controls.maxPolarAngle = Math.PI * 0.46;
     this.controls.minDistance = 4;
     this.controls.maxDistance = 46;
@@ -324,6 +344,7 @@ export class OfficeScene3D {
 
   private handleOrbitStart = (): void => {
     this.isUserOrbiting = true;
+    this.camGlide = null;
   };
 
   private handleOrbitEnd = (): void => {
@@ -348,24 +369,27 @@ export class OfficeScene3D {
 
     if (mode === 'first_person') {
       this.controls.enabled = false;
+      this.camGlide = null;
       this.fpYaw = this.ghostRig.root.rotation.y;
-      this.fpPitch = -0.04;
+      this.targetFpYaw = this.fpYaw;
+      this.fpPitch = -0.03;
+      this.targetFpPitch = -0.03;
       this.ghostRig.bodyGroup.visible = false;
       this.ghostRig.orbitRing.visible = false;
-      this.primaryCamera.fov = 72;
+      this.primaryCamera.fov = 62;
       this.primaryCamera.updateProjectionMatrix();
     } else {
       this.controls.enabled = true;
-      this.primaryCamera.fov = 60;
-      this.primaryCamera.updateProjectionMatrix();
-      this.controls.minDistance = 2.0;
+      this.controls.minDistance = 2.2;
       this.controls.maxDistance = 10;
       this.controls.maxPolarAngle = Math.PI * 0.48;
-      this.controls.target.set(gp.x, 1.28, gp.z);
-      const behindX = Math.sin(this.ghostRig.root.rotation.y) * 4.2;
-      const behindZ = Math.cos(this.ghostRig.root.rotation.y) * 4.2;
-      this.primaryCamera.position.set(gp.x - behindX, 2.75, gp.z - behindZ);
-      this.controls.update();
+      const behindX = Math.sin(this.ghostRig.root.rotation.y) * 4.4;
+      const behindZ = Math.cos(this.ghostRig.root.rotation.y) * 4.4;
+      this.camGlide = {
+        pos: new THREE.Vector3(gp.x - behindX, 2.7, gp.z - behindZ),
+        target: new THREE.Vector3(gp.x, 1.28, gp.z),
+        fov: 54,
+      };
     }
   }
 
@@ -487,15 +511,15 @@ export class OfficeScene3D {
     const deskX = rig.deskPos.x + fwdX * 0.8;
     const deskZ = rig.deskPos.z + fwdZ * 0.8;
 
-    this.primaryCamera.fov = 36;
-    this.primaryCamera.position.set(
-      deskX - fwdX * 1.15 + rightX * 0.56,
-      1.64,
-      deskZ - fwdZ * 1.15 + rightZ * 0.56
-    );
-    this.controls.target.set(deskX, 0.96, deskZ);
-    this.primaryCamera.updateProjectionMatrix();
-    this.controls.update();
+    this.camGlide = {
+      pos: new THREE.Vector3(
+        deskX - fwdX * 1.15 + rightX * 0.56,
+        1.64,
+        deskZ - fwdZ * 1.15 + rightZ * 0.56
+      ),
+      target: new THREE.Vector3(deskX, 0.96, deskZ),
+      fov: 36,
+    };
   }
 
   public setCameraPreset(preset: CctvCameraPreset): void {
@@ -511,15 +535,11 @@ export class OfficeScene3D {
     this.controls.minDistance = 4;
     this.controls.maxDistance = 46;
     this.controls.maxPolarAngle = Math.PI * 0.46;
-    this.primaryCamera.fov = preset.fov;
-    this.primaryCamera.position.set(
-      preset.position.x,
-      preset.position.y,
-      preset.position.z
-    );
-    this.controls.target.set(preset.lookAt.x, preset.lookAt.y, preset.lookAt.z);
-    this.primaryCamera.updateProjectionMatrix();
-    this.controls.update();
+    this.camGlide = {
+      pos: new THREE.Vector3(preset.position.x, preset.position.y, preset.position.z),
+      target: new THREE.Vector3(preset.lookAt.x, preset.lookAt.y, preset.lookAt.z),
+      fov: preset.fov,
+    };
   }
 
   public setQuadMode(enabled: boolean): void {
@@ -577,31 +597,41 @@ export class OfficeScene3D {
 
     if (mode === 'first_person') {
       this.controls.enabled = false;
+      this.camGlide = null;
       this.empFpYawOffset = 0;
-      this.empFpPitch = -0.06;
+      this.targetEmpFpYawOffset = 0;
+      this.empFpPitch = -0.05;
+      this.targetEmpFpPitch = -0.05;
+      this.empSmoothedYaw = sel.root.rotation.y;
+      const isSeated =
+        sel.activity === 'working' ||
+        sel.activity === 'reviewing' ||
+        sel.activity === 'meeting';
+      this.empSmoothedEyeY = isSeated ? 1.24 : 1.54;
       sel.bodyGroup.visible = false;
       sel.labelSprite.visible = false;
-      this.primaryCamera.fov = 72;
+      this.primaryCamera.fov = 62;
       this.primaryCamera.updateProjectionMatrix();
     } else if (mode === 'chase') {
       this.controls.enabled = true;
-      this.controls.minDistance = 1.6;
+      this.controls.minDistance = 1.8;
       this.controls.maxDistance = 10;
       this.controls.maxPolarAngle = Math.PI * 0.48;
-      this.primaryCamera.fov = 56;
-      this.primaryCamera.updateProjectionMatrix();
 
       const yaw = sel.root.rotation.y;
       const pos = sel.root.position;
-      this.controls.target.set(pos.x, 1.22, pos.z);
-      this.primaryCamera.position.set(
-        pos.x - Math.sin(yaw) * 2.8,
-        2.15,
-        pos.z - Math.cos(yaw) * 2.8
-      );
-      this.controls.update();
+      this.camGlide = {
+        pos: new THREE.Vector3(
+          pos.x - Math.sin(yaw) * 3.1,
+          2.25,
+          pos.z - Math.cos(yaw) * 3.1
+        ),
+        target: new THREE.Vector3(pos.x, 1.22, pos.z),
+        fov: 54,
+      };
     } else {
       // 'ptz'
+      this.camGlide = null;
       this.controls.enabled = true;
       this.controls.minDistance = 4;
       this.controls.maxDistance = 46;
@@ -656,14 +686,20 @@ export class OfficeScene3D {
     this.lastPointerPos = { x: event.clientX, y: event.clientY };
 
     if (this.ghostMode && this.ghostCameraMode === 'first_person') {
-      this.fpYaw -= dx * 0.0045;
-      this.fpPitch = Math.max(-0.68, Math.min(0.68, this.fpPitch - dy * 0.0036));
-    } else if (!this.ghostMode && this.followMode === 'first_person') {
-      this.empFpYawOffset = Math.max(
-        -1.35,
-        Math.min(1.35, this.empFpYawOffset - dx * 0.0045)
+      this.targetFpYaw -= dx * 0.0032;
+      this.targetFpPitch = Math.max(
+        -0.58,
+        Math.min(0.58, this.targetFpPitch - dy * 0.0026)
       );
-      this.empFpPitch = Math.max(-0.65, Math.min(0.55, this.empFpPitch - dy * 0.0036));
+    } else if (!this.ghostMode && this.followMode === 'first_person') {
+      this.targetEmpFpYawOffset = Math.max(
+        -1.25,
+        Math.min(1.25, this.targetEmpFpYawOffset - dx * 0.0032)
+      );
+      this.targetEmpFpPitch = Math.max(
+        -0.55,
+        Math.min(0.48, this.targetEmpFpPitch - dy * 0.0026)
+      );
     }
   };
 
@@ -873,9 +909,15 @@ export class OfficeScene3D {
         this.ghostVirtualInput.sprint;
 
       const gr = this.ghostRig;
-      const isMoving = fwd !== 0 || strafe !== 0;
+      const isInputMoving = fwd !== 0 || strafe !== 0;
+      if (isInputMoving) {
+        this.camGlide = null;
+      }
 
-      if (isMoving) {
+      // Smooth velocity inertia so start/stop walking never jerks the camera
+      let targetVx = 0;
+      let targetVz = 0;
+      if (isInputMoving) {
         const camDir = new THREE.Vector3();
         if (this.ghostCameraMode === 'first_person') {
           camDir.set(Math.sin(this.fpYaw), 0, Math.cos(this.fpYaw));
@@ -892,45 +934,59 @@ export class OfficeScene3D {
           .addScaledVector(camRight, strafe)
           .normalize();
 
-        const speed = sprinting ? 6.4 : 3.6;
+        const speed = sprinting ? 5.6 : 3.2;
+        targetVx = moveVec.x * speed;
+        targetVz = moveVec.z * speed;
+
+        gr.targetRotY =
+          this.ghostCameraMode === 'first_person'
+            ? this.targetFpYaw
+            : Math.atan2(moveVec.x, moveVec.z);
+      } else if (this.ghostCameraMode === 'first_person') {
+        gr.targetRotY = this.targetFpYaw;
+      }
+
+      const velDamp = dampFactor(9.5, dt);
+      this.ghostVelX += (targetVx - this.ghostVelX) * velDamp;
+      this.ghostVelZ += (targetVz - this.ghostVelZ) * velDamp;
+      const actualSpeed = Math.hypot(this.ghostVelX, this.ghostVelZ);
+      const isActuallyMoving = actualSpeed > 0.08;
+
+      if (isActuallyMoving) {
         const prevX = gr.root.position.x;
         const prevZ = gr.root.position.z;
         const nextX = Math.max(
           OFFICE_BOUNDS.minX + 0.7,
-          Math.min(OFFICE_BOUNDS.maxX - 0.7, prevX + moveVec.x * speed * dt)
+          Math.min(OFFICE_BOUNDS.maxX - 0.7, prevX + this.ghostVelX * dt)
         );
         const nextZ = Math.max(
           OFFICE_BOUNDS.minZ + 0.7,
-          Math.min(OFFICE_BOUNDS.maxZ - 0.7, prevZ + moveVec.z * speed * dt)
+          Math.min(OFFICE_BOUNDS.maxZ - 0.7, prevZ + this.ghostVelZ * dt)
         );
 
         const dx = nextX - prevX;
         const dz = nextZ - prevZ;
         gr.root.position.set(nextX, 0, nextZ);
 
-        if (this.ghostCameraMode !== 'first_person') {
+        if (this.ghostCameraMode !== 'first_person' && !this.camGlide) {
           this.primaryCamera.position.x += dx;
           this.primaryCamera.position.z += dz;
           this.controls.target.x += dx;
           this.controls.target.z += dz;
         }
 
-        gr.targetRotY =
-          this.ghostCameraMode === 'first_person'
-            ? this.fpYaw
-            : Math.atan2(moveVec.x, moveVec.z);
-        gr.walkPhase += dt * (sprinting ? 13 : 9);
+        gr.walkPhase += dt * Math.max(4, actualSpeed * 2.2);
 
-        const swing = Math.sin(gr.walkPhase) * 0.56;
+        const swing = Math.sin(gr.walkPhase) * 0.52;
         gr.leftLeg.rotation.x = swing;
         gr.rightLeg.rotation.x = -swing;
-        gr.leftKnee.rotation.x = Math.max(0, -Math.cos(gr.walkPhase) * 0.52);
-        gr.rightKnee.rotation.x = Math.max(0, Math.cos(gr.walkPhase) * 0.52);
-        gr.leftArm.rotation.x = -swing * 0.65;
-        gr.rightArm.rotation.x = swing * 0.65;
+        gr.leftKnee.rotation.x = Math.max(0, -Math.cos(gr.walkPhase) * 0.48);
+        gr.rightKnee.rotation.x = Math.max(0, Math.cos(gr.walkPhase) * 0.48);
+        gr.leftArm.rotation.x = -swing * 0.6;
+        gr.rightArm.rotation.x = swing * 0.6;
         gr.leftElbow.rotation.x = -0.3;
         gr.rightElbow.rotation.x = -0.3;
-        gr.bodyGroup.position.y = 0.06 + Math.abs(Math.cos(gr.walkPhase)) * 0.04;
+        gr.bodyGroup.position.y = 0.06 + Math.abs(Math.cos(gr.walkPhase)) * 0.035;
 
         const zone = this.detectGhostZone(nextX, nextZ);
         if (zone !== this.lastGhostZone) {
@@ -938,52 +994,64 @@ export class OfficeScene3D {
           this.onGhostZoneChangeCallback?.(zone);
         }
       } else {
-        if (this.ghostCameraMode === 'first_person') {
-          gr.targetRotY = this.fpYaw;
-        }
-        gr.leftLeg.rotation.x *= 0.85;
-        gr.rightLeg.rotation.x *= 0.85;
-        gr.leftKnee.rotation.x *= 0.85;
-        gr.rightKnee.rotation.x *= 0.85;
-        gr.leftArm.rotation.x *= 0.85;
-        gr.rightArm.rotation.x *= 0.85;
-        gr.bodyGroup.position.y = 0.07 + Math.sin(now * 0.0032) * 0.03;
+        gr.leftLeg.rotation.x *= 0.86;
+        gr.rightLeg.rotation.x *= 0.86;
+        gr.leftKnee.rotation.x *= 0.86;
+        gr.rightKnee.rotation.x *= 0.86;
+        gr.leftArm.rotation.x *= 0.86;
+        gr.rightArm.rotation.x *= 0.86;
+        gr.bodyGroup.position.y = 0.07 + Math.sin(now * 0.0028) * 0.025;
       }
 
       if (this.ghostCameraMode === 'first_person') {
+        // Silky damped mouse-look & rock-steady horizon (zero head-bob to prevent dizziness)
+        const lookDamp = dampFactor(14, dt);
+        this.fpYaw += shortestAngleDiff(this.fpYaw, this.targetFpYaw) * lookDamp;
+        this.fpPitch += (this.targetFpPitch - this.fpPitch) * lookDamp;
+
         gr.root.rotation.y = this.fpYaw;
-        const bob = isMoving
-          ? Math.sin(gr.walkPhase * 2) * 0.026
-          : Math.sin(now * 0.003) * 0.008;
-        const eyeY = 1.54 + bob;
+        const eyeY = 1.54;
         const cosPitch = Math.cos(this.fpPitch);
         const gx = gr.root.position.x;
         const gz = gr.root.position.z;
-        this.primaryCamera.position.set(gx, eyeY, gz);
+        const desiredEye = new THREE.Vector3(gx, eyeY, gz);
+        this.primaryCamera.position.lerp(desiredEye, dampFactor(18, dt));
         this.primaryCamera.lookAt(
-          gx + Math.sin(this.fpYaw) * cosPitch * 6,
-          eyeY + Math.sin(this.fpPitch) * 6,
-          gz + Math.cos(this.fpYaw) * cosPitch * 6
+          this.primaryCamera.position.x + Math.sin(this.fpYaw) * cosPitch * 6,
+          this.primaryCamera.position.y + Math.sin(this.fpPitch) * 6,
+          this.primaryCamera.position.z + Math.cos(this.fpYaw) * cosPitch * 6
         );
       } else {
         const gDiff = shortestAngleDiff(gr.root.rotation.y, gr.targetRotY);
-        gr.root.rotation.y += gDiff * Math.min(1, dt * 12);
+        gr.root.rotation.y += gDiff * dampFactor(10, dt);
 
         if (
           this.ghostCameraMode === 'chase' &&
-          (fwd > 0 || strafe !== 0) &&
-          !this.isUserOrbiting
+          !this.camGlide &&
+          !this.isUserOrbiting &&
+          isInputMoving &&
+          (fwd > 0 || strafe !== 0)
         ) {
+          // Gentle, stabilized behind-shoulder chase follow
+          const targetCenter = new THREE.Vector3(
+            gr.root.position.x,
+            1.28,
+            gr.root.position.z
+          );
+          this.controls.target.lerp(targetCenter, dampFactor(7.5, dt));
+
           const offsetX = this.primaryCamera.position.x - this.controls.target.x;
           const offsetZ = this.primaryCamera.position.z - this.controls.target.z;
-          const horizDist = Math.max(1.8, Math.hypot(offsetX, offsetZ));
+          const horizDist = Math.max(2.0, Math.hypot(offsetX, offsetZ));
           const curAngle = Math.atan2(offsetX, offsetZ);
           const behindAngle = Math.atan2(
             -Math.sin(gr.root.rotation.y),
             -Math.cos(gr.root.rotation.y)
           );
+          const chaseRate = fwd > 0 ? 2.1 : 1.35;
           const nextAngle =
-            curAngle + shortestAngleDiff(curAngle, behindAngle) * Math.min(1, dt * 3.2);
+            curAngle +
+            shortestAngleDiff(curAngle, behindAngle) * dampFactor(chaseRate, dt);
           this.primaryCamera.position.x =
             this.controls.target.x + Math.sin(nextAngle) * horizDist;
           this.primaryCamera.position.z =
@@ -991,7 +1059,7 @@ export class OfficeScene3D {
         }
       }
 
-      gr.haloRing.scale.setScalar(1 + Math.sin(now * 0.005) * 0.08);
+      gr.haloRing.scale.setScalar(1 + Math.sin(now * 0.004) * 0.06);
       gr.orbitRing.rotation.z = now * 0.0012;
     }
 
@@ -1001,7 +1069,7 @@ export class OfficeScene3D {
       if (sel) {
         this.selectionRing.position.x = sel.root.position.x;
         this.selectionRing.position.z = sel.root.position.z;
-        this.selectionRing.scale.setScalar(1 + Math.sin(now * 0.006) * 0.08);
+        this.selectionRing.scale.setScalar(1 + Math.sin(now * 0.005) * 0.06);
 
         if (this.followMode !== 'off' && !this.quadMode && !this.ghostMode) {
           if (this.followMode === 'first_person') {
@@ -1009,42 +1077,51 @@ export class OfficeScene3D {
               sel.activity === 'working' ||
               sel.activity === 'reviewing' ||
               sel.activity === 'meeting';
-            const baseEyeY = isSeated ? 1.24 : 1.54;
-            const bob =
-              sel.activity === 'walking' ? Math.sin(sel.walkPhase * 2) * 0.025 : 0;
-            const eyeY = baseEyeY + bob;
+            const targetEyeY = isSeated ? 1.24 : 1.54;
+            this.empSmoothedEyeY +=
+              (targetEyeY - this.empSmoothedEyeY) * dampFactor(4.5, dt);
 
             if (sel.activity === 'walking' && !this.isPointerLooking) {
-              this.empFpYawOffset += (0 - this.empFpYawOffset) * Math.min(1, dt * 3);
+              this.targetEmpFpYawOffset +=
+                (0 - this.targetEmpFpYawOffset) * dampFactor(2.4, dt);
             }
 
-            const gazeYaw =
-              sel.root.rotation.y +
-              sel.headGroup.rotation.y * 0.35 +
-              this.empFpYawOffset;
-            const cosPitch = Math.cos(this.empFpPitch);
-            const eyeX = sel.root.position.x + Math.sin(sel.root.rotation.y) * 0.08;
-            const eyeZ = sel.root.position.z + Math.cos(sel.root.rotation.y) * 0.08;
+            const lookDamp = dampFactor(12, dt);
+            this.empFpYawOffset +=
+              (this.targetEmpFpYawOffset - this.empFpYawOffset) * lookDamp;
+            this.empFpPitch += (this.targetEmpFpPitch - this.empFpPitch) * lookDamp;
 
-            this.primaryCamera.position.set(eyeX, eyeY, eyeZ);
-            this.primaryCamera.lookAt(
-              eyeX + Math.sin(gazeYaw) * cosPitch * 6,
-              eyeY + Math.sin(this.empFpPitch) * 6,
-              eyeZ + Math.cos(gazeYaw) * cosPitch * 6
+            // Smoothly follow body heading only (ignore idle head bob/sway to prevent dizziness)
+            this.empSmoothedYaw +=
+              shortestAngleDiff(this.empSmoothedYaw, sel.root.rotation.y) *
+              dampFactor(4.0, dt);
+            const gazeYaw = this.empSmoothedYaw + this.empFpYawOffset;
+            const cosPitch = Math.cos(this.empFpPitch);
+            const desiredEye = new THREE.Vector3(
+              sel.root.position.x + Math.sin(this.empSmoothedYaw) * 0.08,
+              this.empSmoothedEyeY,
+              sel.root.position.z + Math.cos(this.empSmoothedYaw) * 0.08
             );
-          } else if (this.followMode === 'chase') {
+
+            this.primaryCamera.position.lerp(desiredEye, dampFactor(10, dt));
+            this.primaryCamera.lookAt(
+              this.primaryCamera.position.x + Math.sin(gazeYaw) * cosPitch * 6,
+              this.primaryCamera.position.y + Math.sin(this.empFpPitch) * 6,
+              this.primaryCamera.position.z + Math.cos(gazeYaw) * cosPitch * 6
+            );
+          } else if (this.followMode === 'chase' && !this.camGlide) {
             const desiredTarget = new THREE.Vector3(
               sel.root.position.x,
               1.2,
               sel.root.position.z
             );
-            this.controls.target.lerp(desiredTarget, Math.min(1, dt * 8));
+            this.controls.target.lerp(desiredTarget, dampFactor(6.5, dt));
 
             if (!this.isUserOrbiting) {
               const offsetX = this.primaryCamera.position.x - this.controls.target.x;
               const offsetZ = this.primaryCamera.position.z - this.controls.target.z;
               const horizDist = Math.max(
-                1.8,
+                2.2,
                 Math.min(5.5, Math.hypot(offsetX, offsetZ))
               );
               const curAngle = Math.atan2(offsetX, offsetZ);
@@ -1054,24 +1131,45 @@ export class OfficeScene3D {
               );
               const nextAngle =
                 curAngle +
-                shortestAngleDiff(curAngle, behindAngle) * Math.min(1, dt * 3.8);
+                shortestAngleDiff(curAngle, behindAngle) * dampFactor(2.4, dt);
               this.primaryCamera.position.x =
                 this.controls.target.x + Math.sin(nextAngle) * horizDist;
               this.primaryCamera.position.z =
                 this.controls.target.z + Math.cos(nextAngle) * horizDist;
               this.primaryCamera.position.y +=
-                (2.15 - this.primaryCamera.position.y) * Math.min(1, dt * 3);
+                (2.25 - this.primaryCamera.position.y) * dampFactor(3.5, dt);
             }
-          } else {
-            // 'ptz'
+          } else if (this.followMode === 'ptz') {
             const desiredTarget = new THREE.Vector3(
               sel.root.position.x,
               1.1,
               sel.root.position.z
             );
-            this.controls.target.lerp(desiredTarget, Math.min(1, dt * 5));
+            this.controls.target.lerp(desiredTarget, dampFactor(4.5, dt));
           }
         }
+      }
+    }
+
+    // Smooth camera glide transitions between CCTV presets / modes
+    if (this.camGlide && !this.quadMode && this.controls.enabled) {
+      const glideAlpha = dampFactor(7.2, dt);
+      this.primaryCamera.position.lerp(this.camGlide.pos, glideAlpha);
+      this.controls.target.lerp(this.camGlide.target, glideAlpha);
+      if (Math.abs(this.primaryCamera.fov - this.camGlide.fov) > 0.05) {
+        this.primaryCamera.fov +=
+          (this.camGlide.fov - this.primaryCamera.fov) * glideAlpha;
+        this.primaryCamera.updateProjectionMatrix();
+      }
+      if (
+        this.primaryCamera.position.distanceTo(this.camGlide.pos) < 0.04 &&
+        this.controls.target.distanceTo(this.camGlide.target) < 0.04
+      ) {
+        this.primaryCamera.position.copy(this.camGlide.pos);
+        this.controls.target.copy(this.camGlide.target);
+        this.primaryCamera.fov = this.camGlide.fov;
+        this.primaryCamera.updateProjectionMatrix();
+        this.camGlide = null;
       }
     }
 
