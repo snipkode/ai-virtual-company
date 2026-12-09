@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { createVirtualCompanyServer } from '../src/app.js';
 
-test('new directive: Brain Planner plan auto-executes via Agent Code (no autonomous simulation)', async () => {
+test('new directive: Agent Code build auto-executes directly (no planner, no autonomous simulation)', async () => {
   const root = mkdtempSync(join(tmpdir(), 'avc-directive-agent-'));
   const fake = join(root, 'fake-agent');
   writeFileSync(fake, '#!/bin/sh\necho "fake-executed $*"\nprintf \'pong\' > hello.txt\nexit 0\n');
@@ -14,7 +14,6 @@ test('new directive: Brain Planner plan auto-executes via Agent Code (no autonom
 
   const srv = createVirtualCompanyServer({
     dbPath: ':memory:',
-    requireHumanBoardApproval: false,
     llmMode: 'offline_autopilot',
     workspaceDir: join(root, 'ws'),
     agentBinary: fake,
@@ -47,14 +46,13 @@ test('new directive: Brain Planner plan auto-executes via Agent Code (no autonom
       project: { slug: string; codegenStatus?: string } | null;
       analysis: string | null;
       analysisSource: string | null;
-      agentTask: { id: string; slug: string | null; status: string } | null;
+      agentTask: { id: string; slug: string | null; status: string; agent?: string } | null;
       agentTaskError: string | null;
     };
 
     assert.equal(body.agentTaskError, null);
-    assert.ok(body.analysis?.includes('Build Health Endpoint'), 'planner analysis returned');
-    assert.ok(body.analysis?.includes('fake-executed'), 'analysis came from the plan agent run');
-    assert.equal(body.analysisSource, 'agent-plan');
+    assert.equal((body as { analysis?: unknown }).analysis, undefined);
+    assert.equal(body.agentTask?.agent, 'build');
     assert.ok(body.project?.slug);
     assert.notEqual(body.project?.codegenStatus, 'halted');
     assert.ok(body.agentTask, 'agent task auto-created');
@@ -71,14 +69,14 @@ test('new directive: Brain Planner plan auto-executes via Agent Code (no autonom
     }
     assert.equal(status, 'done');
 
-    // Execution task carries the Brain Planner analysis for its card.
+    // Execution task is a direct build with no planner analysis attached.
     const detailRes = await fetch(`${baseUrl}/api/agent/tasks/${taskId}`);
     const detail = (await detailRes.json()) as {
       task: { planAnalysis?: string; agent?: string };
       techStack?: string | null;
       git?: { branch: string | null; clean: boolean | null; changedFiles: string[] };
     };
-    assert.ok(detail.task.planAnalysis?.includes('fake-executed'), 'planAnalysis stored on task');
+    assert.equal(detail.task.planAnalysis, undefined);
     assert.equal(detail.task.agent, 'build');
     assert.equal(detail.techStack, 'nodejs');
     assert.ok(
@@ -92,8 +90,8 @@ test('new directive: Brain Planner plan auto-executes via Agent Code (no autonom
       tasks: Array<{ agent?: string; status: string }>;
     };
     assert.ok(
-      tasksData.tasks.some((t) => t.agent === 'plan' && t.status === 'done'),
-      'plan stage task completed before build'
+      !tasksData.tasks.some((t) => t.agent === 'plan'),
+      'no planner stage — build runs directly'
     );
 
     // Analysis was published to the comms feed.
@@ -101,8 +99,8 @@ test('new directive: Brain Planner plan auto-executes via Agent Code (no autonom
       messages: Array<{ content: string }>;
     };
     assert.ok(
-      msgs.messages.some((m) => m.content.includes('Brain Planner analysis & execution plan')),
-      'analysis message in comms'
+      !msgs.messages.some((m) => m.content.includes('Brain Planner')),
+      'no planner message in comms'
     );
 
     // Files the build agent wrote on disk are synced into the project snapshot.
@@ -142,6 +140,21 @@ test('new directive: Brain Planner plan auto-executes via Agent Code (no autonom
     assert.equal(reviewOf('planning'), 'approved');
     assert.equal(reviewOf('implementation'), 'approved');
     assert.equal(reviewOf('code_review'), 'approved');
+
+    // Auto-verification after build tracks QA & Security (and CTO release on pass).
+    let qaDecision: string | undefined;
+    for (let i = 0; i < 100; i++) {
+      qaDecision = srv.simulation
+        .getSnapshot()
+        .projects.find((p) => p.slug === body.project?.slug)
+        ?.reviews?.find((r) => r.stage === 'qa_security')?.decision;
+      if (qaDecision && qaDecision !== 'pending') break;
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    assert.ok(qaDecision === 'approved' || qaDecision === 'rejected', `qa_security tracked: ${qaDecision}`);
+    if (qaDecision === 'approved') {
+      assert.equal(reviewOf('release'), 'approved');
+    }
 
     // Executor agent (CTO) reflects the finished real task, then goes idle.
     const cto = srv.simulation.getSnapshot().agents.find((a) => a.id === 'cto');

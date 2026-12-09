@@ -609,55 +609,6 @@ export class HybridAiBrain {
     };
   }
 
-  public async generateExecutionPlan(input: {
-    title: string;
-    description: string;
-    language?: LanguageCode;
-  }): Promise<{ plan: string; source: 'llm' | 'fallback' }> {
-    const language = input.language ?? 'en';
-    const system =
-      language === 'id'
-        ? 'Anda adalah arsitek solusi untuk perusahaan AI virtual. Hasilkan rencana eksekusi yang konkret untuk coding agent: langkah implementasi berurutan (file/modul yang disentuh, logika inti, pengujian), singkat dan dapat langsung dieksekusi. Gunakan Bahasa Indonesia.'
-        : 'You are a solutions architect for an AI virtual company. Produce a concrete execution plan for a coding agent: ordered implementation steps (files/modules to touch, core logic, tests), concise and directly executable.';
-    const live = await this.callChatCompletion(
-      system,
-      `Board directive title: ${input.title}\nDirective description: ${input.description}`,
-      700,
-      true
-    );
-    if (live?.text?.trim()) {
-      return { plan: live.text.trim(), source: 'llm' };
-    }
-    return {
-      plan: this.buildOfflineExecutionPlan(input.title, input.description, language),
-      source: 'fallback',
-    };
-  }
-
-  private buildOfflineExecutionPlan(
-    title: string,
-    description: string,
-    language: LanguageCode
-  ): string {
-    return language === 'id'
-      ? [
-          `Rencana eksekusi untuk "${title}":`,
-          `1. Pahami kebutuhan: ${description}`,
-          '2. Siapkan struktur project di workspace yang ditentukan (entrypoint, modul inti, dependensi minimal).',
-          '3. Implementasikan fitur inti sesuai deskripsi, dengan pemisahan modul yang jelas.',
-          '4. Tambahkan test yang relevan dan pastikan project ter-build tanpa error.',
-          '5. Dokumentasikan cara menjalankan di README singkat bila relevan.',
-        ].join('\n')
-      : [
-          `Execution plan for "${title}":`,
-          `1. Clarify the requirement: ${description}`,
-          '2. Scaffold the project structure in the designated workspace (entrypoint, core modules, minimal dependencies).',
-          '3. Implement the core feature per the description with clear module boundaries.',
-          '4. Add relevant tests and ensure the project builds cleanly.',
-          '5. Document how to run it in a short README if relevant.',
-        ].join('\n');
-  }
-
   private buildOfflineReply(
     agent: AgentRuntimeState,
     userMessage: string,

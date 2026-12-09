@@ -13,7 +13,7 @@ export type { AgentTaskSummary } from '../../shared/types.js';
 // (opencode.json in parent dirs) exactly like an interactive OpenCode
 // session. Output lines are streamed to subscribers (SSE in app.ts).
 //
-// Safety posture: enabled by default (the Brain Planner plans, the code
+// Safety posture: enabled by default (directives execute directly via the code
 // agent executes). Set AGENT_RUNNER_ENABLED=false to disable. Tasks run with
 // the server process's environment and user.
 
@@ -316,8 +316,7 @@ export class AgentRunner {
     return this.summarize(record);
   }
 
-  // Run a task (e.g. the built-in OpenCode `plan` agent) and collect its
-  // textual output once it finishes. Used for the Brain Planner step.
+  // Run a task and collect its textual output once it finishes.
   public async runTaskAndCollect(
     input: CreateAgentTaskInput,
     options: { timeoutMs?: number } = {}

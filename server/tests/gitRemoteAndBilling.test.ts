@@ -27,7 +27,6 @@ test('Git remote push pushes main branch to a bare Git remote and generates loca
 
   const srv = createVirtualCompanyServer({
     dbPath: ':memory:',
-    requireHumanBoardApproval: false,
     llmMode: 'offline_autopilot',
     workspaceDir,
     agentBinary: fakeAgent,

@@ -21,7 +21,6 @@ test('CompanySimulation records directives and plans them for Agent Code (no aut
       (evt) => {
         events.push(evt.type);
       },
-      true,
       tmpWorkspace,
       false
     );
@@ -45,8 +44,7 @@ test('CompanySimulation records directives and plans them for Agent Code (no aut
 
     const afterDirective = sim.getSnapshot();
     assert.equal(afterDirective.directives.length, 1);
-    assert.equal(afterDirective.tasks.length, 9);
-    assert.ok(afterDirective.tasks.some((tk) => tk.domain === 'compliance'));
+    assert.equal(afterDirective.tasks.length, 0);
 
     const project = afterDirective.projects[0];
     assert.ok(project);
@@ -69,13 +67,10 @@ test('CompanySimulation records directives and plans them for Agent Code (no aut
     // No autonomous simulation anymore: there is no tick loop to advance.
     assert.equal((sim as unknown as { step?: unknown }).step, undefined);
 
-    // The Brain Planner produces the text plan (offline fallback in this
-    // mode) and publishes it to the comms feed for Agent Code to execute.
-    const planned = await sim.planDirective(afterDirective.directives[0]!.id);
-    assert.ok(planned.analysis.includes('Build Customer Invoice Portal'));
-    assert.equal(planned.slug, project.slug);
+    // No planner stage anymore: directives go straight to Agent Code.
+    assert.equal((sim as unknown as { planDirective?: unknown }).planDirective, undefined);
     const comms = sim.getMessagesPage({ limit: 10 });
-    assert.ok(comms.messages.some((m) => m.content.includes('Brain Planner')));
+    assert.ok(!comms.messages.some((m) => m.content.includes('Brain Planner')));
 
     // Test direct employee chat in offline autopilot mode, active currency, and real-time work logs
     const chatRes = await sim.chatWithAgent('ceo', 'What is our current status?');
@@ -102,7 +97,7 @@ test('CompanySimulation records directives and plans them for Agent Code (no aut
     });
     db.saveState(legacyState);
 
-    const reloadedSim = new CompanySimulation(db, brain, () => {}, true, tmpWorkspace, false);
+    const reloadedSim = new CompanySimulation(db, brain, () => {}, tmpWorkspace, false);
     const reloadedCeo = reloadedSim.getSnapshot().agents.find((a) => a.id === 'ceo');
     assert.equal(reloadedCeo?.gender, 'female');
     assert.equal(reloadedCeo?.appearance.hairStyle, 'sleek_bun');

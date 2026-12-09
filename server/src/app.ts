@@ -29,7 +29,6 @@ const execFileAsync = promisify(execFile);
 
 export interface ServerOptions {
   dbPath: string;
-  requireHumanBoardApproval?: boolean;
   llmMode?: LlmBrainMode;
   llmApiKey?: string;
   llmBaseUrl?: string;
@@ -371,7 +370,6 @@ export function createVirtualCompanyServer(
     db,
     brain,
     broadcast,
-    options.requireHumanBoardApproval ?? true,
     options.workspaceDir,
     false,
     {
@@ -413,7 +411,12 @@ export function createVirtualCompanyServer(
     onTaskUpdate: (task) => {
       broadcast({ type: 'agent_task_upsert', payload: task });
       if (task.status === 'done' && task.slug) {
-        if (task.agent !== 'plan') simulation.syncProjectFilesFromDisk(task.slug);
+        if (task.agent !== 'plan') {
+          simulation.syncProjectFilesFromDisk(task.slug);
+          // Track QA & Security (and CTO release on pass) from the real
+          // verification of the agent's output, without blocking the feed.
+          void simulation.verifyProjectNow(task.slug).catch(() => {});
+        }
         simulation.syncSdlcForAgentTask(task);
       }
       simulation.syncAgentCodeActivity(task);
@@ -565,75 +568,26 @@ export function createVirtualCompanyServer(
         .getSnapshot()
         .projects.find((p) => p.directiveId === directive.id) ?? null;
 
-    // Execution flow (no autonomous simulation): the Brain Planner writes
-    // the text analysis/plan — via the OpenCode built-in `plan` agent first,
-    // falling back to the local AI brain — then the Agent Code runner
-    // executes it in the project workspace. Legacy autonomous simulation
-    // keeps its own path.
-    let analysis: string | null = null;
-    let analysisSource: string | null = null;
+    // Execution flow (no autonomous simulation, no planner stage): the
+    // directive goes straight to the Agent Code build agent, which owns
+    // implementation, self-verification, and the local commit.
     let agentTask: AgentTaskSummary | null = null;
     let agentTaskError: string | null = null;
-    {
+    if (project) {
       try {
-        if (project) {
-          const planRun = await agentRunner.runTaskAndCollect({
-            prompt:
-              `You are in plan mode: analyze this board directive and produce a concrete execution plan for a coding agent. Do not edit any files yet.\n\n` +
-              `Title: ${directive.title}\nDescription: ${directive.description}`,
-            slug: project.slug,
-            agent: 'plan',
-          });
-          const planText = planRun.output.trim().slice(0, 6000);
-          if (planRun.task.status === 'done' && planText) {
-            analysis = planText;
-            analysisSource = 'agent-plan';
-            simulation.publishDirectivePlan(directive.id, planText);
-          }
-        }
-        if (!analysis) {
-          const planned = await simulation.planDirective(directive.id);
-          analysis = planned.analysis;
-          analysisSource = planned.source;
-        }
-        if (project) {
-          agentTask = agentRunner.createTask({
-            prompt:
-              `Implement this board directive in the project workspace.\n\n` +
-              `Title: ${directive.title}\nDescription: ${directive.description}\n\n` +
-              `Brain Planner analysis & execution plan:\n${analysis}\n\n` +
-              `Execution expectations: implement the plan end-to-end, run the project's tests/build yourself and fix in-scope failures, commit your work locally if this is a git repository, and finish with a concise summary of changed files and verification results. Do not push or deploy remotely.`,
-            slug: project.slug,
-            agent: 'build',
-            planAnalysis: analysis,
-          });
-        }
+        agentTask = agentRunner.createTask({
+          prompt:
+            `Implement this board directive in the project workspace.\n\n` +
+            `Title: ${directive.title}\nDescription: ${directive.description}\n\n` +
+            `Execution expectations: analyze the directive yourself first, then implement it end-to-end, run the project's tests/build yourself and fix in-scope failures, commit your work locally if this is a git repository, and finish with a concise summary of changed files and verification results. Do not push or deploy remotely.`,
+          slug: project.slug,
+          agent: 'build',
+        });
       } catch (err) {
         agentTaskError = err instanceof Error ? err.message : String(err);
       }
     }
-    res.status(201).json({ ...directive, project, analysis, analysisSource, agentTask, agentTaskError });
-  });
-
-  app.post('/api/approvals/:id/decide', writeLimiter, requireBoardAuth, (req, res) => {
-    const { decision, decidedBy } = (req.body ?? {}) as {
-      decision?: 'approved' | 'rejected';
-      decidedBy?: string;
-    };
-    if (decision !== 'approved' && decision !== 'rejected') {
-      res.status(400).json({ error: 'decision must be "approved" or "rejected".' });
-      return;
-    }
-    const updated = simulation.decideApproval(
-      paramStr(req.params.id),
-      decision,
-      decidedBy?.trim().slice(0, 80) || 'Board Observer'
-    );
-    if (!updated) {
-      res.status(404).json({ error: 'Pending approval request not found.' });
-      return;
-    }
-    res.json(updated);
+    res.status(201).json({ ...directive, project, agentTask, agentTaskError });
   });
 
   app.post('/api/agents/:id/chat', writeLimiter, requireBoardAuth, async (req, res, next) => {
@@ -671,7 +625,6 @@ export function createVirtualCompanyServer(
       paused?: boolean;
       halted?: boolean;
       speed?: 1 | 2 | 4;
-      requireHumanBoardApproval?: boolean;
       autopilotEnabled?: boolean;
       language?: LanguageCode;
       currency?: CurrencyCode;

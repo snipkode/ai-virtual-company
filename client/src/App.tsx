@@ -13,7 +13,6 @@ import type {
   AuthStatusResponse,
   CompanyStateSnapshot,
   LanguageCode,
-  LlmBrainMode,
   MessagesPage,
   PortalRole,
   RealProjectState,
@@ -37,9 +36,6 @@ const AuthLoginModal = lazy(() =>
 );
 const DirectiveModal = lazy(() =>
   import('./components/Modals').then((m) => ({ default: m.DirectiveModal }))
-);
-const LlmSettingsModal = lazy(() =>
-  import('./components/Modals').then((m) => ({ default: m.LlmSettingsModal }))
 );
 const TaskDeliverablesModal = lazy(() =>
   import('./components/Modals').then((m) => ({ default: m.TaskDeliverablesModal }))
@@ -100,7 +96,6 @@ export function App() {
     filename?: string;
   } | null>(null);
   const [showDirectiveModal, setShowDirectiveModal] = useState(false);
-  const [showLlmModal, setShowLlmModal] = useState(false);
   const [agentTasksById, setAgentTasksById] = useState<Record<string, AgentTaskSummary>>({});
   const [topBarHidden, setTopBarHidden] = useState(false);
   const [sidebarHidden, setSidebarHidden] = useState(false);
@@ -295,15 +290,6 @@ export function App() {
             return { ...prev, directives: nextDirs };
           }
 
-          if (msg.type === 'approval_upsert') {
-            const idx = prev.approvals.findIndex((a) => a.id === msg.payload.id);
-            const nextAps =
-              idx >= 0
-                ? prev.approvals.map((a, i) => (i === idx ? msg.payload : a))
-                : [msg.payload, ...prev.approvals];
-            return { ...prev, approvals: nextAps };
-          }
-
           if (msg.type === 'ticket_upsert') {
             const idx = prev.tickets.findIndex((t) => t.id === msg.payload.id);
             const nextTickets =
@@ -419,7 +405,6 @@ export function App() {
     paused?: boolean;
     halted?: boolean;
     speed?: 1 | 2 | 4;
-    requireHumanBoardApproval?: boolean;
     autopilotEnabled?: boolean;
     language?: LanguageCode;
     currency?: CurrencyCode;
@@ -462,35 +447,11 @@ export function App() {
     });
   };
 
-  const handleDecideApproval = async (
-    id: string,
-    decision: 'approved' | 'rejected'
-  ) => {
-    await apiMutate(`/api/approvals/${id}/decide`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ decision }),
-    });
-  };
-
   const handleSendAgentMessage = async (agentId: string, message: string) => {
     await apiMutate(`/api/agents/${agentId}/chat`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ message, language, currency }),
-    });
-  };
-
-  const handleSaveLlm = async (data: {
-    mode: LlmBrainMode;
-    apiKey: string;
-    baseUrl: string;
-    model: string;
-  }) => {
-    await apiMutate('/api/settings/llm', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(data),
     });
   };
 
@@ -741,7 +702,6 @@ export function App() {
       {!topBarHidden && (
         <TopControlBar
           config={state.config}
-          llmStatus={state.llmStatus}
           financials={state.financials}
           kpis={state.kpis}
           wsConnected={wsConnected}
@@ -760,7 +720,6 @@ export function App() {
           }
           onLogout={handleLogout}
           onOpenDirectiveModal={() => setShowDirectiveModal(true)}
-          onOpenLlmModal={() => setShowLlmModal(true)}
           onToggleSidebar={() => setSidebarHidden((v) => !v)}
           onHideTopBar={() => setTopBarHidden(true)}
           onToggleFullscreen={() => void handleToggleFullscreen()}
@@ -863,8 +822,6 @@ export function App() {
             onLoadOlderMessages={loadOlderMessages}
             agentTasks={Object.values(agentTasksById).sort((a, b) => b.startedAt - a.startedAt)}
             directives={state.directives}
-            tasks={state.tasks}
-            approvals={state.approvals}
             financials={state.financials}
             kpis={state.kpis}
             tickets={state.tickets}
@@ -876,7 +833,6 @@ export function App() {
             authToken={authToken}
             t={t}
             onSelectAgent={(id) => setSelectedAgentId(id)}
-            onDecideApproval={handleDecideApproval}
             onInspectTask={(task) => setInspectedTaskId(task.id)}
             onInspectProjectFile={handleInspectProjectFile}
             onInspectPullRequest={handleInspectPullRequest}
@@ -916,15 +872,6 @@ export function App() {
             t={t}
             onClose={() => setShowDirectiveModal(false)}
             onSubmit={handleIssueDirective}
-          />
-        )}
-
-        {showLlmModal && (
-          <LlmSettingsModal
-            status={state.llmStatus}
-            t={t}
-            onClose={() => setShowLlmModal(false)}
-            onSave={handleSaveLlm}
           />
         )}
 

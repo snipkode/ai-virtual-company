@@ -26,8 +26,6 @@ export interface UiTranslations {
   gateLabel: string;
   gateBoard: string;
   gateAuto: string;
-  simModeReal: string;
-  simModeDev: string;
   directiveBtn: string;
   agentBtn: string;
   agentModalTitle: string;
@@ -282,8 +280,6 @@ export const TRANSLATIONS: Record<LanguageCode, UiTranslations> = {
     gateLabel: 'Gate:',
     gateBoard: 'Board',
     gateAuto: 'Auto',
-    simModeReal: 'Mode: Real',
-    simModeDev: 'Mode: Dev Sim',
     directiveBtn: 'Directive',
     agentBtn: 'Agent Code',
     agentModalTitle: 'Agentic Code Generation (OpenCode)',
@@ -316,7 +312,7 @@ export const TRANSLATIONS: Record<LanguageCode, UiTranslations> = {
     legacyTasksBtn: 'Legacy simulation tasks',
     directivesReadOnlyHint: 'Read-only · progress from Agent Code',
     liveLlm: 'Live LLM',
-    offlineRules: 'Brain Planner · Offline',
+    offlineRules: 'Local AI · Offline',
     resetTooltip: 'Reset Virtual Company State',
     loadingTelemetry: 'INITIALIZING CCTV SURVEILLANCE & AI WORKFORCE TELEMETRY...',
 
@@ -599,8 +595,6 @@ export const TRANSLATIONS: Record<LanguageCode, UiTranslations> = {
     gateLabel: 'Persetujuan:',
     gateBoard: 'Dewan',
     gateAuto: 'Otomatis',
-    simModeReal: 'Mode: Nyata',
-    simModeDev: 'Mode: Sim Dev',
     directiveBtn: 'Arahan',
     agentBtn: 'Agent Code',
     agentModalTitle: 'Code Generation Agentik (OpenCode)',
@@ -633,7 +627,7 @@ export const TRANSLATIONS: Record<LanguageCode, UiTranslations> = {
     legacyTasksBtn: 'Tugas simulasi lama',
     directivesReadOnlyHint: 'Read-only · progres dari Agent Code',
     liveLlm: 'LLM Aktif',
-    offlineRules: 'Brain Planner · Offline',
+    offlineRules: 'AI Lokal · Offline',
     resetTooltip: 'Reset Status Perusahaan Virtual',
     loadingTelemetry: 'MENYIAPKAN PENGAWASAN CCTV & TELEMETRI KARYAWAN AI...',
 

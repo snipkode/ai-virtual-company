@@ -149,7 +149,6 @@ export class CompanySimulation {
     db: CompanyDatabase,
     brain: HybridAiBrain,
     broadcast: (event: WsServerEvent) => void,
-    defaultRequireApproval = true,
     workspaceDir?: string,
     defaultAutopilot = false,
     dockerOptions?: { mcpUrl?: string; mcpToken?: string; publicHost?: string; proxyBaseDomain?: string }
@@ -227,7 +226,6 @@ export class CompanySimulation {
         paused: false,
         halted: false,
         speed: 1,
-        requireHumanBoardApproval: defaultRequireApproval,
         autopilotEnabled: defaultAutopilot,
         language: 'en',
         currency: 'IDR',
@@ -605,54 +603,18 @@ export class CompanySimulation {
     return { messages, hasMore: start > 0, nextCursor: messages[0]?.id ?? null };
   }
 
-  // Brain Planner produces the text analysis/plan for a directive (OpenCode
-  // plan agent first, local AI brain as fallback); the Agent Code runner
-  // then executes it in the project workspace.
-  public async planDirective(
-    directiveId: string
-  ): Promise<{ analysis: string; source: 'llm' | 'fallback'; slug: string | null }> {
-    const directive = this.directives.find((d) => d.id === directiveId);
-    if (!directive) throw new Error('Directive not found.');
-    const project = this.projects.find((p) => p.directiveId === directiveId) ?? null;
-    const { plan, source } = await this.brain.generateExecutionPlan({
-      title: directive.title,
-      description: directive.description,
-      language: this.config.language,
-    });
-    this.publishDirectivePlan(directive.id, plan);
-    return { analysis: plan, source, slug: project?.slug ?? null };
-  }
-
-  public publishDirectivePlan(directiveId: string, plan: string): void {
-    if (!this.directives.some((d) => d.id === directiveId)) return;
-    this.postMessage(
-      'ceo',
-      'all',
-      'executive',
-      `${this.txt('Brain Planner analysis & execution plan', 'Analisis Brain Planner & rencana eksekusi')}:\n${plan}`
-    );
-    this.persist();
-  }
-
   // Reflect a real Agent Code task on the executor agent's 3D activity.
   // There is no simulation tick anymore: agents only act on real tasks.
   public syncAgentCodeActivity(task: AgentTaskSummary): void {
-    const agent =
-      this.agents.find((a) => a.id === (task.agent === 'plan' ? 'ceo' : 'cto')) ?? this.agents[0];
+    const agent = this.agents.find((a) => a.id === 'cto') ?? this.agents[0];
     if (!agent) return;
     if (task.status === 'running') {
       agent.activity = 'working';
       agent.currentTaskId = task.id;
-      agent.statusNote =
-        task.agent === 'plan'
-          ? `Brain Planner: ${task.prompt.slice(0, 42)}`
-          : `Agent Code: ${task.prompt.slice(0, 42)}`;
+      agent.statusNote = `Agent Code: ${task.prompt.slice(0, 42)}`;
       agent.position = { ...agent.deskPos };
       agent.targetPosition = { ...agent.deskPos };
-      agent.speechBubble =
-        task.agent === 'plan'
-          ? this.txt('Planning execution', 'Menyusun rencana eksekusi')
-          : this.txt('Executing code task', 'Menjalankan task kode');
+      agent.speechBubble = this.txt('Executing code task', 'Menjalankan task kode');
       agent.speechExpiresAt = Date.now() + 4500;
     } else {
       agent.activity = 'idle';
@@ -724,21 +686,19 @@ export class CompanySimulation {
     if (!task.slug || task.status !== 'done') return;
     const project = this.projects.find((p) => p.slug === task.slug);
     if (!project) return;
-    if (task.agent === 'plan') {
-      this.recordSdlcReview(
-        project,
-        'planning',
-        'approved',
-        this.txt(
-          'Brain Planner produced the execution plan.',
-          'Brain Planner menghasilkan rencana eksekusi.'
-        ),
-        'cpo'
-      );
-    } else {
-      this.recordSdlcReview(
-        project,
-        'implementation',
+    this.recordSdlcReview(
+      project,
+      'planning',
+      'approved',
+      this.txt(
+        'Directive executed directly by Agent Code build.',
+        'Direktif dieksekusi langsung oleh build Agent Code.'
+      ),
+      'cpo'
+    );
+    this.recordSdlcReview(
+      project,
+      'implementation',
         'approved',
         this.txt(
           'Agent Code build completed; workspace files synced.',
@@ -756,7 +716,6 @@ export class CompanySimulation {
         ),
         'code_reviewer'
       );
-    }
     this.persist();
   }
 
@@ -764,7 +723,6 @@ export class CompanySimulation {
     paused?: boolean;
     halted?: boolean;
     speed?: 1 | 2 | 4;
-    requireHumanBoardApproval?: boolean;
     autopilotEnabled?: boolean;
     language?: LanguageCode;
     currency?: CurrencyCode;
@@ -776,7 +734,6 @@ export class CompanySimulation {
         paused: false,
         halted: false,
         speed: 1,
-        requireHumanBoardApproval: patch.requireHumanBoardApproval ?? true,
         autopilotEnabled: patch.autopilotEnabled ?? false,
         language: patch.language ?? this.config.language ?? 'en',
         currency: patch.currency ?? this.config.currency ?? 'IDR',
@@ -794,9 +751,6 @@ export class CompanySimulation {
     if (typeof patch.paused === 'boolean') this.config.paused = patch.paused;
     if (patch.speed === 1 || patch.speed === 2 || patch.speed === 4) {
       this.config.speed = patch.speed;
-    }
-    if (typeof patch.requireHumanBoardApproval === 'boolean') {
-      this.config.requireHumanBoardApproval = patch.requireHumanBoardApproval;
     }
     if (typeof patch.autopilotEnabled === 'boolean') {
       this.config.autopilotEnabled = patch.autopilotEnabled;
@@ -1007,91 +961,6 @@ export class CompanySimulation {
     this.directives.unshift(directive);
     this.broadcast({ type: 'directive_upsert', payload: directive });
 
-    const taskBlueprints: Array<{
-      title: string;
-      domain: TaskDomain;
-      assigneeId: string;
-      cost: number;
-    }> = [
-      {
-        title: `${this.txt('Product Spec & Roadmap', 'Spesifikasi & Roadmap Produk')}: ${title}`,
-        domain: 'product',
-        assigneeId: 'cpo',
-        cost: 280,
-      },
-      {
-        title: `${this.txt('System Architecture Blueprint', 'Blueprint Arsitektur Sistem')}: ${title}`,
-        domain: 'architecture',
-        assigneeId: 'architect',
-        cost: 420,
-      },
-      {
-        title: `${this.txt('UX Flow & Design System', 'Alur UX & Sistem Desain')}: ${title}`,
-        domain: 'design',
-        assigneeId: 'uiux',
-        cost: 340,
-      },
-      {
-        title: `${this.txt('Schema & Indexing Migration', 'Migrasi Skema & Indeks DB')}: ${title}`,
-        domain: 'database',
-        assigneeId: 'db_engineer',
-        cost: 390,
-      },
-      {
-        title: `${this.txt('Core API & Service Layer', 'API Inti & Service Layer')}: ${title}`,
-        domain: 'backend',
-        assigneeId: 'backend',
-        cost: 510,
-      },
-      {
-        title: `${this.txt('Interactive Dashboard & Client UI', 'Antarmuka Web & UI Interaktif')}: ${title}`,
-        domain: 'frontend',
-        assigneeId: 'frontend',
-        cost: 480,
-      },
-      {
-        title: `${this.txt('Go-To-Market & SEO Campaign', 'Kampanye Pemasaran & SEO')}: ${title}`,
-        domain: 'marketing',
-        assigneeId: 'digital_marketer',
-        cost: 360,
-      },
-      {
-        title: `${this.txt('ROI & Unit Economics Forecast', 'Proyeksi ROI & Keuangan')}: ${title}`,
-        domain: 'finance',
-        assigneeId: 'bi_finance',
-        cost: 240,
-      },
-      {
-        title: `${this.txt('Regulatory & Privacy Compliance Audit', 'Audit Kepatuhan Regulasi & Privasi')}: ${title}`,
-        domain: 'compliance',
-        assigneeId: 'cco',
-        cost: 320,
-      },
-    ];
-
-    for (const bp of taskBlueprints) {
-      const task: WorkTask = {
-        id: `tsk-${randomUUID().slice(0, 8)}`,
-        directiveId: directive.id,
-        title: bp.title,
-        description,
-        domain: bp.domain,
-        priority,
-        status: 'backlog',
-        assigneeId: bp.assigneeId,
-        reviewerId: null,
-        progress: 0,
-        estimatedCostUsd: bp.cost,
-        actualCostUsd: 0,
-        createdAt: Date.now(),
-        updatedAt: Date.now(),
-        completedAt: null,
-        deliverables: [],
-      };
-      this.tasks.unshift(task);
-      this.broadcast({ type: 'task_upsert', payload: task });
-    }
-
     this.db.appendAudit('directive', `Issued directive: ${title}`);
     return directive;
   }
@@ -1125,86 +994,6 @@ export class CompanySimulation {
 
   public listProjectLeads(slug: string): ProjectLeadRecord[] {
     return this.db.listProjectLeads(slug);
-  }
-
-  public decideApproval(
-    approvalId: string,
-    decision: 'approved' | 'rejected',
-    decidedBy = 'Board Observer'
-  ): ApprovalRequest | null {
-    const approval = this.approvals.find((a) => a.id === approvalId);
-    if (!approval || approval.status !== 'pending') return null;
-
-    approval.status = decision;
-    approval.decidedBy = decidedBy;
-    approval.decidedAt = Date.now();
-    this.broadcast({ type: 'approval_upsert', payload: approval });
-
-    if (approval.relatedTaskId) {
-      const task = this.tasks.find((t) => t.id === approval.relatedTaskId);
-      if (task) {
-        const project = this.projects.find((p) => p.directiveId === task.directiveId);
-        if (decision === 'approved') {
-          if (project) {
-            this.recordSdlcReview(
-              project,
-              'release',
-              'approved',
-              this.txt(
-                `Board release gate approved by ${decidedBy}.`,
-                `Gate rilis Dewan disetujui oleh ${decidedBy}.`
-              ),
-              decidedBy
-            );
-          }
-          task.status = 'done';
-          task.progress = 100;
-          task.updatedAt = Date.now();
-          this.broadcast({ type: 'task_upsert', payload: task });
-          this.postMessage(
-            'ceo',
-            'devops',
-            'operations',
-            this.txt(
-              `Approval GRANTED (${decidedBy}) for "${task.title}". DevOps, proceed to production rollout!`,
-              `Persetujuan DIBERIKAN (${decidedBy}) untuk "${task.title}". DevOps, lanjutkan deploy ke produksi!`
-            ),
-            task.id
-          );
-        } else {
-          if (project) {
-            this.recordSdlcReview(
-              project,
-              'release',
-              'rejected',
-              this.txt(
-                `Board release gate rejected by ${decidedBy}. Engineering must revise before redeploy.`,
-                `Gate rilis Dewan ditolak oleh ${decidedBy}. Engineering harus merevisi sebelum deploy ulang.`
-              ),
-              decidedBy
-            );
-          }
-          task.status = 'in_progress';
-          task.progress = 60;
-          task.updatedAt = Date.now();
-          this.broadcast({ type: 'task_upsert', payload: task });
-          this.postMessage(
-            'ceo',
-            task.assigneeId,
-            'engineering',
-            this.txt(
-              `Approval REJECTED (${decidedBy}) for "${task.title}". Returning to engineering for revision.`,
-              `Persetujuan DITOLAK (${decidedBy}) untuk "${task.title}". Dikembalikan ke tim engineering untuk revisi.`
-            ),
-            task.id
-          );
-        }
-      }
-    }
-
-    this.db.appendAudit('approval', `${approval.title} -> ${decision} by ${decidedBy}`);
-    this.persist();
-    return approval;
   }
 
   public async chatWithAgent(
@@ -1590,6 +1379,27 @@ export class CompanySimulation {
         this.txt(
           `Verification passed: ${res.testSummary}`,
           `Verifikasi lulus: ${res.testSummary}`
+        ),
+        'qa'
+      );
+      this.recordSdlcReview(
+        project,
+        'release',
+        'approved',
+        this.txt(
+          'CTO release approval granted after QA & security sign-off.',
+          'Persetujuan rilis CTO diberikan setelah sign-off QA & keamanan.'
+        ),
+        'cto'
+      );
+    } else {
+      this.recordSdlcReview(
+        project,
+        'qa_security',
+        'rejected',
+        this.txt(
+          `Verification failed: build=${res.buildPassed ? 'PASS' : 'FAIL'} qa=${res.qaPassed ? 'PASS' : 'FAIL'} sec=${res.securityPassed ? 'PASS' : 'FAIL'} — ${res.testSummary}`,
+          `Verifikasi gagal: build=${res.buildPassed ? 'LULUS' : 'GAGAL'} qa=${res.qaPassed ? 'LULUS' : 'GAGAL'} sec=${res.securityPassed ? 'LULUS' : 'GAGAL'} — ${res.testSummary}`
         ),
         'qa'
       );

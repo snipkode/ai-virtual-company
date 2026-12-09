@@ -33,7 +33,6 @@ import type {
   AgentMessage,
   AgentRuntimeState,
   AgentTaskSummary,
-  ApprovalRequest,
   CompanyDirective,
   CompanyKpis,
   DepartmentId,
@@ -53,7 +52,7 @@ import { GamingPanel } from './GamingHud';
 import { StreamingText, useLiveTypingIds } from './StreamingText';
 import { VoiceMicButton } from './VoiceMicButton';
 
-type SidebarTab = 'comms' | 'workflows' | 'approvals' | 'org' | 'sdlc' | 'rpg';
+type SidebarTab = 'comms' | 'workflows' | 'org' | 'sdlc' | 'rpg';
 
 function formatAgentLine(line: { text: string; data?: unknown }): string {
   if (line.data && typeof line.data === 'object') {
@@ -98,8 +97,6 @@ interface RightSidebarProps {
   }) => Promise<MessagesPage>;
   agentTasks?: AgentTaskSummary[];
   directives: CompanyDirective[];
-  tasks: WorkTask[];
-  approvals: ApprovalRequest[];
   financials: FinancialSnapshot;
   kpis: CompanyKpis;
   tickets: SupportTicket[];
@@ -111,7 +108,6 @@ interface RightSidebarProps {
   authToken?: string;
   t: UiTranslations;
   onSelectAgent: (agentId: string) => void;
-  onDecideApproval: (id: string, decision: 'approved' | 'rejected') => void;
   onInspectTask: (task: WorkTask) => void;
   onInspectProjectFile: (slug: string, filename: string) => void;
   onInspectPullRequest: (slug: string, ref: string, branch: string) => void;
@@ -140,8 +136,6 @@ export function RightSidebar({
   onLoadOlderMessages,
   agentTasks = [],
   directives,
-  tasks,
-  approvals,
   financials,
   kpis,
   tickets,
@@ -153,7 +147,6 @@ export function RightSidebar({
   authToken = '',
   t,
   onSelectAgent,
-  onDecideApproval,
   onInspectTask,
   onInspectProjectFile,
   onInspectPullRequest,
@@ -203,7 +196,7 @@ export function RightSidebar({
   const [agentFormError, setAgentFormError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (isClientPortal && (tab === 'approvals' || tab === 'org' || tab === 'comms')) {
+    if (isClientPortal && (tab === 'org' || tab === 'comms')) {
       setTab('workflows');
     }
   }, [isClientPortal, tab]);
@@ -259,7 +252,6 @@ export function RightSidebar({
     };
   }, [tab, showContainersPanel]);
 
-  const pendingApprovals = approvals.filter((a) => a.status === 'pending');
   const pendingStageReviews = projects.reduce(
     (acc, project) =>
       acc + (project.reviews?.filter((r) => r.decision === 'pending').length ?? 0),
@@ -283,7 +275,6 @@ export function RightSidebar({
     ? projects.find((p) => p.slug === selectedAgentTask.slug)
     : undefined;
   const selectedExecutor = agentLookup.get('cto');
-  const selectedPlanner = agentLookup.get('ceo');
   const selectedTitle = selectedAgentTask
     ? (
         selectedAgentTask.prompt
@@ -609,7 +600,7 @@ export function RightSidebar({
           </nav>
         </div>
       ) : (
-        <nav className="mx-2.5 mt-2.5 grid grid-cols-6 gap-1 rounded-xl border border-white/10 bg-white/[0.04] p-1">
+        <nav className="mx-2.5 mt-2.5 grid grid-cols-5 gap-1 rounded-xl border border-white/10 bg-white/[0.04] p-1">
           <button
             onClick={() => setTab('comms')}
             title={t.tabComms}
@@ -634,9 +625,9 @@ export function RightSidebar({
           >
             <Layers className="h-3.5 w-3.5 shrink-0" />
             <span className="block max-w-full truncate leading-tight">{t.tabTasks}</span>
-            {tasks.filter((tk) => tk.status !== 'done').length > 0 && (
-              <span className="absolute right-0.5 top-0.5 rounded-full bg-cyan-400 px-1.5 py-0.2 font-mono text-[9px] font-bold text-slate-950">
-                {tasks.filter((tk) => tk.status !== 'done').length}
+            {agentTasks.filter((task) => task.status === 'running').length > 0 && (
+              <span className="absolute right-0.5 top-0.5 rounded-full bg-emerald-400 px-1.5 py-0.2 font-mono text-[9px] font-bold text-slate-950">
+                {agentTasks.filter((task) => task.status === 'running').length}
               </span>
             )}
           </button>
@@ -659,23 +650,6 @@ export function RightSidebar({
             )}
           </button>
 
-          <button
-            onClick={() => setTab('approvals')}
-            title={t.tabGates}
-            className={`relative flex flex-col @min-[520px]:flex-row items-center justify-center gap-0.5 @min-[520px]:gap-1 rounded-lg px-0.5 py-1.5 text-[9px] @min-[520px]:text-[11px] font-medium transition cursor-pointer ${
-              tab === 'approvals'
-                ? 'bg-white/15 text-cyan-300 shadow-sm'
-                : 'text-slate-400 hover:text-slate-200'
-            }`}
-          >
-            <ShieldAlert className="h-3.5 w-3.5 shrink-0" />
-            <span className="block max-w-full truncate leading-tight">{t.tabGates}</span>
-            {pendingApprovals.length > 0 && (
-              <span className="absolute right-0.5 top-0.5 rounded-full bg-amber-400 px-1.5 py-0.2 font-mono text-[9px] font-bold text-slate-950">
-                {pendingApprovals.length}
-              </span>
-            )}
-          </button>
 
           <button
             onClick={() => setTab('org')}
@@ -1654,71 +1628,6 @@ export function RightSidebar({
         )}
 
         {/* TAB 3: APPROVAL GATES */}
-        {tab === 'approvals' && (
-          <div className="space-y-2.5">
-            {approvals.length === 0 && (
-              <div className="rounded-lg border border-slate-800 bg-slate-900/50 p-4 text-center text-xs text-slate-400">
-                {t.noApprovals}
-              </div>
-            )}
-            {approvals.map((apr) => (
-              <div
-                key={apr.id}
-                className={`rounded-lg border p-3 ${
-                  apr.status === 'pending'
-                    ? 'border-amber-500/50 bg-amber-950/20'
-                    : 'border-slate-800 bg-slate-900/60'
-                }`}
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <span className="text-xs font-semibold text-white">{apr.title}</span>
-                  <span
-                    className={`rounded px-1.5 py-0.5 font-mono text-[10px] uppercase ${
-                      apr.status === 'pending'
-                        ? 'bg-amber-500/20 text-amber-300'
-                        : apr.status === 'approved'
-                          ? 'bg-emerald-500/20 text-emerald-300'
-                          : 'bg-red-500/20 text-red-300'
-                    }`}
-                  >
-                    {apr.status}
-                  </span>
-                </div>
-                <p className="mt-1 text-xs text-slate-300">{apr.summary}</p>
-                <div className="mt-2 flex items-center justify-between text-[11px] text-slate-400">
-                  <span>
-                    {t.requestedBy} {getAgentLabel(apr.requestedBy)}
-                  </span>
-                  {apr.amountUsd !== undefined && (
-                    <span className="font-mono">
-                      {formatMoney(apr.amountUsd, currency, true)}
-                    </span>
-                  )}
-                </div>
-
-                {apr.status === 'pending' && (
-                  <div className="mt-2.5 flex gap-2">
-                    <button
-                      onClick={() => onDecideApproval(apr.id, 'approved')}
-                      className="inline-flex flex-1 items-center justify-center gap-1 rounded bg-emerald-500 py-1.5 text-xs font-bold text-slate-950 hover:bg-emerald-400 cursor-pointer"
-                    >
-                      <CheckCircle2 className="h-3.5 w-3.5" />
-                      {t.approveDeploy}
-                    </button>
-                    <button
-                      onClick={() => onDecideApproval(apr.id, 'rejected')}
-                      className="inline-flex flex-1 items-center justify-center gap-1 rounded border border-red-500/50 bg-red-500/15 py-1.5 text-xs font-semibold text-red-300 hover:bg-red-500/25 cursor-pointer"
-                    >
-                      <XCircle className="h-3.5 w-3.5" />
-                      {t.reject}
-                    </button>
-                  </div>
-                )}
-              </div>
-            ))}
-          </div>
-        )}
-
         {/* TAB 4: ORG, HR & BI TELEMETRY */}
         {tab === 'org' && (
           <div className="space-y-4">
@@ -1916,20 +1825,6 @@ export function RightSidebar({
           </div>
 
           <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3">
-            <div>
-              <div className="mb-1 flex items-center gap-1.5 text-[11px] font-semibold text-cyan-300">
-                <AgentAvatarFace agent={selectedPlanner} size={20} />
-                {selectedPlanner ? formatAgentLabel(selectedPlanner) : 'CEO'} · Brain Planner
-              </div>
-              <div className="max-h-44 overflow-y-auto whitespace-pre-wrap break-words rounded-lg border border-cyan-500/20 bg-cyan-950/10 p-2.5 text-[11px] leading-relaxed text-slate-200">
-                {selectedAgentTask.planAnalysis?.trim() ? (
-                  selectedAgentTask.planAnalysis
-                ) : (
-                  <span className="text-slate-500">—</span>
-                )}
-              </div>
-            </div>
-
             <div>
               <div className="mb-1 flex items-center gap-1.5 text-[11px] font-semibold text-violet-300">
                 <Bot className="h-3.5 w-3.5" />

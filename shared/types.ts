@@ -299,7 +299,6 @@ export interface SimulationConfig {
   paused: boolean;
   halted: boolean;
   speed: 1 | 2 | 4;
-  requireHumanBoardApproval: boolean;
   autopilotEnabled: boolean;
   language: LanguageCode;
   currency: CurrencyCode;

@@ -1,7 +1,6 @@
 import {
   Bot,
   ChevronUp,
-  Cpu,
   Languages,
   Maximize2,
   Minimize2,
@@ -9,7 +8,6 @@ import {
   PanelRightOpen,
   Plus,
   RotateCcw,
-  ShieldCheck,
   SlidersHorizontal,
   UserCheck,
 } from 'lucide-react';
@@ -18,7 +16,6 @@ import type {
   CompanyKpis,
   FinancialSnapshot,
   LanguageCode,
-  LlmConfigStatus,
   PortalRole,
   SimulationConfig,
 } from '../../../shared/types';
@@ -27,7 +24,6 @@ import type { UiTranslations } from '../i18n';
 
 interface TopControlBarProps {
   config: SimulationConfig;
-  llmStatus: LlmConfigStatus;
   financials: FinancialSnapshot;
   kpis: CompanyKpis;
   wsConnected: boolean;
@@ -44,14 +40,12 @@ interface TopControlBarProps {
     paused?: boolean;
     halted?: boolean;
     speed?: 1 | 2 | 4;
-    requireHumanBoardApproval?: boolean;
     autopilotEnabled?: boolean;
     reset?: boolean;
   }) => void;
   onToggleRolePreview: () => void;
   onLogout: () => void;
   onOpenDirectiveModal: () => void;
-  onOpenLlmModal: () => void;
 
   onToggleSidebar: () => void;
   onHideTopBar: () => void;
@@ -67,7 +61,6 @@ interface TopControlBarProps {
 
 export function TopControlBar({
   config,
-  llmStatus,
   financials,
   kpis,
   wsConnected,
@@ -84,7 +77,6 @@ export function TopControlBar({
   onToggleRolePreview,
   onLogout,
   onOpenDirectiveModal,
-  onOpenLlmModal,
   onToggleSidebar,
   onHideTopBar,
   onToggleFullscreen,
@@ -163,36 +155,6 @@ export function TopControlBar({
 
           {activeRole === 'board_admin' && (
             <>
-          {/* AI Brain Config Pill */}
-          <button
-            onClick={onOpenLlmModal}
-            className={`inline-flex items-center gap-1.5 rounded-xl border px-2 py-1.5 text-[11px] font-medium transition active:scale-95 cursor-pointer ${
-              llmStatus.mode === 'ollama_q4'
-                ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-300'
-                : llmStatus.mode === 'claude_api'
-                  ? 'border-amber-400/40 bg-amber-500/15 text-amber-300'
-                  : llmStatus.mode === 'opencode_ai'
-                    ? 'border-violet-400/40 bg-violet-500/15 text-violet-300'
-                    : llmStatus.mode === 'live_llm'
-                      ? 'border-cyan-400/40 bg-cyan-500/15 text-cyan-300'
-                      : 'border-white/10 bg-white/[0.05] text-slate-300 hover:bg-white/10'
-            }`}
-            title={`Brain Planner: ${llmStatus.mode} (${llmStatus.model})`}
-          >
-            <Cpu className="h-3.5 w-3.5" />
-            <span className="hidden lg:inline max-w-[140px] truncate">
-              {llmStatus.mode === 'ollama_q4'
-                ? `Ollama · ${llmStatus.model}`
-                : llmStatus.mode === 'claude_api'
-                  ? `Claude · ${llmStatus.model}`
-                  : llmStatus.mode === 'opencode_ai'
-                    ? `OpenCode Zen · ${llmStatus.model}`
-                    : llmStatus.mode === 'live_llm'
-                      ? t.liveLlm
-                      : t.offlineRules}
-            </span>
-          </button>
-
           {/* Primary Action: Issue Directive */}
           <button
             onClick={onOpenDirectiveModal}
@@ -341,41 +303,6 @@ export function TopControlBar({
               ))}
             </div>
 
-            {activeRole === 'board_admin' && (
-              <>
-                {/* Real vs Dev Mode */}
-                <button
-                  onClick={() =>
-                    onControl({ autopilotEnabled: !config.autopilotEnabled })
-                  }
-                  className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 font-mono text-[10px] font-medium transition cursor-pointer ${
-                    config.autopilotEnabled
-                      ? 'border-amber-400/50 bg-amber-500/15 text-amber-300'
-                      : 'border-emerald-400/40 bg-emerald-500/10 text-emerald-300'
-                  }`}
-                >
-                  {config.autopilotEnabled ? t.simModeDev : t.simModeReal}
-                </button>
-
-                {/* Approval Gate */}
-                <button
-                  onClick={() =>
-                    onControl({
-                      requireHumanBoardApproval: !config.requireHumanBoardApproval,
-                    })
-                  }
-                  className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[10px] font-medium transition cursor-pointer ${
-                    config.requireHumanBoardApproval
-                      ? 'border-indigo-400/50 bg-indigo-500/15 text-indigo-200'
-                      : 'border-white/10 bg-slate-950/70 text-slate-400'
-                  }`}
-                >
-                  <ShieldCheck className="h-3 w-3" />
-                  {t.gateLabel}{' '}
-                  {config.requireHumanBoardApproval ? t.gateBoard : t.gateAuto}
-                </button>
-              </>
-            )}
           </div>
 
           {activeRole === 'board_admin' && (
