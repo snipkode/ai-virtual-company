@@ -24,6 +24,7 @@ import {
   buildDoorsAndSecurityGatesHD,
 } from './OfficeDoorGateBuilder';
 import { buildOfficeEnvironmentHD } from './OfficeEnvironmentBuilder';
+import { buildOfficeExteriorHD } from './OfficeExteriorBuilder';
 import { type RoofMode, buildOfficeRoofAndFacadeHD } from './OfficeRoofBuilder';
 import {
   ELEVATOR_BOUNDS,
@@ -67,6 +68,8 @@ export class OfficeScene3D {
   private readonly cctvLeds: THREE.Mesh[];
   private readonly hologramRings: THREE.Mesh[];
   private readonly fanRotors: THREE.Group[];
+  private readonly heliMainRotor: THREE.Group;
+  private readonly heliTailRotor: THREE.Group;
   private readonly beaconLeds: THREE.Mesh[];
   private readonly windsock: THREE.Group;
   private readonly cabGroup: THREE.Group;
@@ -148,7 +151,7 @@ export class OfficeScene3D {
     this.onGhostFloorChangeCallback = callbacks?.onGhostFloorChange;
 
     this.scene.background = new THREE.Color('#050a14');
-    this.scene.fog = new THREE.FogExp2('#050a14', 0.0085);
+    this.scene.fog = new THREE.FogExp2('#071022', 0.0052);
 
     const width = Math.max(1, container.clientWidth);
     const height = Math.max(1, container.clientHeight);
@@ -183,7 +186,7 @@ export class OfficeScene3D {
       initialPreset.fov,
       width / height,
       0.1,
-      140
+      260
     );
     this.primaryCamera.position.set(
       initialPreset.position.x,
@@ -193,7 +196,7 @@ export class OfficeScene3D {
 
     // 4 dedicated cameras for Quad-Cam 2x2 CCTV matrix (CAM-02..CAM-05)
     for (const preset of CCTV_CAMERAS.slice(1, 5)) {
-      const cam = new THREE.PerspectiveCamera(preset.fov, width / height, 0.1, 140);
+      const cam = new THREE.PerspectiveCamera(preset.fov, width / height, 0.1, 260);
       cam.position.set(preset.position.x, preset.position.y, preset.position.z);
       cam.lookAt(preset.lookAt.x, preset.lookAt.y, preset.lookAt.z);
       this.quadCameras.push(cam);
@@ -257,10 +260,15 @@ export class OfficeScene3D {
 
     const roofResult = buildOfficeRoofAndFacadeHD(this.scene, maxAnisotropy);
     this.fanRotors = roofResult.fanRotors;
+    this.heliMainRotor = roofResult.heliMainRotor;
+    this.heliTailRotor = roofResult.heliTailRotor;
     this.beaconLeds = roofResult.beaconLeds;
     this.windsock = roofResult.windsock;
     this.setRoofModeFn = roofResult.setRoofMode;
     this.envTextures.push(...roofResult.textures);
+
+    const exteriorResult = buildOfficeExteriorHD(this.scene, maxAnisotropy);
+    this.envTextures.push(...exteriorResult.textures);
 
     const stairElev = buildStairAndElevatorHD(this.scene, maxAnisotropy);
     this.cabGroup = stairElev.cabGroup;
@@ -940,6 +948,8 @@ export class OfficeScene3D {
     for (let i = 0; i < this.fanRotors.length; i++) {
       this.fanRotors[i].rotation.y += dt * (4.5 + (i % 2) * 1.4);
     }
+    this.heliMainRotor.rotation.y += dt * 1.6;
+    this.heliTailRotor.rotation.x += dt * 5.2;
     this.windsock.rotation.y = Math.sin(now * 0.0018) * 0.28 + 0.35;
     for (const ring of this.hologramRings) {
       ring.scale.setScalar(1 + Math.sin(now * 0.003) * 0.06);

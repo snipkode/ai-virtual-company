@@ -7,6 +7,8 @@ export type RoofMode = 'full' | 'glass' | 'open';
 export interface RoofBuildResult {
   roofGroup: THREE.Group;
   fanRotors: THREE.Group[];
+  heliMainRotor: THREE.Group;
+  heliTailRotor: THREE.Group;
   beaconLeds: THREE.Mesh[];
   windsock: THREE.Group;
   textures: THREE.Texture[];
@@ -560,6 +562,129 @@ export function buildOfficeRoofAndFacadeHD(
   windsock.add(sockCone);
   rooftopPropsGroup.add(windsock);
 
+  // Executive Twin-Turbine Helicopter ("AVC-EXEC 01") on Helipad
+  const heliGroup = new THREE.Group();
+  heliGroup.position.set(-12.4, 4.1, -7.6);
+  heliGroup.rotation.y = 0.48;
+
+  const heliHullMat = new THREE.MeshPhysicalMaterial({
+    color: '#0f172a',
+    metalness: 0.78,
+    roughness: 0.22,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.08,
+  });
+  const heliGlassMat = new THREE.MeshPhysicalMaterial({
+    color: '#38bdf8',
+    transparent: true,
+    opacity: 0.56,
+    roughness: 0.05,
+    metalness: 0.2,
+    clearcoat: 1.0,
+  });
+  const heliStripeMat = new THREE.MeshBasicMaterial({ color: '#38bdf8' });
+
+  // Landing Skids
+  for (const sx of [-0.72, 0.72]) {
+    const skid = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 2.75, 10), chromeRailMat);
+    skid.rotation.x = Math.PI / 2;
+    skid.position.set(sx, 0.04, 0.25);
+    heliGroup.add(skid);
+
+    for (const sz of [-0.55, 0.75]) {
+      const strut = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.45, 8), metalTrimMat);
+      strut.position.set(sx * 0.82, 0.24, sz);
+      strut.rotation.z = sx < 0 ? -0.35 : 0.35;
+      heliGroup.add(strut);
+    }
+  }
+
+  // Fuselage + Cockpit Canopy + Turbine Cowling
+  const fuselage = new THREE.Mesh(new THREE.SphereGeometry(0.95, 24, 18), heliHullMat);
+  fuselage.scale.set(0.82, 0.72, 1.55);
+  fuselage.position.set(0, 0.92, 0.35);
+  fuselage.castShadow = true;
+  heliGroup.add(fuselage);
+
+  const cockpit = new THREE.Mesh(new THREE.SphereGeometry(0.76, 20, 16), heliGlassMat);
+  cockpit.scale.set(0.84, 0.68, 1.05);
+  cockpit.position.set(0, 0.96, 1.02);
+  heliGroup.add(cockpit);
+
+  const turbinePod = new THREE.Mesh(
+    new RoundedBoxGeometry(0.88, 0.46, 1.45, 2, 0.14),
+    heliHullMat
+  );
+  turbinePod.position.set(0, 1.54, 0.05);
+  turbinePod.castShadow = true;
+  heliGroup.add(turbinePod);
+
+  // Side accent stripe
+  for (const sx of [-0.79, 0.79]) {
+    const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.06, 1.85), heliStripeMat);
+    stripe.position.set(sx, 0.88, 0.25);
+    heliGroup.add(stripe);
+  }
+
+  // Tail Boom + Vertical Fin + Tail Beacon
+  const tailBoom = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.11, 0.24, 2.85, 14),
+    heliHullMat
+  );
+  tailBoom.rotation.x = Math.PI / 2;
+  tailBoom.position.set(0, 1.02, -2.05);
+  tailBoom.castShadow = true;
+  heliGroup.add(tailBoom);
+
+  const tailFin = new THREE.Mesh(new RoundedBoxGeometry(0.08, 0.92, 0.48, 2, 0.02), heliHullMat);
+  tailFin.position.set(0, 1.38, -3.35);
+  tailFin.rotation.x = -0.25;
+  heliGroup.add(tailFin);
+
+  const tailBeacon = new THREE.Mesh(
+    new THREE.SphereGeometry(0.055, 10, 8),
+    new THREE.MeshBasicMaterial({ color: 0xef4444 })
+  );
+  tailBeacon.position.set(0, 1.86, -3.45);
+  heliGroup.add(tailBeacon);
+  beaconLeds.push(tailBeacon);
+
+  // Tail Rotor
+  const heliTailRotor = new THREE.Group();
+  heliTailRotor.position.set(0.1, 1.28, -3.38);
+  for (let i = 0; i < 2; i++) {
+    const tBlade = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.72, 0.07), chromeRailMat);
+    tBlade.rotation.x = (Math.PI / 2) * i;
+    heliTailRotor.add(tBlade);
+  }
+  heliGroup.add(heliTailRotor);
+
+  // Main Rotor Hub + 4 Aerodynamic Blades
+  const mastHub = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.14, 0.34, 14), chromeRailMat);
+  mastHub.position.set(0, 1.88, 0.2);
+  heliGroup.add(mastHub);
+
+  const heliMainRotor = new THREE.Group();
+  heliMainRotor.position.set(0, 2.02, 0.2);
+  const rotorBladeMat = new THREE.MeshStandardMaterial({
+    color: '#1e293b',
+    metalness: 0.75,
+    roughness: 0.25,
+  });
+  for (let i = 0; i < 4; i++) {
+    const blade = new THREE.Mesh(new THREE.BoxGeometry(5.3, 0.02, 0.16), rotorBladeMat);
+    blade.rotation.y = (Math.PI / 2) * i;
+    blade.castShadow = true;
+    heliMainRotor.add(blade);
+
+    const tip = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.024, 0.17), heliStripeMat);
+    tip.position.set(Math.cos((Math.PI / 2) * i) * 2.53, 0, -Math.sin((Math.PI / 2) * i) * 2.53);
+    tip.rotation.y = (Math.PI / 2) * i;
+    heliMainRotor.add(tip);
+  }
+  heliGroup.add(heliMainRotor);
+  rooftopPropsGroup.add(heliGroup);
+
   // ==========================================================
   // 4. PHOTOVOLTAIC SOLAR FARM + INVERTER CABINET (West-South)
   // ==========================================================
@@ -724,6 +849,54 @@ export function buildOfficeRoofAndFacadeHD(
   pergolaWarmStrip.position.set(13.2, 6.14, 7.4);
   rooftopPropsGroup.add(pergolaWarmStrip);
 
+  // Warm Festoon String Lights hanging under Pergola
+  const bulbMat = new THREE.MeshStandardMaterial({
+    color: '#fef3c7',
+    emissive: '#fbbf24',
+    emissiveIntensity: 1.65,
+  });
+  for (let r = 0; r < 3; r++) {
+    const bz = 4.6 + r * 2.75;
+    for (let c = 0; c < 6; c++) {
+      const bx = 9.5 + c * 1.48;
+      const sag = Math.sin((c / 5) * Math.PI) * 0.14;
+      const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.065, 10, 8), bulbMat);
+      bulb.position.set(bx, 6.08 - sag, bz);
+      rooftopPropsGroup.add(bulb);
+    }
+  }
+
+  // Rooftop Mini Espresso & Refreshment Bar (East-South Corner of Terrace)
+  const roofBar = new THREE.Mesh(
+    new RoundedBoxGeometry(1.1, 0.98, 2.4, 2, 0.03),
+    new THREE.MeshStandardMaterial({ map: teakTex, roughness: 0.55 })
+  );
+  roofBar.position.set(17.1, 4.49, 4.6);
+  roofBar.castShadow = true;
+  rooftopPropsGroup.add(roofBar);
+
+  const roofBarTop = new THREE.Mesh(
+    new RoundedBoxGeometry(1.22, 0.07, 2.52, 2, 0.02),
+    new THREE.MeshStandardMaterial({ color: '#e2e8f0', roughness: 0.2 })
+  );
+  roofBarTop.position.set(17.1, 5.01, 4.6);
+  rooftopPropsGroup.add(roofBarTop);
+
+  const roofEspresso = new THREE.Mesh(
+    new RoundedBoxGeometry(0.48, 0.44, 0.58, 2, 0.03),
+    chromeRailMat
+  );
+  roofEspresso.position.set(17.15, 5.26, 4.3);
+  rooftopPropsGroup.add(roofEspresso);
+
+  for (const sz of [3.95, 5.15]) {
+    const rStool = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.2, 0.07, 16), parapetMat);
+    rStool.position.set(16.15, 4.66, sz);
+    const rLeg = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.16, 0.66, 10), metalTrimMat);
+    rLeg.position.set(16.15, 4.32, sz);
+    rooftopPropsGroup.add(rStool, rLeg);
+  }
+
   const cushionMat = new THREE.MeshStandardMaterial({ color: '#0f766e', roughness: 0.8 });
   for (const [lx, lz, rot] of [
     [11.2, 5.8, 0.4],
@@ -829,6 +1002,8 @@ export function buildOfficeRoofAndFacadeHD(
   return {
     roofGroup,
     fanRotors,
+    heliMainRotor,
+    heliTailRotor,
     beaconLeds,
     windsock,
     textures,
