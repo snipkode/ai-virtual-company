@@ -172,6 +172,14 @@ export interface UiTranslations {
   pushRemoteBtn: string;
   invoiceBtn: string;
   buildConsoleBtn: string;
+  openFullPopupBtn: string;
+  revisionBtn: string;
+  continueDevTitle: string;
+  revisionPlaceholder: string;
+  submitRevisionBtn: string;
+  revisingBtn: string;
+  revisionTargetLabel: string;
+  allProjectFilesLabel: string;
   roleBoardAdmin: string;
   roleClientPortal: string;
   loginTitle: string;
@@ -400,6 +408,14 @@ export const TRANSLATIONS: Record<LanguageCode, UiTranslations> = {
     pushRemoteBtn: 'Push Remote',
     invoiceBtn: 'Invoice',
     buildConsoleBtn: 'Live Stream',
+    openFullPopupBtn: 'Full View',
+    revisionBtn: 'Revision',
+    continueDevTitle: 'Revision · Continue Development',
+    revisionPlaceholder: 'Describe feature additions, layout updates, or fixes to apply to this project...',
+    submitRevisionBtn: 'Run Revision',
+    revisingBtn: 'Revising...',
+    revisionTargetLabel: 'Target File',
+    allProjectFilesLabel: 'Whole Project (Auto)',
     roleBoardAdmin: 'Board Admin',
     roleClientPortal: 'Client Portal',
     loginTitle: 'AI Virtual Company Portal Access',
@@ -652,6 +668,14 @@ export const TRANSLATIONS: Record<LanguageCode, UiTranslations> = {
     pushRemoteBtn: 'Push Remote',
     invoiceBtn: 'Invoice',
     buildConsoleBtn: 'Stream Live',
+    openFullPopupBtn: 'Pop-up Penuh',
+    revisionBtn: 'Revisi',
+    continueDevTitle: 'Revisi · Lanjutkan Development',
+    revisionPlaceholder: 'Jelaskan fitur baru, ubahan tampilan, atau perbaikan kode yang ingin dilanjutkan...',
+    submitRevisionBtn: 'Jalankan Revisi',
+    revisingBtn: 'Merevisi...',
+    revisionTargetLabel: 'Target File',
+    allProjectFilesLabel: 'Seluruh Proyek (Otomatis)',
     roleBoardAdmin: 'Board Admin',
     roleClientPortal: 'Portal Klien',
     loginTitle: 'Akses Portal Perusahaan Virtual AI',

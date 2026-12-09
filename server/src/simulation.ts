@@ -3286,6 +3286,255 @@ export class CompanySimulation {
     return project;
   }
 
+  public async reviseProject(
+    slug: string,
+    instructions: string,
+    targetFilename?: string
+  ): Promise<RealProjectState | null> {
+    const project = this.projects.find((p) => p.slug === slug);
+    if (!project) return null;
+
+    const cleanInstructions = instructions.trim();
+    if (!cleanInstructions) {
+      throw new Error('Revision instructions are required.');
+    }
+
+    const projectDir = this.workspace.getProjectDir(project.slug);
+    this.ensureFullstackProjectFiles(project, false);
+
+    project.codegenStatus = 'generating';
+    project.stage = 'building';
+    this.appendProjectBuildLog(
+      project,
+      'codegen',
+      'info',
+      `Revision started${targetFilename ? ` (${targetFilename})` : ''}: ${cleanInstructions.slice(0, 140)}`
+    );
+    this.postMessage(
+      'board_user',
+      'fullstack',
+      'engineering',
+      this.txt(
+        `Revision request on "${project.title}"${targetFilename ? ` (${targetFilename})` : ''}: ${cleanInstructions}`,
+        `Permintaan revisi pada "${project.title}"${targetFilename ? ` (${targetFilename})` : ''}: ${cleanInstructions}`
+      )
+    );
+    const fullstack = this.agents.find((a) => a.id === 'fullstack');
+    if (fullstack) {
+      fullstack.statusNote = this.txt(
+        `Revising ${project.slug}`,
+        `Revisi ${project.slug}`
+      );
+      fullstack.speechBubble = this.txt(
+        `Revisi: ${cleanInstructions.slice(0, 48)}`,
+        `Revisi: ${cleanInstructions.slice(0, 48)}`
+      );
+      fullstack.speechExpiresAt = Date.now() + 6500;
+    }
+    this.broadcast({ type: 'project_upsert', payload: project });
+
+    const candidateNames = Array.from(
+      new Set([
+        ...(targetFilename ? [targetFilename] : []),
+        'index.html',
+        'styles.css',
+        'app.js',
+        'src/domain.mjs',
+        'src/server.mjs',
+        'src/server.py',
+        'tests/app.test.mjs',
+        'tests/test_app.py',
+        'schema.sql',
+        '01-product-spec.md',
+      ])
+    );
+    const currentFiles: Record<string, string> = {};
+    for (const rel of candidateNames) {
+      const content = this.workspace.readProjectFile(project.slug, rel);
+      if (content !== null) currentFiles[rel] = content;
+    }
+
+    const llmRes = await this.brain.reviseProjectFiles(
+      project.slug,
+      project.title,
+      project.techStack ?? 'nodejs',
+      currentFiles,
+      cleanInstructions,
+      targetFilename,
+      this.config.language
+    );
+
+    const writtenFiles: string[] = [];
+    if (llmRes && Object.keys(llmRes.files).length > 0) {
+      for (const [relPath, body] of Object.entries(llmRes.files)) {
+        this.workspace.writeProjectFile(
+          project,
+          relPath,
+          body,
+          'fullstack',
+          `Revision (${llmRes.source})`
+        );
+        writtenFiles.push(relPath);
+      }
+      project.generationSource = llmRes.source;
+    } else {
+      const stamp = new Date().toISOString();
+      const escHtml = (val: string) =>
+        val
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;');
+
+      const existingSpec =
+        currentFiles['01-product-spec.md'] ?? `# Product Specification: ${project.title}\n`;
+      const updatedSpec = `${existingSpec.trimEnd()}\n\n## Revision (${stamp})\n- **Scope**: ${targetFilename || 'Full Project'}\n- **Notes**: ${cleanInstructions}\n`;
+      this.workspace.writeProjectFile(
+        project,
+        '01-product-spec.md',
+        updatedSpec,
+        'cpo',
+        'Revision Spec'
+      );
+      writtenFiles.push('01-product-spec.md');
+
+      if (currentFiles['index.html']) {
+        let html = currentFiles['index.html'];
+        const revisionBlock = `<section id="avc-revision-banner" class="card" style="margin-top:20px;border-color:var(--accent);">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+          <strong style="color:var(--accent);">Revision Applied</strong>
+          <span class="badge">${escHtml(stamp.slice(0, 19).replace('T', ' '))} UTC</span>
+        </div>
+        <p style="margin:8px 0 0;">${escHtml(cleanInstructions)}</p>
+      </section>`;
+        if (/<section id="avc-revision-banner"[\s\S]*?<\/section>/.test(html)) {
+          html = html.replace(
+            /<section id="avc-revision-banner"[\s\S]*?<\/section>/,
+            revisionBlock
+          );
+        } else if (html.includes('</main>')) {
+          html = html.replace('</main>', `      ${revisionBlock}\n    </main>`);
+        }
+        this.workspace.writeProjectFile(
+          project,
+          'index.html',
+          html,
+          'frontend',
+          'Revision UI'
+        );
+        writtenFiles.push('index.html');
+      }
+
+      if (
+        targetFilename &&
+        currentFiles[targetFilename] &&
+        !writtenFiles.includes(targetFilename)
+      ) {
+        const cleanComment = cleanInstructions.replace(/[\r\n]+/g, ' ').slice(0, 140);
+        const existingTarget = currentFiles[targetFilename];
+        let nextTarget = existingTarget;
+        if (targetFilename.endsWith('.css')) {
+          nextTarget = `${existingTarget.trimEnd()}\n\n/* Revision (${stamp}): ${cleanComment.replace(/\*\//g, '')} */\n`;
+        } else if (
+          targetFilename.endsWith('.js') ||
+          targetFilename.endsWith('.mjs')
+        ) {
+          nextTarget = `${existingTarget.trimEnd()}\n\n// Revision (${stamp}): ${cleanComment}\n`;
+        } else if (targetFilename.endsWith('.py') || targetFilename.endsWith('.sql')) {
+          const prefix = targetFilename.endsWith('.sql') ? '--' : '#';
+          nextTarget = `${existingTarget.trimEnd()}\n\n${prefix} Revision (${stamp}): ${cleanComment}\n`;
+        } else if (targetFilename.endsWith('.md')) {
+          nextTarget = `${existingTarget.trimEnd()}\n\n### Revision (${stamp})\n${cleanInstructions}\n`;
+        }
+        if (nextTarget !== existingTarget) {
+          this.workspace.writeProjectFile(
+            project,
+            targetFilename,
+            nextTarget,
+            'fullstack',
+            'Revision Patch'
+          );
+          writtenFiles.push(targetFilename);
+        }
+      }
+    }
+
+    await this.gitManager.ensureRepoInitialized(projectDir, project.title);
+    const branchName = `rev/${slug.slice(0, 12)}-${randomUUID().slice(0, 4)}`;
+    const prRes = await this.gitManager.commitFeatureBranch(
+      projectDir,
+      branchName,
+      fullstack?.name ?? "Liam O'Connor",
+      'fullstack@ai-virtual-company.local',
+      `feat(revision): ${cleanInstructions.slice(0, 72)}`
+    );
+    const mergeRes = await this.gitManager.mergePullRequest(
+      projectDir,
+      prRes.branch,
+      'Victor Hugo',
+      `Revision: ${cleanInstructions.slice(0, 64)}`
+    );
+    if (project.gitRepo) {
+      project.gitRepo.initialized = true;
+      project.gitRepo.pullRequests.push({
+        id: `pr-rev-${randomUUID().slice(0, 4)}`,
+        taskId: 'revision',
+        title: `Revisi: ${cleanInstructions.slice(0, 60)}`,
+        branch: prRes.branch,
+        baseBranch: 'main',
+        commitSha: prRes.commitSha,
+        mergeCommitSha: mergeRes.mergeCommitSha,
+        authorId: 'fullstack',
+        reviewerId: 'code_reviewer',
+        status: 'merged',
+        diffSummary: prRes.diffSummary,
+        filesChanged: prRes.filesChanged,
+        createdAt: Date.now(),
+        mergedAt: Date.now(),
+      });
+      project.gitRepo.latestCommitSha =
+        mergeRes.mergeCommitSha ?? prRes.commitSha ?? project.gitRepo.latestCommitSha;
+    }
+
+    this.appendProjectBuildLog(
+      project,
+      'git_pr',
+      'stdout',
+      `Revision merged (${prRes.branch} -> main): ${writtenFiles.join(', ')}`
+    );
+
+    const res = await this.verifier.verifyProjectDirectory(projectDir, project.slug);
+    project.codegenStatus = llmRes ? 'ai_ready' : 'scaffold_ready';
+    project.stage =
+      res.buildPassed && res.qaPassed
+        ? this.isReleaseApproved(project)
+          ? 'live'
+          : 'pending_deploy'
+        : 'verifying';
+    this.applyVerificationResult(project, res);
+
+    this.postMessage(
+      'fullstack',
+      'ceo',
+      'engineering',
+      this.txt(
+        `Revision completed on "${project.title}" (${writtenFiles.length} file(s) updated, ${res.testSummary}).`,
+        `Revisi selesai pada "${project.title}" (${writtenFiles.length} file diperbarui, ${res.testSummary}).`
+      )
+    );
+    this.appendAgentLog(
+      'fullstack',
+      'work',
+      this.txt(
+        `Completed revision (${prRes.branch}): ${cleanInstructions.slice(0, 60)}`,
+        `Menyelesaikan revisi (${prRes.branch}): ${cleanInstructions.slice(0, 60)}`
+      )
+    );
+    this.broadcast({ type: 'project_upsert', payload: project });
+    this.persist();
+    return project;
+  }
+
   private runRealVerificationAsync(project: RealProjectState): void {
     if (this.disposed || this.inFlightVerifications.has(project.slug)) return;
     this.inFlightVerifications.add(project.slug);

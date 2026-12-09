@@ -7,6 +7,7 @@ import type {
   LanguageCode,
   WorkTask,
 } from '../../../shared/types';
+import { formatAgentLabel } from '../../../shared/roster';
 import type { UiTranslations } from '../i18n';
 import { AgentAvatarFace } from './AgentAvatarFace';
 import { StreamingText, useLiveTypingIds } from './StreamingText';
@@ -90,13 +91,13 @@ export function AgentInspectorDrawer({
           <AgentAvatarFace agent={agent} size={42} />
           <div>
             <div className="flex items-center gap-2">
-              <h3 className="text-sm font-bold text-white">{agent.title}</h3>
+              <h3 className="text-sm font-bold text-white">{formatAgentLabel(agent)}</h3>
               <span className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-slate-300">
                 {agent.gender === 'female' ? '♀' : '♂'}
               </span>
             </div>
             <p className="text-xs text-slate-400">
-              {agent.name} · {agent.department.toUpperCase()} ·{' '}
+              {agent.department.toUpperCase()} ·{' '}
               {(agent.appearance?.outfitStyle ?? 'executive_suit').replace('_', ' ')}
             </p>
           </div>
@@ -370,7 +371,7 @@ export function AgentInspectorDrawer({
                 placeholder={
                   listeningVoice
                     ? t.voiceListening
-                    : `${t.messagePlaceholder} ${agent.title}...`
+                    : `${t.messagePlaceholder} ${formatAgentLabel(agent)}...`
                 }
                 className="flex-1 rounded-full border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-white placeholder-slate-500 focus:border-cyan-400 focus:outline-none"
               />

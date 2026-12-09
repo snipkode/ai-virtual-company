@@ -164,6 +164,37 @@ test('Board Directive Software Factory builds multi-file app, runs real node --t
     assert.match(htmlText, /id="field-patient"/);
     assert.match(htmlText, /id="field-schedule"/);
 
+    // Verify Revision / Continue Development endpoint updates files, merges PR, and re-verifies
+    const reviseRes = await fetch(`${baseUrl}/api/projects/${slug}/revise`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        instructions: 'Tambahkan banner jam operasional klinik 08:00 - 20:00 WIB',
+        filename: 'index.html',
+      }),
+    });
+    assert.equal(reviseRes.status, 200);
+    const revisedBody = (await reviseRes.json()) as {
+      ok: boolean;
+      project: {
+        buildPassed: boolean;
+        qaPassed: boolean;
+        securityPassed: boolean;
+        gitRepo?: { pullRequests: Array<{ branch: string }> };
+      };
+    };
+    assert.equal(revisedBody.ok, true);
+    assert.equal(revisedBody.project.buildPassed, true);
+    assert.equal(revisedBody.project.qaPassed, true);
+    assert.equal(revisedBody.project.securityPassed, true);
+    assert.ok(
+      revisedBody.project.gitRepo?.pullRequests.some((pr) =>
+        pr.branch.startsWith('rev/')
+      )
+    );
+    const revisedHtml = await (await fetch(`${baseUrl}${previewUrl}`)).text();
+    assert.match(revisedHtml, /jam operasional klinik 08:00 - 20:00 WIB/);
+
     // Verify SQLite CRM lead submission & retrieval API
     const leadRes = await fetch(`${baseUrl}/api/projects/${slug}/leads`, {
       method: 'POST',

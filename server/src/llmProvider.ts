@@ -709,6 +709,58 @@ Return corrected complete files using ===FILE: <path>=== ... ===END_FILE=== bloc
     return Object.keys(repaired).length > 0 ? repaired : null;
   }
 
+  public async reviseProjectFiles(
+    slug: string,
+    title: string,
+    techStack: 'nodejs' | 'python',
+    currentFiles: Record<string, string>,
+    instructions: string,
+    targetFilename?: string,
+    language: LanguageCode = 'en'
+  ): Promise<{
+    source: 'claude_api' | 'ollama_q4' | 'opencode_ai' | 'live_llm';
+    files: Record<string, string>;
+  } | null> {
+    if (this.settings.mode === 'offline_autopilot') return null;
+
+    const uiLang = language === 'id' ? 'Bahasa Indonesia' : 'English';
+    const orderedNames = [
+      ...(targetFilename && currentFiles[targetFilename] ? [targetFilename] : []),
+      ...Object.keys(currentFiles).filter((n) => n !== targetFilename),
+    ].slice(0, 8);
+
+    const fileBundleText = orderedNames
+      .map((name) => `===FILE: ${name}===\n${currentFiles[name].slice(0, 3200)}\n===END_FILE===`)
+      .join('\n\n');
+
+    const systemPrompt = `You are an autonomous Senior Fullstack Engineering team continuing development (revision) on an existing ${techStack} project.
+Apply the Board's revision request cleanly while keeping ALL syntax checks, automated tests, and security rules passing.
+Safety rules: in app.js NEVER use innerHTML =, eval(), or new Function; use textContent/createElement.
+Write UI copy in ${uiLang}.
+Return ONLY the modified/added complete files using strict delimiters:
+===FILE: <path>===
+<complete file content>
+===END_FILE===`;
+
+    const userPrompt = `Project: ${title} (${slug})
+Stack: ${techStack}
+${targetFilename ? `Primary Focus File: ${targetFilename}\n` : ''}Revision Instructions:
+${instructions}
+
+Current Project Files:
+${fileBundleText}
+
+Return updated complete files using ===FILE: <path>=== ... ===END_FILE=== blocks.`;
+
+    const live = await this.callChatCompletion(systemPrompt, userPrompt, 7000, true);
+    if (!live) return null;
+
+    const revised = this.parseDelimitedFiles(live.text);
+    return Object.keys(revised).length > 0
+      ? { source: this.settings.mode, files: revised }
+      : null;
+  }
+
   private parseDelimitedFiles(rawText: string): Record<string, string> {
     const out: Record<string, string> = {};
     const regex = /===FILE:\s*([^\n=]+?)===\s*\r?\n([\s\S]*?)===END_FILE===/g;

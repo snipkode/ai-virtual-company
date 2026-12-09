@@ -652,6 +652,38 @@ export function createVirtualCompanyServer(
     }
   });
 
+  app.post('/api/projects/:slug/revise', writeLimiter, requireBoardAuth, async (req, res, next) => {
+    try {
+      const slug = paramStr(req.params.slug);
+      if (!SAFE_SLUG_RE.test(slug)) {
+        res.status(400).json({ error: 'Invalid project slug.' });
+        return;
+      }
+      const body = (req.body ?? {}) as { instructions?: string; filename?: string };
+      const cleanInstructions = body.instructions?.trim() ?? '';
+      if (!cleanInstructions || cleanInstructions.length > 2000) {
+        res.status(400).json({ error: 'Revision instructions (1-2000 chars) are required.' });
+        return;
+      }
+      const cleanFilename = body.filename?.trim() || undefined;
+      if (
+        cleanFilename &&
+        (!SAFE_REL_PATH_RE.test(cleanFilename) || cleanFilename.includes('..'))
+      ) {
+        res.status(400).json({ error: 'Invalid target filename.' });
+        return;
+      }
+      const updated = await simulation.reviseProject(slug, cleanInstructions, cleanFilename);
+      if (!updated) {
+        res.status(404).json({ error: 'Project not found.' });
+        return;
+      }
+      res.json({ ok: true, project: updated });
+    } catch (err) {
+      next(err);
+    }
+  });
+
   app.get('/api/projects/:slug/export.zip', requireReadAuth, (req, res) => {
     const slug = paramStr(req.params.slug);
     const auth = (req as Request & { auth?: AuthStatusResponse }).auth!;

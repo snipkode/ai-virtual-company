@@ -51,6 +51,9 @@ const ContainerLogsModal = lazy(() =>
 const BuildStreamModal = lazy(() =>
   import('./components/Modals').then((m) => ({ default: m.BuildStreamModal }))
 );
+const ProjectDetailModal = lazy(() =>
+  import('./components/Modals').then((m) => ({ default: m.ProjectDetailModal }))
+);
 
 export function App() {
   const [state, setState] = useState<CompanyStateSnapshot | null>(null);
@@ -78,6 +81,11 @@ export function App() {
     netIo?: string;
   } | null>(null);
   const [inspectedBuildStreamSlug, setInspectedBuildStreamSlug] = useState<string | null>(null);
+  const [inspectedProjectModal, setInspectedProjectModal] = useState<{
+    slug: string;
+    openRevision: boolean;
+    filename?: string;
+  } | null>(null);
   const [showDirectiveModal, setShowDirectiveModal] = useState(false);
   const [showLlmModal, setShowLlmModal] = useState(false);
   const [topBarHidden, setTopBarHidden] = useState(false);
@@ -407,7 +415,10 @@ export function App() {
     });
   };
 
-  const handleInspectProjectFile = async (slug: string, filename: string) => {
+  const fetchProjectFileContent = async (
+    slug: string,
+    filename: string
+  ): Promise<string | null> => {
     const encodedPath = filename
       .split('/')
       .map((seg) => encodeURIComponent(seg))
@@ -416,14 +427,54 @@ export function App() {
       `/api/projects/${encodeURIComponent(slug)}/files/${encodedPath}`,
       { headers: authHeaders() }
     );
-    if (res.ok) {
-      const data = (await res.json()) as { filename: string; content: string };
+    if (!res.ok) return null;
+    const data = (await res.json()) as { filename: string; content: string };
+    return data.content;
+  };
+
+  const handleInspectProjectFile = async (slug: string, filename: string) => {
+    const content = await fetchProjectFileContent(slug, filename);
+    if (content !== null) {
       setInspectedProjectFile({
         slug,
-        filename: data.filename,
-        content: data.content,
+        filename,
+        content,
       });
     }
+  };
+
+  const handleReviseProject = async (
+    slug: string,
+    instructions: string,
+    filename?: string
+  ): Promise<boolean> => {
+    const res = await apiMutate(
+      `/api/projects/${encodeURIComponent(slug)}/revise`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ instructions, filename }),
+      }
+    );
+    if (!res.ok) return false;
+    const data = (await res.json().catch(() => null)) as {
+      ok?: boolean;
+      project?: RealProjectState;
+    } | null;
+    if (data?.project) {
+      const revised = data.project;
+      setState((prev) =>
+        prev
+          ? {
+              ...prev,
+              projects: (prev.projects ?? []).map((p) =>
+                p.slug === revised.slug ? revised : p
+              ),
+            }
+          : prev
+      );
+    }
+    return true;
   };
 
   const handleInspectPullRequest = async (
@@ -745,6 +796,13 @@ export function App() {
             onPruneDockerContainers={handlePruneDockerContainers}
             onDeployDocker={handleDeployDocker}
             onStopDocker={handleStopDocker}
+            onOpenProjectModal={(slug, options) =>
+              setInspectedProjectModal({
+                slug,
+                openRevision: Boolean(options?.openRevision),
+                filename: options?.filename,
+              })
+            }
             onOpenDirectiveModal={() => setShowDirectiveModal(true)}
             onSendMessage={handleSendAgentMessage}
           />
@@ -783,6 +841,20 @@ export function App() {
         {inspectedProjectFile && (
           <ProjectFilePreviewModal
             file={inspectedProjectFile}
+            revisionLabel={t.revisionBtn}
+            onStartRevision={
+              isClientPortal
+                ? undefined
+                : () => {
+                    const target = inspectedProjectFile;
+                    setInspectedProjectFile(null);
+                    setInspectedProjectModal({
+                      slug: target.slug,
+                      openRevision: true,
+                      filename: target.filename,
+                    });
+                  }
+            }
             onClose={() => setInspectedProjectFile(null)}
           />
         )}
@@ -816,6 +888,34 @@ export function App() {
                 lines: bp.buildLogs ?? [],
               }}
               onClose={() => setInspectedBuildStreamSlug(null)}
+            />
+          );
+        })()}
+
+        {inspectedProjectModal && (() => {
+          const prj = (state.projects ?? []).find(
+            (p) => p.slug === inspectedProjectModal.slug
+          );
+          if (!prj) return null;
+          return (
+            <ProjectDetailModal
+              project={prj}
+              currency={currency}
+              language={language}
+              isClientPortal={isClientPortal}
+              authToken={authToken}
+              initialRevisionOpen={inspectedProjectModal.openRevision}
+              initialFilename={inspectedProjectModal.filename}
+              t={t}
+              onClose={() => setInspectedProjectModal(null)}
+              onFetchFile={fetchProjectFileContent}
+              onReviseProject={handleReviseProject}
+              onInspectPullRequest={handleInspectPullRequest}
+              onCreateCheckoutInvoice={handleCreateCheckoutInvoice}
+              onPushGitRemote={handlePushGitRemote}
+              onInspectDockerLogs={handleInspectDockerLogs}
+              onDeployDocker={handleDeployDocker}
+              onStopDocker={handleStopDocker}
             />
           );
         })()}

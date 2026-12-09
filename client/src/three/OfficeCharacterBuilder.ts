@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
-import { COMPANY_ROSTER } from '../../../shared/roster';
+import { COMPANY_ROSTER, formatAgentLabel } from '../../../shared/roster';
 import type { AgentActivityState } from '../../../shared/types';
 import { createBadgeTexture } from './OfficeTextures';
 
@@ -76,7 +76,7 @@ export function createBadgeSpriteHD(title: string, accentColor: string): THREE.S
   const sprite = new THREE.Sprite(
     new THREE.SpriteMaterial({ map: texture, transparent: true, depthTest: false })
   );
-  sprite.scale.set(1.78, 0.39, 1);
+  sprite.scale.set(2.05, 0.41, 1);
   return sprite;
 }
 
@@ -413,7 +413,7 @@ export function buildCharactersHD(
     buildHairStyleHD(headGroup, app.hairStyle, hairMat, accentMat);
 
     // Role Label Sprite
-    const labelSprite = createBadgeSpriteHD(bp.title, bp.accentColor);
+    const labelSprite = createBadgeSpriteHD(formatAgentLabel(bp), bp.accentColor);
     labelSprite.position.set(0, 2.0, 0);
     root.add(labelSprite);
 

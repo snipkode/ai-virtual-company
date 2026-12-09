@@ -23,6 +23,7 @@ import {
   VolumeX,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import { formatAgentLabel } from '../../../shared/roster';
 import type {
   AgentRuntimeState,
   AgentWorkLogEntry,
@@ -298,7 +299,7 @@ export function CctvMonitorPanel({
           </span>
           {selectedAgent && (
             <span className="rounded-lg bg-cyan-950/85 border border-cyan-400/40 px-1.5 py-0.5 text-cyan-200 backdrop-blur-md">
-              {t.lockedLabel} {selectedAgent.title}
+              {t.lockedLabel} {formatAgentLabel(selectedAgent)}
             </span>
           )}
         </div>
@@ -669,7 +670,7 @@ export function CctvMonitorPanel({
                       className="shrink-0 font-bold"
                       style={{ color: ag?.accentColor ?? '#38bdf8' }}
                     >
-                      {ag?.title ?? entry.agentId}
+                      {ag ? formatAgentLabel(ag) : entry.agentId}
                     </span>
                     <span className="truncate text-slate-200">
                       {entry.message}

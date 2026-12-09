@@ -9,10 +9,12 @@ import {
   GitBranch,
   GitPullRequest,
   Layers,
+  Maximize2,
   MessageSquare,
   Plus,
   Send,
   ShieldAlert,
+  Sparkles,
   Square,
   Terminal,
   Trash2,
@@ -34,6 +36,7 @@ import type {
   SupportTicket,
   WorkTask,
 } from '../../../shared/types';
+import { formatAgentLabel } from '../../../shared/roster';
 import { formatMoney, type CurrencyCode } from '../currency';
 import { localizeTaskTitle, type UiTranslations } from '../i18n';
 import { AgentAvatarFace } from './AgentAvatarFace';
@@ -71,6 +74,10 @@ interface RightSidebarProps {
   onPruneDockerContainers: () => Promise<void>;
   onDeployDocker: (slug: string) => Promise<void>;
   onStopDocker: (slug: string) => Promise<void>;
+  onOpenProjectModal?: (
+    slug: string,
+    options?: { openRevision?: boolean; filename?: string }
+  ) => void;
   onOpenDirectiveModal?: () => void;
   onSendMessage?: (agentId: string, text: string) => Promise<void>;
 }
@@ -104,6 +111,7 @@ export function RightSidebar({
   onPruneDockerContainers,
   onDeployDocker,
   onStopDocker,
+  onOpenProjectModal,
   onOpenDirectiveModal,
   onSendMessage,
 }: RightSidebarProps) {
@@ -169,7 +177,7 @@ export function RightSidebar({
     if (id === 'board_user') return t.boardObserver;
     if (id === 'all') return t.allDepartments;
     const found = agentLookup.get(id);
-    return found ? `${found.title} (${found.name.split(' ')[0]})` : id.toUpperCase();
+    return found ? formatAgentLabel(found) : id.toUpperCase();
   };
 
   const filteredMessages = messages.filter(
@@ -447,7 +455,7 @@ export function RightSidebar({
                   >
                     {agents.map((ag) => (
                       <option key={ag.id} value={ag.id}>
-                        {ag.title} ({ag.name.split(' ')[0]})
+                        {formatAgentLabel(ag)}
                       </option>
                     ))}
                   </select>
@@ -476,7 +484,11 @@ export function RightSidebar({
                     placeholder={
                       chatListening
                         ? t.voiceListening
-                        : `${t.messagePlaceholder} ${agentLookup.get(chatTargetId)?.title ?? 'AI'}...`
+                        : `${t.messagePlaceholder} ${
+                            agentLookup.get(chatTargetId)
+                              ? formatAgentLabel(agentLookup.get(chatTargetId)!)
+                              : 'Agent'
+                          }...`
                     }
                     className="flex-1 rounded-full border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-white placeholder-slate-500 focus:border-cyan-400 focus:outline-none"
                   />
@@ -651,6 +663,17 @@ export function RightSidebar({
                             {t.sdlcStageLabels[prj.sdlcStage] ?? prj.sdlcStage}
                           </span>
                         )}
+                        {onOpenProjectModal && (
+                          <button
+                            type="button"
+                            onClick={() => onOpenProjectModal(prj.slug)}
+                            className="inline-flex items-center gap-1 rounded border border-cyan-500/40 bg-cyan-500/15 px-1.5 py-0.5 font-mono text-[9px] font-semibold text-cyan-200 hover:bg-cyan-500/25 cursor-pointer"
+                            title={t.openFullPopupBtn}
+                          >
+                            <Maximize2 className="h-2.5 w-2.5" />
+                            <span>{t.openFullPopupBtn}</span>
+                          </button>
+                        )}
                       </div>
                     </div>
 
@@ -787,8 +810,23 @@ export function RightSidebar({
 
                     {prj.files.length > 0 && (
                       <div>
-                        <div className="mb-1 text-[10px] text-slate-400">
-                          {t.generatedFilesLabel}
+                        <div className="mb-1 flex items-center justify-between gap-2">
+                          <span className="text-[10px] text-slate-400">
+                            {t.generatedFilesLabel}
+                          </span>
+                          {!isClientPortal && onOpenProjectModal && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onOpenProjectModal(prj.slug, { openRevision: true })
+                              }
+                              className="inline-flex items-center gap-1 rounded border border-fuchsia-500/45 bg-fuchsia-500/15 px-1.5 py-0.5 font-mono text-[9px] font-bold text-fuchsia-200 hover:bg-fuchsia-500/25 cursor-pointer"
+                              title={t.continueDevTitle}
+                            >
+                              <Sparkles className="h-2.5 w-2.5" />
+                              {t.revisionBtn}
+                            </button>
+                          )}
                         </div>
                         <div className="flex flex-wrap gap-1">
                           {prj.files.map((f) => (
@@ -1056,7 +1094,7 @@ export function RightSidebar({
                       <div className="flex items-center gap-1.5 min-w-0 text-slate-300">
                         <AgentAvatarFace agent={assignee} size={20} />
                         <span className="truncate font-medium">
-                          {assignee?.title ?? task.assigneeId}
+                          {assignee ? formatAgentLabel(assignee) : task.assigneeId}
                         </span>
                       </div>
 
@@ -1407,10 +1445,10 @@ export function RightSidebar({
                         <AgentAvatarFace agent={agent} size={28} />
                         <div>
                           <div className="text-xs font-semibold text-white">
-                            {agent.title}
+                            {formatAgentLabel(agent)}
                           </div>
                           <div className="text-[11px] text-slate-400">
-                            {agent.name} · {agent.gender === 'female' ? '♀' : '♂'}
+                            {agent.department.toUpperCase()} · {agent.gender === 'female' ? '♀' : '♂'}
                           </div>
                         </div>
                       </div>
