@@ -1376,6 +1376,15 @@ tests
     const profile = this.buildBespokeProfile(slug, title, description);
     const entity = entityArg ?? this.describeProjectEntity(title, description);
 
+    if (
+      /(landing\s*page|company\s*profile|compro|profil\s*(usaha|perusahaan|toko))/.test(
+        text
+      ) &&
+      !/(pos|kasir|cashier|chatbot|chat|bot)/.test(text)
+    ) {
+      return null;
+    }
+
     // Interactive Python Chatbot MVP Web App + Python HTTP Container
     if (/(chatbot|chat|bot|assistant|asisten|tanya|faq|cs|mvp)/.test(text)) {
       const indexHtml = `<!doctype html>
@@ -2296,23 +2305,55 @@ footer { border-top: 1px solid var(--border); padding: 28px 0; margin-top: 56px;
     const safeHeadline = this.escapeHtml(headline);
     const safeSub = this.escapeHtml(subheadline);
     const safeCta = this.escapeHtml(options?.cta || 'Get Early Access');
-    const features = options?.features ?? [
-      {
-        title: 'Multi-Agent Execution',
-        detail:
-          'Product, Engineering, QA, Security, and Marketing collaborate autonomously from brief to production.',
-      },
-      {
-        title: 'Real-Time Telemetry',
-        detail:
-          'Live operational visibility, cost tracking, and executive approval gates built into every release.',
-      },
-      {
-        title: 'Local & Cloud AI Ready',
-        detail:
-          'Runs on local Q4 Ollama models, Claude API, OpenCode Zen, or OpenAI-compatible providers with zero vendor lock-in.',
-      },
-    ];
+    const combinedText = `${title} ${headline} ${subheadline}`.toLowerCase();
+    const isHerbal = /(herbal|jamu|obat|apotek|rempah|kapsul|ekstrak)/.test(
+      combinedText
+    );
+    const isUmkm = !isHerbal && /(umkm|compro|toko|usaha|kuliner|bisnis|store)/.test(combinedText);
+
+    const badgeText = isHerbal
+      ? 'TOKO OBAT HERBAL ALAMI · BERSERTIFIKAT & TERUJI'
+      : isUmkm
+        ? 'PROFIL USAHA & KATALOG DIGITAL · TERVERIFIKASI'
+        : 'BOARD DIRECTIVE OUTPUT · QA & SECURITY VERIFIED';
+
+    const features =
+      options?.features ??
+      (isHerbal
+        ? [
+            {
+              title: '100% Ekstrak Herbal Murni',
+              detail:
+                'Diracik dari bahan alami pilihan seperti temulawak, kunyit, jahe merah, dan habbatussauda tanpa pengawet kimia.',
+            },
+            {
+              title: 'Standar Mutu & Izin Edar',
+              detail:
+                'Proses produksi higienis berstandar CPOTB dengan uji laboratorium dan pengawasan apoteker berpengalaman.',
+            },
+            {
+              title: 'Konsultasi & Pengiriman Cepat',
+              detail:
+                'Konsultasikan kebutuhan keluhan Anda dan terima paket herbal segar langsung ke rumah Anda.',
+            },
+          ]
+        : [
+            {
+              title: 'Multi-Agent Execution',
+              detail:
+                'Product, Engineering, QA, Security, and Marketing collaborate autonomously from brief to production.',
+            },
+            {
+              title: 'Real-Time Telemetry',
+              detail:
+                'Live operational visibility, cost tracking, and executive approval gates built into every release.',
+            },
+            {
+              title: 'Local & Cloud AI Ready',
+              detail:
+                'Runs on local Q4 Ollama models, Claude API, OpenCode Zen, or OpenAI-compatible providers with zero vendor lock-in.',
+            },
+          ]);
     const featureCardsHtml = features
       .slice(0, 3)
       .map(
@@ -2323,8 +2364,95 @@ footer { border-top: 1px solid var(--border); padding: 28px 0; margin-top: 56px;
       )
       .join('\n');
 
+    const tiers = isHerbal
+      ? [
+          {
+            name: 'Paket Imun Harian',
+            monthly: 'Rp 145.000',
+            annual: 'Rp 115.000',
+            desc: 'Kapsul Habbatussauda + Jahe Merah Hangat untuk daya tahan tubuh 30 hari.',
+            featured: false,
+          },
+          {
+            name: 'Paket Detoks & Lambung',
+            monthly: 'Rp 265.000',
+            annual: 'Rp 210.000',
+            desc: 'Ekstrak Kunyit Mas, Temulawak & Madu Hutan murni untuk pencernaan sehat.',
+            featured: true,
+          },
+          {
+            name: 'Paket Keluarga Alami',
+            monthly: 'Rp 490.000',
+            annual: 'Rp 390.000',
+            desc: 'Kombinasi lengkap 4 botol suplemen herbal + konsultasi gratis apoteker.',
+            featured: false,
+          },
+        ]
+      : [
+          {
+            name: 'Starter',
+            monthly: 'Rp 790.000',
+            annual: 'Rp 630.000',
+            desc: 'Up to 5 autonomous workflows & local Ollama Q4 support.',
+            featured: false,
+          },
+          {
+            name: 'Growth',
+            monthly: 'Rp 2.390.000',
+            annual: 'Rp 1.910.000',
+            desc: 'Full 22-agent department suite, QA/Security gates & BI dashboards.',
+            featured: true,
+          },
+          {
+            name: 'Enterprise',
+            monthly: 'Rp 7.900.000',
+            annual: 'Rp 6.300.000',
+            desc: 'Dedicated VPC deployment, SSO, audit logs & custom SLAs.',
+            featured: false,
+          },
+        ];
+
+    const tierCardsHtml = tiers
+      .map(
+        (tier) => `          <div class="card"${tier.featured ? ' style="border-color: var(--primary)"' : ''}>
+            <h3>${this.escapeHtml(tier.name)}</h3>
+            <div class="price" data-monthly="${this.escapeHtml(tier.monthly)}" data-annual="${this.escapeHtml(tier.annual)}">${this.escapeHtml(tier.monthly)}</div>
+            <p>${this.escapeHtml(tier.desc)}</p>
+          </div>`
+      )
+      .join('\n');
+
+    const navFeaturesLabel = isHerbal ? 'Keunggulan' : 'Features';
+    const navPricingLabel = isHerbal ? 'Katalog Paket' : 'Pricing';
+    const calcHeading = isHerbal
+      ? 'Kalkulator Estimasi Hemat Paket Herbal'
+      : 'Interactive Team Savings Calculator';
+    const calcDesc = isHerbal
+      ? 'Sesuaikan jumlah anggota keluarga untuk estimasi kebutuhan paket herbal bulanan:'
+      : 'Adjust team size to estimate monthly engineering & ops savings (IDR):';
+    const calcRangeLabel = isHerbal
+      ? 'Jumlah Anggota Keluarga: <strong id="teamCount">4</strong> orang'
+      : 'Team Size: <strong id="teamCount">12</strong> engineers';
+    const calcInitialValue = isHerbal ? '4' : '12';
+    const calcInitialOutput = isHerbal
+      ? 'Rp 51.200.000 / bulan'
+      : 'Rp 153.600.000 / bulan';
+    const pricingHeading = isHerbal
+      ? 'Pilihan Paket Obat Herbal Alami (IDR)'
+      : 'Simple Transparent Pricing (IDR)';
+    const billMonthlyLabel = isHerbal ? 'Pembelian Satuan' : 'Monthly';
+    const billAnnualLabel = isHerbal ? 'Langganan Rutin (-20%)' : 'Annual (-20%)';
+    const ctaSectionTitle = isHerbal
+      ? 'Konsultasi & Pemesanan Obat Herbal'
+      : `Launch With Your AI Team Today`;
+    const ctaSectionDesc = isHerbal
+      ? 'Masukkan email Anda untuk menerima katalog lengkap, panduan racikan herbal, dan promo khusus.'
+      : 'Submit your email to capture a real lead directly into the AI Virtual Company CRM & KPI tracker.';
+    const ctaInputPlaceholder = isHerbal ? 'pelanggan@herbal.id' : 'founder@company.com';
+    const ctaSubmitLabel = isHerbal ? 'Minta Katalog & Konsultasi' : 'Join Waitlist';
+
     return `<!doctype html>
-<html lang="en">
+<html lang="${isHerbal || isUmkm ? 'id' : 'en'}">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -2335,20 +2463,20 @@ footer { border-top: 1px solid var(--border); padding: 28px 0; margin-top: 56px;
     <header class="container nav">
       <div class="brand">${safeTitle}</div>
       <div class="cta-row">
-        <a href="#features" class="btn-secondary">Features</a>
-        <a href="#pricing" class="btn-secondary">Pricing</a>
+        <a href="#features" class="btn-secondary">${navFeaturesLabel}</a>
+        <a href="#pricing" class="btn-secondary">${navPricingLabel}</a>
         <a href="#waitlist" class="btn-primary">${safeCta}</a>
       </div>
     </header>
 
     <main class="container">
       <section class="hero">
-        <span class="badge">BOARD DIRECTIVE OUTPUT · QA & SECURITY VERIFIED</span>
+        <span class="badge">${badgeText}</span>
         <h1>${safeHeadline}</h1>
         <p>${safeSub}</p>
         <div class="cta-row">
           <a href="#waitlist" class="btn-primary">${safeCta}</a>
-          <a href="#roi" class="btn-secondary">Calculate ROI</a>
+          <a href="#roi" class="btn-secondary">${isHerbal ? 'Hitung Kebutuhan' : 'Calculate ROI'}</a>
         </div>
       </section>
 
@@ -2357,44 +2485,30 @@ ${featureCardsHtml}
       </section>
 
       <section id="roi" class="roi-box">
-        <h2>Interactive Team Savings Calculator</h2>
-        <p style="color: var(--muted)">Adjust team size to estimate monthly engineering & ops savings (IDR):</p>
-        <label for="teamRange">Team Size: <strong id="teamCount">12</strong> engineers</label><br />
-        <input id="teamRange" type="range" min="2" max="100" value="12" style="width: 100%; max-width: 420px; margin-top: 10px" />
-        <div class="roi-result" id="roiOutput">Rp 153.600.000 / bulan</div>
+        <h2>${calcHeading}</h2>
+        <p style="color: var(--muted)">${calcDesc}</p>
+        <label for="teamRange">${calcRangeLabel}</label><br />
+        <input id="teamRange" type="range" min="1" max="100" value="${calcInitialValue}" style="width: 100%; max-width: 420px; margin-top: 10px" />
+        <div class="roi-result" id="roiOutput">${calcInitialOutput}</div>
       </section>
 
       <section id="pricing" style="text-align: center; margin-top: 48px;">
-        <h2>Simple Transparent Pricing (IDR)</h2>
+        <h2>${pricingHeading}</h2>
         <div class="pricing-toggle">
-          <button type="button" id="billMonthly" class="active">Monthly</button>
-          <button type="button" id="billAnnual">Annual (-20%)</button>
+          <button type="button" id="billMonthly" class="active">${billMonthlyLabel}</button>
+          <button type="button" id="billAnnual">${billAnnualLabel}</button>
         </div>
         <div class="grid-3">
-          <div class="card">
-            <h3>Starter</h3>
-            <div class="price" data-monthly="Rp 790.000" data-annual="Rp 630.000">Rp 790.000</div>
-            <p>Up to 5 autonomous workflows & local Ollama Q4 support.</p>
-          </div>
-          <div class="card" style="border-color: var(--primary)">
-            <h3>Growth</h3>
-            <div class="price" data-monthly="Rp 2.390.000" data-annual="Rp 1.910.000">Rp 2.390.000</div>
-            <p>Full 22-agent department suite, QA/Security gates & BI dashboards.</p>
-          </div>
-          <div class="card">
-            <h3>Enterprise</h3>
-            <div class="price" data-monthly="Rp 7.900.000" data-annual="Rp 6.300.000">Rp 7.900.000</div>
-            <p>Dedicated VPC deployment, SSO, audit logs & custom SLAs.</p>
-          </div>
+${tierCardsHtml}
         </div>
       </section>
 
       <section id="waitlist" class="hero" style="padding-bottom: 24px;">
-        <h2>Launch With Your AI Team Today</h2>
-        <p>Submit your email to capture a real lead directly into the AI Virtual Company CRM & KPI tracker.</p>
+        <h2>${ctaSectionTitle}</h2>
+        <p>${ctaSectionDesc}</p>
         <form id="leadForm" class="lead-form" data-slug="${this.escapeHtml(slug)}">
-          <input id="leadEmail" type="email" required placeholder="founder@company.com" />
-          <button type="submit" class="btn-primary">Join Waitlist</button>
+          <input id="leadEmail" type="email" required placeholder="${ctaInputPlaceholder}" />
+          <button type="submit" class="btn-primary">${ctaSubmitLabel}</button>
         </form>
         <div id="leadStatus" class="status-msg"></div>
       </section>

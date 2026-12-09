@@ -150,6 +150,96 @@ test('HybridAiBrain serializes local ollama_q4 requests and yields background ch
   }
 });
 
+test('HybridAiBrain streams Ollama /api/chat with 16K num_ctx and full project context on revisions', async () => {
+  let capturedUrl = '';
+  let capturedPayload: {
+    stream?: boolean;
+    keep_alive?: string;
+    options?: { num_ctx?: number; num_predict?: number };
+    messages?: Array<{ role: string; content: string }>;
+  } = {};
+
+  const mockOllamaNative = createServer((req, res) => {
+    capturedUrl = req.url ?? '';
+    const chunks: Buffer[] = [];
+    req.on('data', (chunk: Buffer) => chunks.push(chunk));
+    req.on('end', () => {
+      capturedPayload = JSON.parse(Buffer.concat(chunks).toString('utf-8')) as typeof capturedPayload;
+      res.writeHead(200, { 'Content-Type': 'application/x-ndjson' });
+      const parts = [
+        '===FILE: index.html===\n',
+        '<!doctype html><html><body><h1>Revised UMKM</h1></body></html>\n',
+        '===END_FILE===\n',
+      ];
+      let idx = 0;
+      const sendNext = () => {
+        if (idx < parts.length) {
+          res.write(JSON.stringify({ message: { content: parts[idx] }, done: false }) + '\n');
+          idx += 1;
+          setTimeout(sendNext, 15);
+        } else {
+          res.end(
+            JSON.stringify({
+              message: { content: '' },
+              done: true,
+              prompt_eval_count: 120,
+              eval_count: 45,
+            }) + '\n'
+          );
+        }
+      };
+      sendNext();
+    });
+  });
+
+  await new Promise<void>((resolve) => mockOllamaNative.listen(0, '127.0.0.1', resolve));
+  const { port } = mockOllamaNative.address() as AddressInfo;
+
+  try {
+    const brain = new HybridAiBrain({
+      mode: 'ollama_q4',
+      baseUrl: `http://127.0.0.1:${port}/v1`,
+      model: 'qwen2.5-coder:7b',
+    });
+
+    const largeHtml = '<!doctype html><html><body>' + 'x'.repeat(4500) + 'MARKER_END</body></html>';
+    const currentFiles: Record<string, string> = {
+      'index.html': largeHtml,
+      'styles.css': 'body{color:#fff}',
+      'app.js': 'console.log(1);',
+      'src/domain.mjs': 'export class AppStore {}',
+      'src/server.mjs': 'export function createProductServer() {}',
+      'tests/app.test.mjs': 'import test from "node:test";',
+      'schema.sql': 'CREATE TABLE records (id INTEGER);',
+      'db/init.sql': 'CREATE TABLE IF NOT EXISTS records (id SERIAL);',
+      'package.json': '{"name":"umkm"}',
+      '01-product-spec.md': '# Spec',
+    };
+
+    const revised = await brain.reviseProjectFiles(
+      'umkm-compro',
+      'UMKM Compro',
+      'nodejs',
+      currentFiles,
+      'Update hero heading',
+      'index.html',
+      'id'
+    );
+
+    assert.equal(capturedUrl, '/api/chat');
+    assert.equal(capturedPayload.stream, true);
+    assert.equal(capturedPayload.keep_alive, '15m');
+    assert.equal(capturedPayload.options?.num_ctx, 16384);
+    assert.equal(capturedPayload.options?.num_predict, 7000);
+    const userPrompt = capturedPayload.messages?.[1]?.content ?? '';
+    assert.ok(userPrompt.includes('MARKER_END'), 'Expected >3200 char file not to be truncated');
+    assert.ok(userPrompt.includes('db/init.sql'), 'Expected 9th/10th files in full context');
+    assert.ok(revised?.files['index.html']?.includes('Revised UMKM'));
+  } finally {
+    await new Promise<void>((resolve) => mockOllamaNative.close(() => resolve()));
+  }
+});
+
 test('Production server enforces security headers, readiness probe, traversal guard, and rate limit', async () => {
   const srv = createVirtualCompanyServer({
     dbPath: ':memory:',

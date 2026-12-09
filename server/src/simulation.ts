@@ -3333,6 +3333,11 @@ export class CompanySimulation {
     }
     this.broadcast({ type: 'project_upsert', payload: project });
 
+    const reportFiles = new Set([
+      '04-code-review.md',
+      '05-qa-report.md',
+      '06-security-audit.md',
+    ]);
     const candidateNames = Array.from(
       new Set([
         ...(targetFilename ? [targetFilename] : []),
@@ -3345,7 +3350,13 @@ export class CompanySimulation {
         'tests/app.test.mjs',
         'tests/test_app.py',
         'schema.sql',
+        'db/init.sql',
+        'package.json',
         '01-product-spec.md',
+        '02-marketing-copy.json',
+        ...project.files
+          .map((f) => f.filename)
+          .filter((name) => !reportFiles.has(name) || name === targetFilename),
       ])
     );
     const currentFiles: Record<string, string> = {};
@@ -3552,16 +3563,28 @@ export class CompanySimulation {
       ) {
         this.repairAttempted.add(project.slug);
         const sourceFiles: Record<string, string> = {};
-        for (const rel of [
-          'index.html',
-          'styles.css',
-          'app.js',
-          'src/server.py',
-          'src/server.mjs',
-          'src/domain.mjs',
-          'tests/test_app.py',
-          'tests/app.test.mjs',
-        ]) {
+        for (const rel of Array.from(
+          new Set([
+            'index.html',
+            'styles.css',
+            'app.js',
+            'src/server.py',
+            'src/server.mjs',
+            'src/domain.mjs',
+            'tests/test_app.py',
+            'tests/app.test.mjs',
+            'schema.sql',
+            'package.json',
+            ...project.files
+              .map((f) => f.filename)
+              .filter(
+                (name) =>
+                  name !== '04-code-review.md' &&
+                  name !== '05-qa-report.md' &&
+                  name !== '06-security-audit.md'
+              ),
+          ])
+        )) {
           const content = this.workspace.readProjectFile(project.slug, rel);
           if (content) sourceFiles[rel] = content;
         }

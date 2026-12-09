@@ -302,6 +302,8 @@ export function createVirtualCompanyServer(
   const writeLimiter = createRateLimiter(options.rateLimitMax ?? 120, 60_000);
 
   const httpServer = createServer(app);
+  // Allow long-running local Ollama vibecoding/revision requests (up to 16 min)
+  httpServer.requestTimeout = 960_000;
   const wss = new WebSocketServer({
     server: httpServer,
     path: '/ws',
