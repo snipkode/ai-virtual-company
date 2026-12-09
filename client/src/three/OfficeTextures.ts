@@ -676,3 +676,177 @@ export function drawAgentScreenCanvas(
   ctx.lineWidth = 3;
   ctx.strokeRect(1.5, 1.5, w - 3, h - 3);
 }
+
+/**
+ * Procedural human skin micro-pore bump & roughness maps for realistic close-up shading.
+ */
+export function createSkinMicroMaps(anisotropy: number): {
+  bumpMap: THREE.CanvasTexture;
+  roughnessMap: THREE.CanvasTexture;
+} {
+  const size = 256;
+  const [bumpCanvas, bCtx] = makeCanvas(size, size);
+  const [roughCanvas, rCtx] = makeCanvas(size, size);
+
+  bCtx.fillStyle = '#808080';
+  bCtx.fillRect(0, 0, size, size);
+  rCtx.fillStyle = '#7c7c7c';
+  rCtx.fillRect(0, 0, size, size);
+
+  let seed = 4242;
+  const rand = () => {
+    seed = (seed * 16807) % 2147483647;
+    return (seed - 1) / 2147483646;
+  };
+
+  // Micro skin pores and fine dermal ridges
+  for (let i = 0; i < 3200; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const r = 0.6 + rand() * 1.4;
+    const dark = rand() > 0.45;
+    bCtx.fillStyle = dark ? 'rgba(92,92,92,0.35)' : 'rgba(168,168,168,0.28)';
+    bCtx.beginPath();
+    bCtx.arc(x, y, r, 0, Math.PI * 2);
+    bCtx.fill();
+
+    rCtx.fillStyle = dark ? 'rgba(148,148,148,0.32)' : 'rgba(96,96,96,0.28)';
+    rCtx.beginPath();
+    rCtx.arc(x, y, r * 1.1, 0, Math.PI * 2);
+    rCtx.fill();
+  }
+
+  return {
+    bumpMap: finalizeTexture(bumpCanvas, anisotropy, { repeatX: 3, repeatY: 3, srgb: false }),
+    roughnessMap: finalizeTexture(roughCanvas, anisotropy, { repeatX: 3, repeatY: 3, srgb: false }),
+  };
+}
+
+/**
+ * Fine diagonal twill / knit fabric weave bump & roughness maps for tailored outfits.
+ */
+export function createFabricWeaveMaps(anisotropy: number): {
+  bumpMap: THREE.CanvasTexture;
+  roughnessMap: THREE.CanvasTexture;
+} {
+  const size = 256;
+  const [bumpCanvas, bCtx] = makeCanvas(size, size);
+  const [roughCanvas, rCtx] = makeCanvas(size, size);
+
+  bCtx.fillStyle = '#7a7a7a';
+  bCtx.fillRect(0, 0, size, size);
+  rCtx.fillStyle = '#a8a8a8';
+  rCtx.fillRect(0, 0, size, size);
+
+  const step = 6;
+  bCtx.strokeStyle = 'rgba(210, 210, 210, 0.32)';
+  bCtx.lineWidth = 1.6;
+  rCtx.strokeStyle = 'rgba(130, 130, 130, 0.28)';
+  rCtx.lineWidth = 1.6;
+
+  for (let i = -size; i < size * 2; i += step) {
+    bCtx.beginPath();
+    bCtx.moveTo(i, 0);
+    bCtx.lineTo(i + size, size);
+    bCtx.stroke();
+
+    bCtx.beginPath();
+    bCtx.moveTo(i + size, 0);
+    bCtx.lineTo(i, size);
+    bCtx.stroke();
+
+    rCtx.beginPath();
+    rCtx.moveTo(i, 0);
+    rCtx.lineTo(i + size, size);
+    rCtx.stroke();
+  }
+
+  return {
+    bumpMap: finalizeTexture(bumpCanvas, anisotropy, { repeatX: 5, repeatY: 5, srgb: false }),
+    roughnessMap: finalizeTexture(roughCanvas, anisotropy, { repeatX: 5, repeatY: 5, srgb: false }),
+  };
+}
+
+/**
+ * Fine vertical hair strand bump map for anisotropic hair highlights.
+ */
+export function createHairStrandBumpMap(anisotropy: number): THREE.CanvasTexture {
+  const size = 256;
+  const [canvas, ctx] = makeCanvas(size, size);
+  ctx.fillStyle = '#808080';
+  ctx.fillRect(0, 0, size, size);
+
+  let seed = 8819;
+  const rand = () => {
+    seed = (seed * 16807) % 2147483647;
+    return (seed - 1) / 2147483646;
+  };
+
+  for (let x = 0; x < size; x += 2) {
+    const shade = Math.round(85 + rand() * 95);
+    ctx.strokeStyle = `rgb(${shade},${shade},${shade})`;
+    ctx.lineWidth = 1 + rand() * 1.1;
+    ctx.beginPath();
+    ctx.moveTo(x, 0);
+    ctx.bezierCurveTo(
+      x + (rand() - 0.5) * 4,
+      size * 0.33,
+      x + (rand() - 0.5) * 4,
+      size * 0.66,
+      x,
+      size
+    );
+    ctx.stroke();
+  }
+
+  return finalizeTexture(canvas, anisotropy, { repeatX: 4, repeatY: 2, srgb: false });
+}
+
+/**
+ * Realistic radial iris texture with limbal outer ring, collagen fibers, and pupil depth.
+ */
+export function createIrisTexture(eyeColor: string, anisotropy: number): THREE.CanvasTexture {
+  const size = 128;
+  const [canvas, ctx] = makeCanvas(size, size);
+  const cx = size / 2;
+  const cy = size / 2;
+  const radius = size * 0.48;
+
+  ctx.fillStyle = '#050814';
+  ctx.fillRect(0, 0, size, size);
+
+  const grad = ctx.createRadialGradient(cx, cy, radius * 0.25, cx, cy, radius);
+  grad.addColorStop(0, '#020617');
+  grad.addColorStop(0.32, eyeColor);
+  grad.addColorStop(0.84, eyeColor);
+  grad.addColorStop(1, '#090d16');
+  ctx.fillStyle = grad;
+  ctx.beginPath();
+  ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Radial iris fibers
+  for (let a = 0; a < 72; a++) {
+    const ang = (a / 72) * Math.PI * 2;
+    ctx.strokeStyle = a % 2 === 0 ? 'rgba(255,255,255,0.22)' : 'rgba(15,23,42,0.28)';
+    ctx.lineWidth = 1.1;
+    ctx.beginPath();
+    ctx.moveTo(cx + Math.cos(ang) * radius * 0.34, cy + Math.sin(ang) * radius * 0.34);
+    ctx.lineTo(cx + Math.cos(ang) * radius * 0.9, cy + Math.sin(ang) * radius * 0.9);
+    ctx.stroke();
+  }
+
+  // Deep pupil center
+  ctx.fillStyle = '#020617';
+  ctx.beginPath();
+  ctx.arc(cx, cy, radius * 0.34, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Crisp subtle corneal catchlight
+  ctx.fillStyle = 'rgba(255,255,255,0.78)';
+  ctx.beginPath();
+  ctx.arc(cx - radius * 0.19, cy - radius * 0.21, radius * 0.12, 0, Math.PI * 2);
+  ctx.fill();
+
+  return finalizeTexture(canvas, anisotropy, { srgb: true });
+}
