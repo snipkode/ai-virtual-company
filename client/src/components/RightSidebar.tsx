@@ -475,7 +475,7 @@ export function RightSidebar({
 
   const handleCancelAgentTask = async (id: string) => {
     try {
-      await fetch(`/api/agent/tasks/${encodeURIComponent(id)}/cancel`, {
+      const res = await fetch(`/api/agent/tasks/${encodeURIComponent(id)}/cancel`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -483,7 +483,12 @@ export function RightSidebar({
         },
         body: JSON.stringify({}),
       });
-    } catch { /* WS status update will reconcile */ }
+      if (!res.ok) {
+        setAgentFormError(`Cancel failed: HTTP ${res.status}`);
+      }
+    } catch (err) {
+      setAgentFormError(err instanceof Error ? err.message : String(err));
+    }
   };
 
   const renderAgentTaskRow = (task: AgentTaskSummary) => {

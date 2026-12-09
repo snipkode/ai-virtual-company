@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -175,6 +175,51 @@ test('agent runner cancels a running task and enforces concurrency', async () =>
     const cancelled = runner.cancel(task.id);
     assert.ok(cancelled);
     await waitForStatus(runner, task.id, 'cancelled');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('agent runner cancel kills the whole process group (no orphan grandchildren)', async () => {
+  if (process.platform === 'win32') return;
+  const root = mkdtempSync(join(tmpdir(), 'avc-agent-'));
+  try {
+    const pidFile = join(root, 'grandchild.pid');
+    const fake = makeFakeAgent(
+      root,
+      'spawning-agent',
+      `sleep 60 &\necho $! > ${pidFile}\nwait`
+    );
+    const runner = new AgentRunner({ enabled: true, binary: fake, workspaceRoot: root });
+    const task = runner.createTask({ prompt: 'spawn and hang' });
+
+    let grandchildPid = NaN;
+    for (let i = 0; i < 50; i++) {
+      try {
+        grandchildPid = Number(readFileSync(pidFile, 'utf-8').trim());
+        if (grandchildPid) break;
+      } catch { /* not written yet */ }
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    assert.ok(Number.isInteger(grandchildPid) && grandchildPid > 0, 'grandchild pid recorded');
+
+    runner.cancel(task.id);
+    await waitForStatus(runner, task.id, 'cancelled');
+
+    let alive = true;
+    for (let i = 0; i < 50; i++) {
+      try {
+        process.kill(grandchildPid, 0);
+      } catch {
+        alive = false;
+        break;
+      }
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    if (alive) {
+      try { process.kill(grandchildPid, 'SIGKILL'); } catch { /* already gone */ }
+    }
+    assert.equal(alive, false, `grandchild ${grandchildPid} must not survive cancel`);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

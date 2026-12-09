@@ -295,6 +295,9 @@ export class AgentRunner {
         cwd: resolvedCwd,
         env: process.env,
         stdio: ['ignore', 'pipe', 'pipe'],
+        // Own process group (POSIX) so cancel can kill the whole tree —
+        // otherwise grandchildren outlive the agent and hold its pipes open.
+        detached: process.platform !== 'win32',
       });
     } catch (err) {
       record.endReason = 'spawn-error';
@@ -559,14 +562,24 @@ export class AgentRunner {
   private terminate(record: TaskRecord): void {
     const child = record.child;
     if (!child || child.exitCode !== null) return;
-    try {
-      child.kill('SIGTERM');
-    } catch { /* already gone */ }
+    const signalTree = (signal: NodeJS.Signals): boolean => {
+      if (process.platform !== 'win32' && typeof child.pid === 'number') {
+        try {
+          process.kill(-child.pid, signal);
+          return true;
+        } catch { /* group already gone; fall through to the child */ }
+      }
+      try {
+        child.kill(signal);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    signalTree('SIGTERM');
     if (record.killTimer) clearTimeout(record.killTimer);
     record.killTimer = setTimeout(() => {
-      try {
-        child.kill('SIGKILL');
-      } catch { /* already gone */ }
+      signalTree('SIGKILL');
     }, KILL_GRACE_MS);
     record.killTimer.unref?.();
   }
