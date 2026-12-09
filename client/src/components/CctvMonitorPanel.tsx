@@ -23,7 +23,11 @@ import type {
   CctvCameraPreset,
 } from '../../../shared/types';
 import type { UiTranslations } from '../i18n';
-import type { OfficeScene3D } from '../three/OfficeScene3D';
+import type {
+  EmployeeFollowMode,
+  GhostCameraMode,
+  OfficeScene3D,
+} from '../three/OfficeScene3D';
 
 interface CctvMonitorPanelProps {
   cameras: CctvCameraPreset[];
@@ -57,12 +61,13 @@ export function CctvMonitorPanel({
   const [activeCamId, setActiveCamId] = useState<string>('cam-01');
   const [quadMode, setQuadMode] = useState(false);
   const [ghostMode, setGhostMode] = useState(false);
+  const [ghostCamMode, setGhostCamMode] = useState<GhostCameraMode>('chase');
   const [ghostZone, setGhostZone] = useState<string>('CENTRAL CORRIDOR');
   const [visionFilter, setVisionFilter] = useState<VisionFilter>('rgb');
   const [scanlines, setScanlines] = useState(true);
   const [hdMode, setHdMode] = useState(true);
   const [showLiveLogs, setShowLiveLogs] = useState(true);
-  const [followTarget, setFollowTarget] = useState(false);
+  const [followMode, setFollowMode] = useState<EmployeeFollowMode>('off');
 
   useEffect(() => {
     if (!mountRef.current) return;
@@ -77,7 +82,7 @@ export function CctvMonitorPanel({
           setActiveCamId(camId);
           setQuadMode(false);
           setGhostMode(false);
-          setFollowTarget(false);
+          setFollowMode('off');
         },
         onGhostZoneChange: (zone) => setGhostZone(zone),
       });
@@ -100,15 +105,15 @@ export function CctvMonitorPanel({
   useEffect(() => {
     sceneRef.current?.setSelectedAgent(selectedAgentId);
     if (!selectedAgentId) {
-      setFollowTarget(false);
-      sceneRef.current?.setFollowSelected(false);
+      setFollowMode('off');
+      sceneRef.current?.setFollowMode('off');
     }
   }, [selectedAgentId]);
 
   useEffect(() => {
     if (laptopFocusNonce > 0 && selectedAgentId) {
       setQuadMode(false);
-      setFollowTarget(false);
+      setFollowMode('off');
       sceneRef.current?.focusAgentLaptop(selectedAgentId);
     }
   }, [laptopFocusNonce, selectedAgentId]);
@@ -117,7 +122,7 @@ export function CctvMonitorPanel({
     setActiveCamId(preset.id);
     setQuadMode(false);
     setGhostMode(false);
-    setFollowTarget(false);
+    setFollowMode('off');
     sceneRef.current?.setCameraPreset(preset);
   };
 
@@ -125,7 +130,7 @@ export function CctvMonitorPanel({
     const next = !quadMode;
     setQuadMode(next);
     if (next) {
-      setFollowTarget(false);
+      setFollowMode('off');
       setGhostMode(false);
     }
     sceneRef.current?.setQuadMode(next);
@@ -136,20 +141,27 @@ export function CctvMonitorPanel({
     setGhostMode(next);
     if (next) {
       setQuadMode(false);
-      setFollowTarget(false);
+      setFollowMode('off');
     }
     sceneRef.current?.setGhostMode(next);
   };
 
-  const handleToggleFollow = () => {
+  const handleSelectGhostCamMode = (mode: GhostCameraMode) => {
+    setGhostCamMode(mode);
+    sceneRef.current?.setGhostCameraMode(mode);
+  };
+
+  const handleCycleFollowMode = () => {
     if (!selectedAgentId) return;
-    const next = !followTarget;
-    setFollowTarget(next);
-    if (next && quadMode) {
+    const order: EmployeeFollowMode[] = ['off', 'chase', 'first_person', 'ptz'];
+    const next = order[(order.indexOf(followMode) + 1) % order.length];
+    setFollowMode(next);
+    if (next !== 'off') {
       setQuadMode(false);
+      setGhostMode(false);
       sceneRef.current?.setQuadMode(false);
     }
-    sceneRef.current?.setFollowSelected(next);
+    sceneRef.current?.setFollowMode(next);
   };
 
   const handleToggleHd = () => {
@@ -290,7 +302,7 @@ export function CctvMonitorPanel({
             <button
               onClick={() => {
                 setQuadMode(false);
-                setFollowTarget(false);
+                setFollowMode('off');
                 sceneRef.current?.focusAgentLaptop(selectedAgentId);
               }}
               className="inline-flex items-center gap-1 rounded-xl bg-cyan-500/15 px-2 py-1 text-[11px] font-medium text-cyan-200 transition hover:bg-cyan-500/25 active:scale-95 cursor-pointer"
@@ -300,17 +312,23 @@ export function CctvMonitorPanel({
               <span className="hidden xl:inline">{t.focusLaptop3dBtn}</span>
             </button>
             <button
-              onClick={handleToggleFollow}
+              onClick={handleCycleFollowMode}
               className={`inline-flex items-center gap-1 rounded-xl px-2 py-1 text-[11px] font-medium transition active:scale-95 cursor-pointer ${
-                followTarget
+                followMode !== 'off'
                   ? 'bg-amber-500/25 text-amber-200'
                   : 'text-slate-300 hover:bg-white/10'
               }`}
-              title="Auto-track selected employee on CCTV PTZ"
+              title="Cycle Employee Follow Camera (Off / 3rd Follow / 1st POV / PTZ Lock)"
             >
               <Crosshair className="h-3.5 w-3.5" />
-              <span className="hidden xl:inline">
-                {followTarget ? t.ptzTracking : t.trackEmployee}
+              <span className={followMode !== 'off' ? 'inline' : 'hidden xl:inline'}>
+                {followMode === 'chase'
+                  ? t.followChase
+                  : followMode === 'first_person'
+                    ? t.followFirstPerson
+                    : followMode === 'ptz'
+                      ? t.ptzTracking
+                      : t.trackEmployee}
               </span>
             </button>
           </>
@@ -464,12 +482,34 @@ export function CctvMonitorPanel({
               <ArrowRight className="h-3.5 w-3.5" />
             </button>
           </div>
-          <div className="space-y-0.5 text-[11px]">
+          <div className="space-y-1.5 text-[11px]">
             <div className="flex items-center gap-1.5 font-mono font-bold text-cyan-300">
               <Ghost className="h-3.5 w-3.5" />
               {ghostZone === 'CENTRAL CORRIDOR' ? t.ghostCorridorLabel : ghostZone}
             </div>
-            <p className="max-w-[240px] text-[10px] leading-snug text-slate-300">
+            <div className="flex flex-wrap items-center gap-1">
+              {(
+                [
+                  ['chase', t.ghostCamChase],
+                  ['first_person', t.ghostCamFirstPerson],
+                  ['orbit', t.ghostCamOrbit],
+                ] as Array<[GhostCameraMode, string]>
+              ).map(([mode, label]) => (
+                <button
+                  key={mode}
+                  type="button"
+                  onClick={() => handleSelectGhostCamMode(mode)}
+                  className={`rounded-md px-2 py-0.5 font-mono text-[10px] font-semibold transition cursor-pointer ${
+                    ghostCamMode === mode
+                      ? 'bg-cyan-400 text-slate-950 shadow-sm shadow-cyan-400/40'
+                      : 'border border-cyan-500/30 bg-slate-900/80 text-cyan-200 hover:bg-cyan-500/20'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <p className="max-w-[250px] text-[10px] leading-snug text-slate-300">
               {t.ghostControlsHint}
             </p>
           </div>

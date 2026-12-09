@@ -22,6 +22,16 @@ import {
 import { buildOfficeEnvironmentHD } from './OfficeEnvironmentBuilder';
 import { createSpeechTexture, drawAgentScreenCanvas } from './OfficeTextures';
 
+export type GhostCameraMode = 'chase' | 'first_person' | 'orbit';
+export type EmployeeFollowMode = 'off' | 'ptz' | 'chase' | 'first_person';
+
+function shortestAngleDiff(from: number, to: number): number {
+  let diff = to - from;
+  while (diff > Math.PI) diff -= Math.PI * 2;
+  while (diff < -Math.PI) diff += Math.PI * 2;
+  return diff;
+}
+
 export class OfficeScene3D {
   private readonly container: HTMLElement;
   private readonly scene = new THREE.Scene();
@@ -47,8 +57,17 @@ export class OfficeScene3D {
   private quadMode = false;
   private hdMode = true;
   private selectedAgentId: string | null = null;
-  private followSelected = false;
+  private followMode: EmployeeFollowMode = 'off';
   private ghostMode = false;
+  private ghostCameraMode: GhostCameraMode = 'chase';
+  private fpYaw = Math.PI;
+  private fpPitch = -0.05;
+  private empFpYawOffset = 0;
+  private empFpPitch = -0.04;
+  private isPointerLooking = false;
+  private pointerDownPos = { x: 0, y: 0 };
+  private lastPointerPos = { x: 0, y: 0 };
+  private isUserOrbiting = false;
   private ghostRig: GhostObserverRig;
   private lastGhostZone = '';
   private readonly pressedKeys = new Set<string>();
@@ -194,6 +213,10 @@ export class OfficeScene3D {
     this.ghostRig = buildGhostObserverHD(this.scene);
 
     this.renderer.domElement.addEventListener('pointerdown', this.handlePointerDown);
+    window.addEventListener('pointermove', this.handlePointerMove);
+    window.addEventListener('pointerup', this.handlePointerUp);
+    this.controls.addEventListener('start', this.handleOrbitStart);
+    this.controls.addEventListener('end', this.handleOrbitEnd);
     window.addEventListener('keydown', this.handleKeyDown);
     window.addEventListener('keyup', this.handleKeyUp);
     window.addEventListener('blur', this.handleWindowBlur);
@@ -299,30 +322,69 @@ export class OfficeScene3D {
     this.ghostVirtualInput = { ...this.ghostVirtualInput, ...patch };
   }
 
+  private handleOrbitStart = (): void => {
+    this.isUserOrbiting = true;
+  };
+
+  private handleOrbitEnd = (): void => {
+    this.isUserOrbiting = false;
+  };
+
+  private restoreAllAvatarVisibility(): void {
+    this.ghostRig.bodyGroup.visible = true;
+    this.ghostRig.orbitRing.visible = true;
+    for (const rig of this.rigs.values()) {
+      rig.bodyGroup.visible = true;
+      rig.labelSprite.visible = true;
+    }
+  }
+
+  public setGhostCameraMode(mode: GhostCameraMode): void {
+    this.ghostCameraMode = mode;
+    if (!this.ghostMode) return;
+
+    this.restoreAllAvatarVisibility();
+    const gp = this.ghostRig.root.position;
+
+    if (mode === 'first_person') {
+      this.controls.enabled = false;
+      this.fpYaw = this.ghostRig.root.rotation.y;
+      this.fpPitch = -0.04;
+      this.ghostRig.bodyGroup.visible = false;
+      this.ghostRig.orbitRing.visible = false;
+      this.primaryCamera.fov = 72;
+      this.primaryCamera.updateProjectionMatrix();
+    } else {
+      this.controls.enabled = true;
+      this.primaryCamera.fov = 60;
+      this.primaryCamera.updateProjectionMatrix();
+      this.controls.minDistance = 2.0;
+      this.controls.maxDistance = 10;
+      this.controls.maxPolarAngle = Math.PI * 0.48;
+      this.controls.target.set(gp.x, 1.28, gp.z);
+      const behindX = Math.sin(this.ghostRig.root.rotation.y) * 4.2;
+      const behindZ = Math.cos(this.ghostRig.root.rotation.y) * 4.2;
+      this.primaryCamera.position.set(gp.x - behindX, 2.75, gp.z - behindZ);
+      this.controls.update();
+    }
+  }
+
   public setGhostMode(enabled: boolean): void {
     this.ghostMode = enabled;
     this.ghostRig.root.visible = enabled;
+    this.restoreAllAvatarVisibility();
 
     if (enabled) {
       this.quadMode = false;
-      this.followSelected = false;
-      this.primaryCamera.fov = 60;
-      this.primaryCamera.updateProjectionMatrix();
+      this.followMode = 'off';
+      this.setGhostCameraMode(this.ghostCameraMode);
 
       const gp = this.ghostRig.root.position;
-      this.controls.minDistance = 2.2;
-      this.controls.maxDistance = 10;
-      this.controls.maxPolarAngle = Math.PI * 0.48;
-      this.controls.target.set(gp.x, 1.25, gp.z);
-      const behindX = Math.sin(this.ghostRig.root.rotation.y) * 4.4;
-      const behindZ = Math.cos(this.ghostRig.root.rotation.y) * 4.4;
-      this.primaryCamera.position.set(gp.x - behindX, 3.0, gp.z - behindZ);
-      this.controls.update();
-
       const zone = this.detectGhostZone(gp.x, gp.z);
       this.lastGhostZone = zone;
       this.onGhostZoneChangeCallback?.(zone);
     } else {
+      this.controls.enabled = true;
       this.controls.minDistance = 4;
       this.controls.maxDistance = 46;
       this.controls.maxPolarAngle = Math.PI * 0.46;
@@ -403,10 +465,19 @@ export class OfficeScene3D {
     const rig = this.rigs.get(agentId);
     if (!rig) return;
 
+    this.restoreAllAvatarVisibility();
+    this.controls.enabled = true;
     this.selectedAgentId = agentId;
     this.selectionRing.visible = true;
     this.quadMode = false;
-    this.followSelected = false;
+    this.followMode = 'off';
+    if (this.ghostMode) {
+      this.ghostMode = false;
+      this.ghostRig.root.visible = false;
+    }
+    this.controls.minDistance = 1.2;
+    this.controls.maxDistance = 46;
+    this.controls.maxPolarAngle = Math.PI * 0.46;
 
     const fwdX = Math.sin(rig.deskFacing);
     const fwdZ = Math.cos(rig.deskFacing);
@@ -428,16 +499,18 @@ export class OfficeScene3D {
   }
 
   public setCameraPreset(preset: CctvCameraPreset): void {
+    this.restoreAllAvatarVisibility();
+    this.controls.enabled = true;
     this.activeCameraId = preset.id;
     this.quadMode = false;
-    this.followSelected = false;
+    this.followMode = 'off';
     if (this.ghostMode) {
       this.ghostMode = false;
       this.ghostRig.root.visible = false;
-      this.controls.minDistance = 4;
-      this.controls.maxDistance = 46;
-      this.controls.maxPolarAngle = Math.PI * 0.46;
     }
+    this.controls.minDistance = 4;
+    this.controls.maxDistance = 46;
+    this.controls.maxPolarAngle = Math.PI * 0.46;
     this.primaryCamera.fov = preset.fov;
     this.primaryCamera.position.set(
       preset.position.x,
@@ -451,27 +524,115 @@ export class OfficeScene3D {
 
   public setQuadMode(enabled: boolean): void {
     this.quadMode = enabled;
-    if (enabled && this.ghostMode) {
-      this.ghostMode = false;
-      this.ghostRig.root.visible = false;
+    if (enabled) {
+      this.restoreAllAvatarVisibility();
+      this.controls.enabled = true;
+      this.followMode = 'off';
+      if (this.ghostMode) {
+        this.ghostMode = false;
+        this.ghostRig.root.visible = false;
+      }
     }
   }
 
   public setSelectedAgent(agentId: string | null): void {
+    const changed = this.selectedAgentId !== agentId;
     this.selectedAgentId = agentId;
     this.selectionRing.visible = Boolean(agentId);
+    if (!agentId) {
+      this.setFollowMode('off');
+    } else if (changed && this.followMode !== 'off') {
+      this.setFollowMode(this.followMode);
+    }
   }
 
-  public setFollowSelected(follow: boolean): void {
-    this.followSelected = follow;
+  public setFollowMode(mode: EmployeeFollowMode): void {
+    this.followMode = mode;
+    this.restoreAllAvatarVisibility();
+
+    if (mode === 'off') {
+      if (!this.ghostMode) {
+        this.controls.enabled = true;
+        this.controls.minDistance = 4;
+        this.controls.maxDistance = 46;
+        this.controls.maxPolarAngle = Math.PI * 0.46;
+        const preset =
+          CCTV_CAMERAS.find((c) => c.id === this.activeCameraId) ?? CCTV_CAMERAS[0];
+        if (preset) {
+          this.primaryCamera.fov = preset.fov;
+          this.primaryCamera.updateProjectionMatrix();
+        }
+      }
+      return;
+    }
+
+    if (this.ghostMode) {
+      this.ghostMode = false;
+      this.ghostRig.root.visible = false;
+    }
+    this.quadMode = false;
+
+    const sel = this.selectedAgentId ? this.rigs.get(this.selectedAgentId) : null;
+    if (!sel) return;
+
+    if (mode === 'first_person') {
+      this.controls.enabled = false;
+      this.empFpYawOffset = 0;
+      this.empFpPitch = -0.06;
+      sel.bodyGroup.visible = false;
+      sel.labelSprite.visible = false;
+      this.primaryCamera.fov = 72;
+      this.primaryCamera.updateProjectionMatrix();
+    } else if (mode === 'chase') {
+      this.controls.enabled = true;
+      this.controls.minDistance = 1.6;
+      this.controls.maxDistance = 10;
+      this.controls.maxPolarAngle = Math.PI * 0.48;
+      this.primaryCamera.fov = 56;
+      this.primaryCamera.updateProjectionMatrix();
+
+      const yaw = sel.root.rotation.y;
+      const pos = sel.root.position;
+      this.controls.target.set(pos.x, 1.22, pos.z);
+      this.primaryCamera.position.set(
+        pos.x - Math.sin(yaw) * 2.8,
+        2.15,
+        pos.z - Math.cos(yaw) * 2.8
+      );
+      this.controls.update();
+    } else {
+      // 'ptz'
+      this.controls.enabled = true;
+      this.controls.minDistance = 4;
+      this.controls.maxDistance = 46;
+      this.controls.maxPolarAngle = Math.PI * 0.46;
+      const preset =
+        CCTV_CAMERAS.find((c) => c.id === this.activeCameraId) ?? CCTV_CAMERAS[0];
+      if (preset) {
+        this.primaryCamera.fov = preset.fov;
+        this.primaryCamera.updateProjectionMatrix();
+      }
+    }
+  }
+
+  private isFirstPersonActive(): boolean {
+    return (
+      (this.ghostMode && !this.quadMode && this.ghostCameraMode === 'first_person') ||
+      (!this.ghostMode &&
+        !this.quadMode &&
+        this.followMode === 'first_person' &&
+        Boolean(this.selectedAgentId))
+    );
   }
 
   private handlePointerDown = (event: PointerEvent): void => {
-    const rect = this.renderer.domElement.getBoundingClientRect();
-    const relX = (event.clientX - rect.left) / rect.width;
-    const relY = (event.clientY - rect.top) / rect.height;
+    this.pointerDownPos = { x: event.clientX, y: event.clientY };
+    this.lastPointerPos = { x: event.clientX, y: event.clientY };
 
     if (this.quadMode) {
+      const rect = this.renderer.domElement.getBoundingClientRect();
+      const relX = (event.clientX - rect.left) / rect.width;
+      const relY = (event.clientY - rect.top) / rect.height;
       const col = relX < 0.5 ? 0 : 1;
       const row = relY < 0.5 ? 0 : 1;
       const idx = row * 2 + col;
@@ -482,6 +643,52 @@ export class OfficeScene3D {
       }
       return;
     }
+
+    if (this.isFirstPersonActive()) {
+      this.isPointerLooking = true;
+    }
+  };
+
+  private handlePointerMove = (event: PointerEvent): void => {
+    if (!this.isPointerLooking) return;
+    const dx = event.clientX - this.lastPointerPos.x;
+    const dy = event.clientY - this.lastPointerPos.y;
+    this.lastPointerPos = { x: event.clientX, y: event.clientY };
+
+    if (this.ghostMode && this.ghostCameraMode === 'first_person') {
+      this.fpYaw -= dx * 0.0045;
+      this.fpPitch = Math.max(-0.68, Math.min(0.68, this.fpPitch - dy * 0.0036));
+    } else if (!this.ghostMode && this.followMode === 'first_person') {
+      this.empFpYawOffset = Math.max(
+        -1.35,
+        Math.min(1.35, this.empFpYawOffset - dx * 0.0045)
+      );
+      this.empFpPitch = Math.max(-0.65, Math.min(0.55, this.empFpPitch - dy * 0.0036));
+    }
+  };
+
+  private handlePointerUp = (event: PointerEvent): void => {
+    this.isPointerLooking = false;
+    if (this.quadMode) return;
+
+    const moveDist = Math.hypot(
+      event.clientX - this.pointerDownPos.x,
+      event.clientY - this.pointerDownPos.y
+    );
+    if (moveDist > 6) return;
+
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    if (
+      event.clientX < rect.left ||
+      event.clientX > rect.right ||
+      event.clientY < rect.top ||
+      event.clientY > rect.bottom
+    ) {
+      return;
+    }
+
+    const relX = (event.clientX - rect.left) / rect.width;
+    const relY = (event.clientY - rect.top) / rect.height;
 
     this.pointer.x = relX * 2 - 1;
     this.pointer.y = -(relY * 2 - 1);
@@ -636,7 +843,7 @@ export class OfficeScene3D {
       }
     }
 
-    // GTA-style Ghost Observer Roam Mode update
+    // Ghost Observer Roam Mode update (3rd-Person Chase / 1st-Person POV / Free Orbit)
     if (this.ghostMode && !this.quadMode) {
       const fwd =
         (this.pressedKeys.has('KeyW') ||
@@ -666,12 +873,18 @@ export class OfficeScene3D {
         this.ghostVirtualInput.sprint;
 
       const gr = this.ghostRig;
-      if (fwd !== 0 || strafe !== 0) {
+      const isMoving = fwd !== 0 || strafe !== 0;
+
+      if (isMoving) {
         const camDir = new THREE.Vector3();
-        camDir.subVectors(this.controls.target, this.primaryCamera.position);
-        camDir.y = 0;
-        if (camDir.lengthSq() < 0.0001) camDir.set(0, 0, -1);
-        camDir.normalize();
+        if (this.ghostCameraMode === 'first_person') {
+          camDir.set(Math.sin(this.fpYaw), 0, Math.cos(this.fpYaw));
+        } else {
+          camDir.subVectors(this.controls.target, this.primaryCamera.position);
+          camDir.y = 0;
+          if (camDir.lengthSq() < 0.0001) camDir.set(0, 0, -1);
+          camDir.normalize();
+        }
 
         const camRight = new THREE.Vector3(-camDir.z, 0, camDir.x);
         const moveVec = new THREE.Vector3()
@@ -694,12 +907,18 @@ export class OfficeScene3D {
         const dx = nextX - prevX;
         const dz = nextZ - prevZ;
         gr.root.position.set(nextX, 0, nextZ);
-        this.primaryCamera.position.x += dx;
-        this.primaryCamera.position.z += dz;
-        this.controls.target.x += dx;
-        this.controls.target.z += dz;
 
-        gr.targetRotY = Math.atan2(moveVec.x, moveVec.z);
+        if (this.ghostCameraMode !== 'first_person') {
+          this.primaryCamera.position.x += dx;
+          this.primaryCamera.position.z += dz;
+          this.controls.target.x += dx;
+          this.controls.target.z += dz;
+        }
+
+        gr.targetRotY =
+          this.ghostCameraMode === 'first_person'
+            ? this.fpYaw
+            : Math.atan2(moveVec.x, moveVec.z);
         gr.walkPhase += dt * (sprinting ? 13 : 9);
 
         const swing = Math.sin(gr.walkPhase) * 0.56;
@@ -719,6 +938,9 @@ export class OfficeScene3D {
           this.onGhostZoneChangeCallback?.(zone);
         }
       } else {
+        if (this.ghostCameraMode === 'first_person') {
+          gr.targetRotY = this.fpYaw;
+        }
         gr.leftLeg.rotation.x *= 0.85;
         gr.rightLeg.rotation.x *= 0.85;
         gr.leftKnee.rotation.x *= 0.85;
@@ -728,15 +950,52 @@ export class OfficeScene3D {
         gr.bodyGroup.position.y = 0.07 + Math.sin(now * 0.0032) * 0.03;
       }
 
-      let gDiff = gr.targetRotY - gr.root.rotation.y;
-      while (gDiff > Math.PI) gDiff -= Math.PI * 2;
-      while (gDiff < -Math.PI) gDiff += Math.PI * 2;
-      gr.root.rotation.y += gDiff * Math.min(1, dt * 12);
+      if (this.ghostCameraMode === 'first_person') {
+        gr.root.rotation.y = this.fpYaw;
+        const bob = isMoving
+          ? Math.sin(gr.walkPhase * 2) * 0.026
+          : Math.sin(now * 0.003) * 0.008;
+        const eyeY = 1.54 + bob;
+        const cosPitch = Math.cos(this.fpPitch);
+        const gx = gr.root.position.x;
+        const gz = gr.root.position.z;
+        this.primaryCamera.position.set(gx, eyeY, gz);
+        this.primaryCamera.lookAt(
+          gx + Math.sin(this.fpYaw) * cosPitch * 6,
+          eyeY + Math.sin(this.fpPitch) * 6,
+          gz + Math.cos(this.fpYaw) * cosPitch * 6
+        );
+      } else {
+        const gDiff = shortestAngleDiff(gr.root.rotation.y, gr.targetRotY);
+        gr.root.rotation.y += gDiff * Math.min(1, dt * 12);
+
+        if (
+          this.ghostCameraMode === 'chase' &&
+          (fwd > 0 || strafe !== 0) &&
+          !this.isUserOrbiting
+        ) {
+          const offsetX = this.primaryCamera.position.x - this.controls.target.x;
+          const offsetZ = this.primaryCamera.position.z - this.controls.target.z;
+          const horizDist = Math.max(1.8, Math.hypot(offsetX, offsetZ));
+          const curAngle = Math.atan2(offsetX, offsetZ);
+          const behindAngle = Math.atan2(
+            -Math.sin(gr.root.rotation.y),
+            -Math.cos(gr.root.rotation.y)
+          );
+          const nextAngle =
+            curAngle + shortestAngleDiff(curAngle, behindAngle) * Math.min(1, dt * 3.2);
+          this.primaryCamera.position.x =
+            this.controls.target.x + Math.sin(nextAngle) * horizDist;
+          this.primaryCamera.position.z =
+            this.controls.target.z + Math.cos(nextAngle) * horizDist;
+        }
+      }
+
       gr.haloRing.scale.setScalar(1 + Math.sin(now * 0.005) * 0.08);
       gr.orbitRing.rotation.z = now * 0.0012;
     }
 
-    // Selection ring & PTZ auto-tracking
+    // Selection ring & Employee tracking (PTZ / 3rd Chase / 1st POV)
     if (this.selectedAgentId) {
       const sel = this.rigs.get(this.selectedAgentId);
       if (sel) {
@@ -744,13 +1003,74 @@ export class OfficeScene3D {
         this.selectionRing.position.z = sel.root.position.z;
         this.selectionRing.scale.setScalar(1 + Math.sin(now * 0.006) * 0.08);
 
-        if (this.followSelected && !this.quadMode && !this.ghostMode) {
-          const desiredTarget = new THREE.Vector3(
-            sel.root.position.x,
-            1.1,
-            sel.root.position.z
-          );
-          this.controls.target.lerp(desiredTarget, Math.min(1, dt * 5));
+        if (this.followMode !== 'off' && !this.quadMode && !this.ghostMode) {
+          if (this.followMode === 'first_person') {
+            const isSeated =
+              sel.activity === 'working' ||
+              sel.activity === 'reviewing' ||
+              sel.activity === 'meeting';
+            const baseEyeY = isSeated ? 1.24 : 1.54;
+            const bob =
+              sel.activity === 'walking' ? Math.sin(sel.walkPhase * 2) * 0.025 : 0;
+            const eyeY = baseEyeY + bob;
+
+            if (sel.activity === 'walking' && !this.isPointerLooking) {
+              this.empFpYawOffset += (0 - this.empFpYawOffset) * Math.min(1, dt * 3);
+            }
+
+            const gazeYaw =
+              sel.root.rotation.y +
+              sel.headGroup.rotation.y * 0.35 +
+              this.empFpYawOffset;
+            const cosPitch = Math.cos(this.empFpPitch);
+            const eyeX = sel.root.position.x + Math.sin(sel.root.rotation.y) * 0.08;
+            const eyeZ = sel.root.position.z + Math.cos(sel.root.rotation.y) * 0.08;
+
+            this.primaryCamera.position.set(eyeX, eyeY, eyeZ);
+            this.primaryCamera.lookAt(
+              eyeX + Math.sin(gazeYaw) * cosPitch * 6,
+              eyeY + Math.sin(this.empFpPitch) * 6,
+              eyeZ + Math.cos(gazeYaw) * cosPitch * 6
+            );
+          } else if (this.followMode === 'chase') {
+            const desiredTarget = new THREE.Vector3(
+              sel.root.position.x,
+              1.2,
+              sel.root.position.z
+            );
+            this.controls.target.lerp(desiredTarget, Math.min(1, dt * 8));
+
+            if (!this.isUserOrbiting) {
+              const offsetX = this.primaryCamera.position.x - this.controls.target.x;
+              const offsetZ = this.primaryCamera.position.z - this.controls.target.z;
+              const horizDist = Math.max(
+                1.8,
+                Math.min(5.5, Math.hypot(offsetX, offsetZ))
+              );
+              const curAngle = Math.atan2(offsetX, offsetZ);
+              const behindAngle = Math.atan2(
+                -Math.sin(sel.root.rotation.y),
+                -Math.cos(sel.root.rotation.y)
+              );
+              const nextAngle =
+                curAngle +
+                shortestAngleDiff(curAngle, behindAngle) * Math.min(1, dt * 3.8);
+              this.primaryCamera.position.x =
+                this.controls.target.x + Math.sin(nextAngle) * horizDist;
+              this.primaryCamera.position.z =
+                this.controls.target.z + Math.cos(nextAngle) * horizDist;
+              this.primaryCamera.position.y +=
+                (2.15 - this.primaryCamera.position.y) * Math.min(1, dt * 3);
+            }
+          } else {
+            // 'ptz'
+            const desiredTarget = new THREE.Vector3(
+              sel.root.position.x,
+              1.1,
+              sel.root.position.z
+            );
+            this.controls.target.lerp(desiredTarget, Math.min(1, dt * 5));
+          }
         }
       }
     }
@@ -780,7 +1100,9 @@ export class OfficeScene3D {
       }
       this.renderer.setScissorTest(false);
     } else {
-      this.controls.update();
+      if (this.controls.enabled) {
+        this.controls.update();
+      }
       this.renderer.setViewport(0, 0, w, h);
       if (this.hdMode) {
         this.composer.render();
@@ -798,6 +1120,10 @@ export class OfficeScene3D {
     cancelAnimationFrame(this.rafId);
     this.resizeObserver.disconnect();
     this.renderer.domElement.removeEventListener('pointerdown', this.handlePointerDown);
+    window.removeEventListener('pointermove', this.handlePointerMove);
+    window.removeEventListener('pointerup', this.handlePointerUp);
+    this.controls.removeEventListener('start', this.handleOrbitStart);
+    this.controls.removeEventListener('end', this.handleOrbitEnd);
     window.removeEventListener('keydown', this.handleKeyDown);
     window.removeEventListener('keyup', this.handleKeyUp);
     window.removeEventListener('blur', this.handleWindowBlur);

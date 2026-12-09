@@ -34,7 +34,12 @@ export interface UiTranslations {
   quadMatrixHud: string;
   quadBtn: string;
   ptzTracking: string;
+  followChase: string;
+  followFirstPerson: string;
   trackEmployee: string;
+  ghostCamChase: string;
+  ghostCamFirstPerson: string;
+  ghostCamOrbit: string;
   rgbMode: string;
   nightMode: string;
   contrastMode: string;
@@ -203,8 +208,13 @@ export const TRANSLATIONS: Record<LanguageCode, UiTranslations> = {
 
     quadMatrixHud: 'QUAD MATRIX // 4-CH LIVE',
     quadBtn: 'Quad 2x2',
-    ptzTracking: 'PTZ Tracking',
-    trackEmployee: 'Track Employee',
+    ptzTracking: 'PTZ Lock',
+    followChase: '3rd Follow',
+    followFirstPerson: '1st POV',
+    trackEmployee: 'Follow View',
+    ghostCamChase: '3rd Follow',
+    ghostCamFirstPerson: '1st POV',
+    ghostCamOrbit: 'Free Orbit',
     rgbMode: 'RGB',
     nightMode: 'IR Night',
     contrastMode: 'Contrast',
@@ -415,8 +425,13 @@ export const TRANSLATIONS: Record<LanguageCode, UiTranslations> = {
 
     quadMatrixHud: 'MATRIKS QUAD // 4-KAMERA LANGSUNG',
     quadBtn: 'Quad 2x2',
-    ptzTracking: 'Melacak PTZ',
-    trackEmployee: 'Lacak Karyawan',
+    ptzTracking: 'Kunci PTZ',
+    followChase: 'Ikuti 3rd',
+    followFirstPerson: '1st POV',
+    trackEmployee: 'Ikuti Pandangan',
+    ghostCamChase: 'Ikuti 3rd',
+    ghostCamFirstPerson: '1st POV',
+    ghostCamOrbit: 'Orbit Bebas',
     rgbMode: 'RGB',
     nightMode: 'IR Malam',
     contrastMode: 'Kontras',
