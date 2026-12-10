@@ -824,11 +824,11 @@ export function CctvMonitorPanel({
         />
       )}
       {cameraMenuOpen && (
-        <div className="absolute bottom-2.5 right-16 z-30 w-60 max-w-[calc(100%-4.5rem)] overflow-hidden rounded-2xl border border-white/10 bg-slate-950/90 shadow-2xl backdrop-blur-xl">
+        <div className="absolute bottom-2.5 right-16 z-30 w-80 max-w-[calc(100%-4.5rem)] overflow-hidden rounded-2xl border border-white/10 bg-slate-950/90 shadow-2xl backdrop-blur-xl">
           <div className="border-b border-white/10 px-3 py-2 font-mono text-[10px] font-bold uppercase tracking-wider text-cyan-300">
             {t.cameraMenuTitle}
           </div>
-          <div className="max-h-[50dvh] overflow-y-auto p-1">
+          <div className="grid max-h-[50dvh] grid-cols-2 gap-1 overflow-y-auto p-1.5">
             {cameras.map((cam) => {
               const active = !quadMode && !ghostMode && activeCamId === cam.id;
               return (
@@ -839,16 +839,17 @@ export function CctvMonitorPanel({
                     handleSelectCamera(cam);
                     setCameraMenuOpen(false);
                   }}
-                  className={`flex w-full cursor-pointer items-center gap-2 rounded-xl px-2.5 py-2 text-left transition ${
+                  title={`${cam.code} · ${cam.label}`}
+                  className={`flex min-w-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg border px-2 py-1.5 text-left text-[10px] leading-none transition ${
                     active
-                      ? 'bg-cyan-400 text-slate-950'
-                      : 'text-slate-200 hover:bg-white/10'
+                      ? 'border-transparent bg-cyan-400 font-semibold text-slate-950'
+                      : 'border-white/10 bg-white/[0.04] text-slate-300 hover:bg-white/10'
                   }`}
                 >
                   <Camera className="h-3.5 w-3.5 shrink-0" />
-                  <span className="font-mono text-[11px] font-bold">{cam.code}</span>
+                  <span className="shrink-0 font-mono font-bold">{cam.code}</span>
                   <span
-                    className={`min-w-0 flex-1 truncate text-[11px] ${
+                    className={`inline min-w-0 flex-1 truncate ${
                       active ? 'text-slate-800' : 'text-slate-400'
                     }`}
                   >
