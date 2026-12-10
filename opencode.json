@@ -78,6 +78,24 @@
           "MCP_SQLITE_DB": "./data/virtual-company.db"
         }
       },
+      "postgres": {
+        "type": "local",
+        "protocol": "legacy",
+        "command": ["node", "mcp-servers/postgres/server.mjs", "--stdio"],
+        "cwd": ".",
+        "environment": {
+          "MCP_PG_CONTAINER": "penpot-penpot-postgres-1"
+        }
+      },
+      "flow": {
+        "type": "local",
+        "protocol": "legacy",
+        "command": ["node", "mcp-servers/flow/server.mjs", "--stdio"],
+        "cwd": ".",
+        "environment": {
+          "MCP_FLOW_BASE_URL": "http://127.0.0.1:4000"
+        }
+      },
       "time": {
         "type": "local",
         "protocol": "legacy",

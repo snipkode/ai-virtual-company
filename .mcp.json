@@ -32,6 +32,16 @@
     "time": {
       "command": "node",
       "args": ["mcp-servers/time/server.mjs", "--stdio"]
+    },
+    "postgres": {
+      "command": "node",
+      "args": ["mcp-servers/postgres/server.mjs", "--stdio"],
+      "env": { "MCP_PG_CONTAINER": "penpot-penpot-postgres-1" }
+    },
+    "flow": {
+      "command": "node",
+      "args": ["mcp-servers/flow/server.mjs", "--stdio"],
+      "env": { "MCP_FLOW_BASE_URL": "http://127.0.0.1:4000" }
     }
   }
 }
