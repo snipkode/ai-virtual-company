@@ -232,7 +232,6 @@ export interface UiTranslations {
   ghostControlsHint: string;
   ghostCorridorLabel: string;
   ghostJumpBtn: string;
-  agentJumpBtn: string;
   voiceRecordStart: string;
   voiceRecordStop: string;
   voiceListening: string;
@@ -469,7 +468,6 @@ export const TRANSLATIONS: Record<LanguageCode, UiTranslations> = {
     ghostControlsHint: 'WASD / Arrows: Walk · Space: Jump (2x / Hold Hop) · Shift: Sprint · Drag: Look',
     ghostCorridorLabel: 'CENTRAL CORRIDOR',
     ghostJumpBtn: 'JUMP',
-    agentJumpBtn: 'Jump',
     voiceRecordStart: 'Record voice to text',
     voiceRecordStop: 'Stop recording',
     voiceListening: 'Listening...',
@@ -557,8 +555,8 @@ export const TRANSLATIONS: Record<LanguageCode, UiTranslations> = {
       business: 'Business',
       compliance: 'Compliance',
     },
-    helpBtn: 'Help',
-    helpModalTitle: '3D Office Navigation & Controls Guide',
+    helpBtn: 'Play Guide',
+    helpModalTitle: 'Play Guide — Controls & Ghost Walk',
     helpCctvSection: 'CCTV Camera & Inspection',
     helpDragPan: 'Drag (Left / Right Mouse or Touch): Pan, orbit & tilt camera angle',
     helpScrollZoom: 'Scroll Wheel / Pinch: Zoom smoothly in and out',
@@ -780,7 +778,6 @@ export const TRANSLATIONS: Record<LanguageCode, UiTranslations> = {
     ghostControlsHint: 'WASD / Panah: Jalan · Spasi: Loncat (2x / Tahan Loncat-Loncat) · Shift: Lari · Geser: Kamera',
     ghostCorridorLabel: 'KORIDOR UTAMA',
     ghostJumpBtn: 'LONCAT',
-    agentJumpBtn: 'Loncat',
     voiceRecordStart: 'Rekam suara jadi teks',
     voiceRecordStop: 'Hentikan rekaman',
     voiceListening: 'Mendengarkan suara...',
@@ -868,8 +865,8 @@ export const TRANSLATIONS: Record<LanguageCode, UiTranslations> = {
       business: 'Bisnis',
       compliance: 'Kepatuhan',
     },
-    helpBtn: 'Bantuan',
-    helpModalTitle: 'Panduan Navigasi & Kontrol Kantor 3D',
+    helpBtn: 'Panduan Bermain',
+    helpModalTitle: 'Panduan Bermain — Kontrol & Jalan Ghost',
     helpCctvSection: 'Kamera CCTV & Inspeksi Karyawan',
     helpDragPan: 'Seret (Klik-Tahan / Geser Layar): Geser, putar & miringkan sudut kamera',
     helpScrollZoom: 'Gulir Mouse / Cubit Layar: Perbesar (Zoom In) dan perkecil (Zoom Out)',

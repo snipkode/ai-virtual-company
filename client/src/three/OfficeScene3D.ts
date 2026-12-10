@@ -572,30 +572,6 @@ export class OfficeScene3D {
     }
   }
 
-  public triggerAgentJump(agentId: string): void {
-    const rig = this.rigs.get(agentId);
-    if (!rig) return;
-    if (rig.jumpOffset <= 0.04) {
-      rig.jumpVelY = 4.9;
-      rig.jumpSquash = 0;
-      this.spatialAudio.playJumpSound(false);
-    }
-  }
-
-  public triggerAllAgentsJump(): void {
-    let jumped = false;
-    for (const rig of this.rigs.values()) {
-      if (rig.jumpOffset <= 0.04) {
-        rig.jumpVelY = 4.6 + (rig.animSeed % 7) * 0.12;
-        rig.jumpSquash = 0;
-        jumped = true;
-      }
-    }
-    if (jumped) {
-      this.spatialAudio.playJumpSound(false);
-    }
-  }
-
   private handleKeyDown = (e: KeyboardEvent): void => {
     const tag = (e.target as HTMLElement | null)?.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
@@ -606,13 +582,6 @@ export class OfficeScene3D {
           this.triggerGhostJump();
         }
         this.pressedKeys.add('Space');
-        return;
-      }
-      if (this.followMode !== 'off' && this.selectedAgentId) {
-        e.preventDefault();
-        if (!e.repeat) {
-          this.triggerAgentJump(this.selectedAgentId);
-        }
         return;
       }
     }

@@ -544,14 +544,6 @@ export function CctvMonitorPanel({
               <span className="inline">{t.focusLaptop3dBtn}</span>
             </button>
             <button
-              onClick={() => sceneRef.current?.triggerAgentJump(selectedAgentId)}
-              className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-emerald-500/15 px-1.5 xl:px-2 py-1 text-[11px] font-medium text-emerald-200 transition hover:bg-emerald-500/25 active:scale-95 cursor-pointer"
-              title={`${t.agentJumpBtn} (Space)`}
-            >
-              <ChevronsUp className="h-3.5 w-3.5" />
-              <span className="inline">{t.agentJumpBtn}</span>
-            </button>
-            <button
               onClick={handleCycleFollowMode}
               className={`flex flex-col items-center justify-center gap-1 rounded-xl px-1 py-2 text-center text-[11px] font-medium transition active:scale-95 cursor-pointer ${
                 followMode !== 'off'
@@ -708,181 +700,15 @@ export function CctvMonitorPanel({
       </div>
       )}
 
-      {/* GTA-Style Ghost Observer Walk HUD */}
-      {renderMode === '3d' && ghostMode && (
-        <div className="pointer-events-auto absolute bottom-14 left-2.5 z-30 flex max-w-[calc(100%-1.25rem)] items-center gap-2.5 overflow-x-auto rounded-2xl border border-cyan-400/35 bg-slate-950/80 px-2.5 py-2 shadow-xl backdrop-blur-xl">
-          <div className="grid grid-cols-3 gap-1">
-            <div />
-            <button
-              type="button"
-              onPointerDown={() =>
-                sceneRef.current?.setGhostVirtualInput({ forward: true })
-              }
-              onPointerUp={() =>
-                sceneRef.current?.setGhostVirtualInput({ forward: false })
-              }
-              onPointerLeave={() =>
-                sceneRef.current?.setGhostVirtualInput({ forward: false })
-              }
-              className="flex h-7 w-7 items-center justify-center rounded-lg border border-cyan-400/35 bg-slate-900/90 text-cyan-300 hover:bg-cyan-500/20 active:bg-cyan-400 active:text-slate-950 cursor-pointer"
-              title="W / Up"
-            >
-              <ArrowUp className="h-3.5 w-3.5" />
-            </button>
-            <div />
-            <button
-              type="button"
-              onPointerDown={() =>
-                sceneRef.current?.setGhostVirtualInput({ left: true })
-              }
-              onPointerUp={() =>
-                sceneRef.current?.setGhostVirtualInput({ left: false })
-              }
-              onPointerLeave={() =>
-                sceneRef.current?.setGhostVirtualInput({ left: false })
-              }
-              className="flex h-7 w-7 items-center justify-center rounded-lg border border-cyan-400/35 bg-slate-900/90 text-cyan-300 hover:bg-cyan-500/20 active:bg-cyan-400 active:text-slate-950 cursor-pointer"
-              title="A / Left"
-            >
-              <ArrowLeft className="h-3.5 w-3.5" />
-            </button>
-            <button
-              type="button"
-              onPointerDown={() =>
-                sceneRef.current?.setGhostVirtualInput({ backward: true })
-              }
-              onPointerUp={() =>
-                sceneRef.current?.setGhostVirtualInput({ backward: false })
-              }
-              onPointerLeave={() =>
-                sceneRef.current?.setGhostVirtualInput({ backward: false })
-              }
-              className="flex h-7 w-7 items-center justify-center rounded-lg border border-cyan-400/35 bg-slate-900/90 text-cyan-300 hover:bg-cyan-500/20 active:bg-cyan-400 active:text-slate-950 cursor-pointer"
-              title="S / Down"
-            >
-              <ArrowDown className="h-3.5 w-3.5" />
-            </button>
-            <button
-              type="button"
-              onPointerDown={() =>
-                sceneRef.current?.setGhostVirtualInput({ right: true })
-              }
-              onPointerUp={() =>
-                sceneRef.current?.setGhostVirtualInput({ right: false })
-              }
-              onPointerLeave={() =>
-                sceneRef.current?.setGhostVirtualInput({ right: false })
-              }
-              className="flex h-7 w-7 items-center justify-center rounded-lg border border-cyan-400/35 bg-slate-900/90 text-cyan-300 hover:bg-cyan-500/20 active:bg-cyan-400 active:text-slate-950 cursor-pointer"
-              title="D / Right"
-            >
-              <ArrowRight className="h-3.5 w-3.5" />
-            </button>
-          </div>
-          <button
-            type="button"
-            onPointerDown={() =>
-              sceneRef.current?.setGhostVirtualInput({ jump: true })
-            }
-            onPointerUp={() =>
-              sceneRef.current?.setGhostVirtualInput({ jump: false })
-            }
-            onPointerLeave={() =>
-              sceneRef.current?.setGhostVirtualInput({ jump: false })
-            }
-            onPointerCancel={() =>
-              sceneRef.current?.setGhostVirtualInput({ jump: false })
-            }
-            className="flex h-[60px] flex-col items-center justify-center gap-0.5 rounded-xl border border-cyan-400/45 bg-cyan-500/20 px-2.5 font-mono text-[9px] font-bold tracking-wider text-cyan-200 shadow-sm transition hover:bg-cyan-500/35 active:scale-95 active:bg-cyan-400 active:text-slate-950 cursor-pointer select-none"
-            title="Space: Jump (2x / Hold)"
-          >
-            <ChevronsUp className="h-4 w-4" />
-            <span>{t.ghostJumpBtn}</span>
-          </button>
-          <div className="space-y-1.5 text-[11px]">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5 font-mono font-bold text-cyan-300">
-                <Ghost className="h-3.5 w-3.5" />
-                {ghostZone === 'CENTRAL CORRIDOR' ? t.ghostCorridorLabel : ghostZone}
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowHelpModal(true)}
-                className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-white/[0.06] px-2 py-0.5 text-[10px] text-slate-300 hover:text-cyan-300 cursor-pointer"
-              >
-                <HelpCircle className="h-3 w-3" />
-                {t.helpBtn}
-              </button>
-            </div>
-            <div className="flex flex-wrap items-center gap-1">
-              {(
-                [
-                  ['chase', t.ghostCamChase],
-                  ['first_person', t.ghostCamFirstPerson],
-                  ['orbit', t.ghostCamOrbit],
-                ] as Array<[GhostCameraMode, string]>
-              ).map(([mode, label]) => (
-                <button
-                  key={mode}
-                  type="button"
-                  onClick={() => handleSelectGhostCamMode(mode)}
-                  className={`rounded-md px-2 py-0.5 font-mono text-[10px] font-semibold transition cursor-pointer ${
-                    ghostCamMode === mode
-                      ? 'bg-cyan-400 text-slate-950 shadow-sm shadow-cyan-400/40'
-                      : 'border border-cyan-500/30 bg-slate-900/80 text-cyan-200 hover:bg-cyan-500/20'
-                  }`}
-                >
-                  {label}
-                </button>
-              ))}
-              <button
-                type="button"
-                onClick={() => sceneRef.current?.triggerGhostElevator()}
-                className="rounded-md border border-amber-400/50 bg-amber-500/20 px-2 py-0.5 font-mono text-[10px] font-semibold text-amber-200 transition hover:bg-amber-500/35 active:scale-95 cursor-pointer"
-                title="Cycle Elevator Floor (Key E)"
-              >
-                {t.elevatorNextBtn}
-              </button>
-            </div>
-            <div className="mt-1.5 flex items-center gap-1 rounded-lg border border-slate-700/80 bg-slate-900/90 px-1.5 py-1">
-              <span className="mr-1 font-mono text-[9px] font-bold tracking-wider text-slate-400">
-                {t.elevatorLabel}
-              </span>
-              {(
-                [
-                  [1, '1F', '1F Lobby & Main Office'],
-                  [2, '2F', '2F R&D & Motion Studio'],
-                  [3, '3F', '3F Theater & War Room'],
-                  [4, '4F', '4F VIP Lounge & Bistro'],
-                  [5, 'RF', 'RF Rooftop Helipad & Sky Garden'],
-                ] as const
-              ).map(([num, label, desc]) => {
-                const isActive = ghostFloor === num;
-                return (
-                  <button
-                    key={num}
-                    type="button"
-                    onClick={() => sceneRef.current?.selectGhostElevatorFloor(num)}
-                    title={`${desc} (Key ${num})`}
-                    className={`min-w-[26px] rounded px-1.5 py-0.5 font-mono text-[10px] font-bold transition cursor-pointer ${
-                      isActive
-                        ? ghostRiding
-                          ? 'bg-amber-400 text-slate-950 animate-pulse shadow-sm shadow-amber-400/50'
-                          : 'bg-cyan-400 text-slate-950 shadow-sm shadow-cyan-400/40'
-                        : 'border border-slate-700 bg-slate-800/80 text-slate-300 hover:border-cyan-400/60 hover:text-cyan-200'
-                    }`}
-                  >
-                    {label}
-                  </button>
-                );
-              })}
-            </div>
-            <p className="mt-1 max-w-[270px] text-[10px] leading-snug text-slate-300">
-              {t.ghostControlsHint} (1-5 / E)
-            </p>
-          </div>
-        </div>
-      )}
+      <button
+        type="button"
+        onClick={() => setShowHelpModal(true)}
+        title={t.helpModalTitle}
+        className="absolute bottom-2.5 left-2.5 z-30 inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full border border-white/15 bg-slate-950/75 px-2.5 text-[11px] font-semibold text-cyan-200 shadow-2xl backdrop-blur-xl transition hover:bg-white/10 active:scale-95"
+      >
+        <HelpCircle className="h-4 w-4" />
+        {t.helpBtn}
+      </button>
 
       {/* Floating work-logs popup (opens left of the FAB stack) */}
       {logsMenuOpen && (
@@ -1048,7 +874,7 @@ export function CctvMonitorPanel({
           onClick={() => setShowHelpModal(false)}
         >
           <div
-            className="w-full max-w-md rounded-2xl border border-white/15 bg-slate-950/95 p-5 shadow-2xl backdrop-blur-xl"
+            className="max-h-[92dvh] w-full max-w-md overflow-y-auto rounded-2xl border border-white/15 bg-slate-950/95 p-5 shadow-2xl backdrop-blur-xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between border-b border-white/10 pb-3">
@@ -1091,6 +917,172 @@ export function CctvMonitorPanel({
                   <li>{t.helpGhostLook}</li>
                   <li>{t.helpGhostExit}</li>
                 </ul>
+                {ghostMode ? (
+                  <div className="mt-2 flex items-start gap-3 border-t border-cyan-500/20 pt-2.5">
+                    <div className="grid shrink-0 grid-cols-3 gap-1.5">
+                      <div />
+                      <button
+                        type="button"
+                        onPointerDown={() =>
+                          sceneRef.current?.setGhostVirtualInput({ forward: true })
+                        }
+                        onPointerUp={() =>
+                          sceneRef.current?.setGhostVirtualInput({ forward: false })
+                        }
+                        onPointerLeave={() =>
+                          sceneRef.current?.setGhostVirtualInput({ forward: false })
+                        }
+                        className="flex h-11 w-11 cursor-pointer items-center justify-center rounded-xl border border-cyan-400/35 bg-slate-900/90 text-cyan-300 transition hover:bg-cyan-500/20 active:bg-cyan-400 active:text-slate-950"
+                        title="W / Up"
+                      >
+                        <ArrowUp className="h-4 w-4" />
+                      </button>
+                      <div />
+                      <button
+                        type="button"
+                        onPointerDown={() =>
+                          sceneRef.current?.setGhostVirtualInput({ left: true })
+                        }
+                        onPointerUp={() =>
+                          sceneRef.current?.setGhostVirtualInput({ left: false })
+                        }
+                        onPointerLeave={() =>
+                          sceneRef.current?.setGhostVirtualInput({ left: false })
+                        }
+                        className="flex h-11 w-11 cursor-pointer items-center justify-center rounded-xl border border-cyan-400/35 bg-slate-900/90 text-cyan-300 transition hover:bg-cyan-500/20 active:bg-cyan-400 active:text-slate-950"
+                        title="A / Left"
+                      >
+                        <ArrowLeft className="h-4 w-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onPointerDown={() =>
+                          sceneRef.current?.setGhostVirtualInput({ jump: true })
+                        }
+                        onPointerUp={() =>
+                          sceneRef.current?.setGhostVirtualInput({ jump: false })
+                        }
+                        onPointerLeave={() =>
+                          sceneRef.current?.setGhostVirtualInput({ jump: false })
+                        }
+                        onPointerCancel={() =>
+                          sceneRef.current?.setGhostVirtualInput({ jump: false })
+                        }
+                        className="flex h-11 w-11 cursor-pointer flex-col items-center justify-center gap-0.5 rounded-xl border border-cyan-400/45 bg-cyan-500/20 font-mono text-[8px] font-bold tracking-wider text-cyan-200 transition hover:bg-cyan-500/35 active:bg-cyan-400 active:text-slate-950"
+                        title="Space: Jump (2x / Hold)"
+                      >
+                        <ChevronsUp className="h-4 w-4" />
+                        <span>{t.ghostJumpBtn}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onPointerDown={() =>
+                          sceneRef.current?.setGhostVirtualInput({ right: true })
+                        }
+                        onPointerUp={() =>
+                          sceneRef.current?.setGhostVirtualInput({ right: false })
+                        }
+                        onPointerLeave={() =>
+                          sceneRef.current?.setGhostVirtualInput({ right: false })
+                        }
+                        className="flex h-11 w-11 cursor-pointer items-center justify-center rounded-xl border border-cyan-400/35 bg-slate-900/90 text-cyan-300 transition hover:bg-cyan-500/20 active:bg-cyan-400 active:text-slate-950"
+                        title="D / Right"
+                      >
+                        <ArrowRight className="h-4 w-4" />
+                      </button>
+                      <div />
+                      <button
+                        type="button"
+                        onPointerDown={() =>
+                          sceneRef.current?.setGhostVirtualInput({ backward: true })
+                        }
+                        onPointerUp={() =>
+                          sceneRef.current?.setGhostVirtualInput({ backward: false })
+                        }
+                        onPointerLeave={() =>
+                          sceneRef.current?.setGhostVirtualInput({ backward: false })
+                        }
+                        className="flex h-11 w-11 cursor-pointer items-center justify-center rounded-xl border border-cyan-400/35 bg-slate-900/90 text-cyan-300 transition hover:bg-cyan-500/20 active:bg-cyan-400 active:text-slate-950"
+                        title="S / Down"
+                      >
+                        <ArrowDown className="h-4 w-4" />
+                      </button>
+                      <div />
+                    </div>
+                    <div className="min-w-0 flex-1 space-y-1.5">
+                      <p className="truncate font-mono text-[10px] font-bold text-cyan-300">
+                        {ghostZone === 'CENTRAL CORRIDOR' ? t.ghostCorridorLabel : ghostZone}
+                      </p>
+                      <div className="flex flex-wrap gap-1">
+                        {(
+                          [
+                            ['chase', t.ghostCamChase],
+                            ['first_person', t.ghostCamFirstPerson],
+                            ['orbit', t.ghostCamOrbit],
+                          ] as Array<[GhostCameraMode, string]>
+                        ).map(([mode, label]) => (
+                          <button
+                            key={mode}
+                            type="button"
+                            onClick={() => handleSelectGhostCamMode(mode)}
+                            className={`cursor-pointer rounded-md px-2 py-0.5 font-mono text-[10px] font-semibold transition ${
+                              ghostCamMode === mode
+                                ? 'bg-cyan-400 text-slate-950 shadow-sm shadow-cyan-400/40'
+                                : 'border border-cyan-500/30 bg-slate-900/80 text-cyan-200 hover:bg-cyan-500/20'
+                            }`}
+                          >
+                            {label}
+                          </button>
+                        ))}
+                        <button
+                          type="button"
+                          onClick={() => sceneRef.current?.triggerGhostElevator()}
+                          className="cursor-pointer rounded-md border border-amber-400/50 bg-amber-500/20 px-2 py-0.5 font-mono text-[10px] font-semibold text-amber-200 transition hover:bg-amber-500/35 active:scale-95"
+                          title="Cycle Elevator Floor (Key E)"
+                        >
+                          {t.elevatorNextBtn}
+                        </button>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1">
+                        <span className="mr-1 font-mono text-[9px] font-bold tracking-wider text-slate-400">
+                          {t.elevatorLabel}
+                        </span>
+                        {(
+                          [
+                            [1, '1F', '1F Lobby & Main Office'],
+                            [2, '2F', '2F R&D & Motion Studio'],
+                            [3, '3F', '3F Theater & War Room'],
+                            [4, '4F', '4F VIP Lounge & Bistro'],
+                            [5, 'RF', 'RF Rooftop Helipad & Sky Garden'],
+                          ] as const
+                        ).map(([num, label, desc]) => {
+                          const isActive = ghostFloor === num;
+                          return (
+                            <button
+                              key={num}
+                              type="button"
+                              onClick={() => sceneRef.current?.selectGhostElevatorFloor(num)}
+                              title={`${desc} (Key ${num})`}
+                              className={`min-w-[26px] cursor-pointer rounded px-1.5 py-0.5 font-mono text-[10px] font-bold transition ${
+                                isActive
+                                  ? ghostRiding
+                                    ? 'bg-amber-400 text-slate-950 animate-pulse shadow-sm shadow-amber-400/50'
+                                    : 'bg-cyan-400 text-slate-950 shadow-sm shadow-cyan-400/40'
+                                  : 'border border-slate-700 bg-slate-800/80 text-slate-300 hover:border-cyan-400/60 hover:text-cyan-200'
+                              }`}
+                            >
+                              {label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  <p className="mt-2 border-t border-cyan-500/20 pt-2 text-[10px] leading-relaxed text-slate-400">
+                    {t.ghostControlsHint} (1-5 / E)
+                  </p>
+                )}
               </div>
             </div>
 
