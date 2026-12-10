@@ -185,6 +185,40 @@ test('agent runner cancels a running task and enforces concurrency', async () =>
   }
 });
 
+test('agent runner resumes a dead task in the same OpenCode session', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'avc-agent-'));
+  try {
+    const fake = makeFakeAgent(
+      root,
+      'session-agent',
+      'echo \'{"type":"message.part.updated","sessionID":"ses_test123","part":{"id":"p1","type":"text","text":"hi"}}\'\necho "$@"\nexit 7'
+    );
+    const runner = new AgentRunner({ enabled: true, binary: fake, workspaceRoot: root });
+    const first = runner.createTask({ prompt: 'first attempt', slug: 'demo' });
+    await waitForStatus(runner, first.id, 'error');
+    assert.equal(runner.get(first.id)?.sessionId, 'ses_test123');
+
+    const retried = runner.retryTask(first.id);
+    assert.equal(retried.resumedFromTaskId, first.id);
+    assert.equal(retried.sessionId, 'ses_test123');
+    await waitForStatus(runner, retried.id, 'error');
+    const retriedDetail = runner.getDetail(retried.id);
+    const argsLine = retriedDetail?.lines.map((l) => l.text).find((t) => t.includes('--session'));
+    assert.ok(argsLine?.includes('--session ses_test123'), `args: ${argsLine}`);
+
+    const forked = runner.retryTask(first.id, { fork: true, prompt: 'branch off' });
+    assert.equal(forked.resumedFromTaskId, first.id);
+    await waitForStatus(runner, forked.id, 'error');
+    const forkDetail = runner.getDetail(forked.id);
+    const forkArgs = forkDetail?.lines.map((l) => l.text).find((t) => t.includes('--fork'));
+    assert.ok(forkArgs?.includes('--fork'), `fork args: ${forkArgs}`);
+
+    assert.throws(() => runner.retryTask('agt_missing'), /Task not found/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('agent runner cancel kills the whole process group (no orphan grandchildren)', async () => {
   if (process.platform === 'win32') return;
   const root = mkdtempSync(join(tmpdir(), 'avc-agent-'));

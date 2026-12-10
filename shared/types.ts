@@ -481,6 +481,8 @@ export interface AgentTaskSummary {
   prompt: string;
   planAnalysis?: string;
   agent?: string;
+  sessionId?: string;
+  resumedFromTaskId?: string;
   slug: string | null;
   cwd: string;
   status: 'running' | 'done' | 'error' | 'cancelled';

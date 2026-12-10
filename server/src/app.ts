@@ -868,6 +868,25 @@ export function createVirtualCompanyServer(
     res.json({ ok: true, task });
   });
 
+  // Re-run a finished task in the SAME OpenCode session (--session), so a
+  // dead/errored agent continues its conversation instead of starting over.
+  app.post('/api/agent/tasks/:id/retry', writeLimiter, requireBoardAuth, (req, res) => {
+    try {
+      const body = (req.body ?? {}) as { prompt?: unknown; fork?: unknown };
+      const task = agentRunner.retryTask(paramStr(req.params.id), {
+        prompt: typeof body.prompt === 'string' ? body.prompt : undefined,
+        fork: body.fork === true,
+      });
+      res.status(202).json({ ok: true, task });
+    } catch (err) {
+      if (err instanceof AgentTaskError) {
+        res.status(err.status).json({ error: err.message });
+        return;
+      }
+      res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
   app.get('/api/agent/tasks/:id/events', requireReadAuth, (req, res) => {
     const id = paramStr(req.params.id);
     const existing = agentRunner.get(id);

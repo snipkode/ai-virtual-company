@@ -36,6 +36,7 @@ export interface UiTranslations {
   agentModelPlaceholder: string;
   agentRunBtn: string;
   agentCancelBtn: string;
+  agentRetryBtn: string;
   agentHistory: string;
   agentNoTasks: string;
   agentDisabledHint: string;
@@ -288,6 +289,7 @@ export const TRANSLATIONS: Record<LanguageCode, UiTranslations> = {
     agentModelPlaceholder: 'Model override (optional, provider/model)',
     agentRunBtn: 'Run Agent',
     agentCancelBtn: 'Cancel',
+    agentRetryBtn: 'Re-run session',
     agentHistory: 'Tasks',
     agentNoTasks: 'No agent tasks yet.',
     agentDisabledHint: 'Agent runner is disabled on the server. Set AGENT_RUNNER_ENABLED=true to enable.',
@@ -598,6 +600,7 @@ export const TRANSLATIONS: Record<LanguageCode, UiTranslations> = {
     agentModelPlaceholder: 'Override model (opsional, provider/model)',
     agentRunBtn: 'Jalankan Agent',
     agentCancelBtn: 'Batalkan',
+    agentRetryBtn: 'Jalankan ulang sesi',
     agentHistory: 'Task',
     agentNoTasks: 'Belum ada task agent.',
     agentDisabledHint: 'Agent runner nonaktif di server. Atur AGENT_RUNNER_ENABLED=true untuk mengaktifkan.',

@@ -502,6 +502,25 @@ export function RightSidebar({
     }
   };
 
+  const handleRetryAgentTask = async (id: string) => {
+    try {
+      const res = await fetch(`/api/agent/tasks/${encodeURIComponent(id)}/retry`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
+        },
+        body: JSON.stringify({}),
+      });
+      if (!res.ok) {
+        const data = (await res.json().catch(() => null)) as { error?: string } | null;
+        setAgentFormError(data?.error || `Retry failed: HTTP ${res.status}`);
+      }
+    } catch (err) {
+      setAgentFormError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
   const renderAgentTaskRow = (task: AgentTaskSummary) => {
     const taskLines = agentLines[task.id] ?? [];
     const lastLine = [...taskLines].reverse().find((l) => l.trim()) ?? '';
@@ -567,6 +586,19 @@ export function RightSidebar({
             className="shrink-0 cursor-pointer rounded border border-rose-500/40 bg-rose-500/15 px-1.5 py-0.5 text-[9px] font-semibold text-rose-200 transition hover:bg-rose-500/25"
           >
             {t.agentCancelBtn}
+          </button>
+        )}
+        {task.status !== 'running' && task.sessionId && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              void handleRetryAgentTask(task.id);
+            }}
+            title={task.sessionId}
+            className="shrink-0 cursor-pointer rounded border border-violet-500/40 bg-violet-500/15 px-1.5 py-0.5 text-[9px] font-semibold text-violet-200 transition hover:bg-violet-500/25"
+          >
+            {t.agentRetryBtn}
           </button>
         )}
       </div>

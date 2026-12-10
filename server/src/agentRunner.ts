@@ -43,6 +43,12 @@ export interface CreateAgentTaskInput {
   model?: unknown;
   agent?: unknown;
   planAnalysis?: unknown;
+  /** OpenCode session to resume (--session); created if it does not exist. */
+  sessionId?: unknown;
+  /** Resume the session of a finished task (same-session rerun). */
+  resumeOfTaskId?: unknown;
+  /** Branch the resumed session instead of continuing it in place (--fork). */
+  fork?: unknown;
 }
 
 function summarizeToolPart(partInput: unknown): string {
@@ -115,6 +121,8 @@ interface TaskRecord {
   prompt: string;
   planAnalysis: string | null;
   agent: string | null;
+  sessionId: string | null;
+  resumedFromTaskId: string | null;
   slug: string | null;
   cwd: string;
   status: AgentTaskStatus;
@@ -257,6 +265,24 @@ export class AgentRunner {
     mkdirSync(resolvedCwd, { recursive: true });
 
     const id = `agt_${randomUUID().slice(0, 12)}`;
+    let sessionId: string | null = null;
+    let resumedFromTaskId: string | null = null;
+    const fork = input.fork === true;
+    if (typeof input.resumeOfTaskId === 'string' && input.resumeOfTaskId.trim()) {
+      const source = this.tasks.get(input.resumeOfTaskId.trim());
+      if (!source) throw new AgentTaskError(404, `Task not found for resume: ${input.resumeOfTaskId}`);
+      if (source.status === 'running') {
+        throw new AgentTaskError(409, 'Cannot resume a running task; cancel it first.');
+      }
+      if (!source.sessionId) {
+        throw new AgentTaskError(409, 'Source task has no OpenCode session to resume.');
+      }
+      sessionId = source.sessionId;
+      resumedFromTaskId = source.id;
+    } else if (typeof input.sessionId === 'string' && input.sessionId.trim()) {
+      sessionId = input.sessionId.trim();
+    }
+
     const record: TaskRecord = {
       id,
       prompt,
@@ -265,6 +291,8 @@ export class AgentRunner {
           ? input.planAnalysis.trim().slice(0, 6000)
           : null,
       agent: agent ?? null,
+      sessionId,
+      resumedFromTaskId,
       slug,
       cwd: resolvedCwd,
       status: 'running',
@@ -284,6 +312,8 @@ export class AgentRunner {
     this.notify(record);
 
     const args = ['run', '--format', 'json', '--title', `avc-agent-${id}`];
+    if (sessionId) args.push('--session', sessionId);
+    if (fork && sessionId) args.push('--fork');
     if (model) args.push('--model', model);
     if (agent) args.push('--agent', agent);
     if (this.autoApprove) args.push('--auto');
@@ -425,6 +455,29 @@ export class AgentRunner {
     return joined.length > 2000 ? joined.slice(-2000) : joined;
   }
 
+  // Re-run a finished (error/cancelled/done) task in its SAME OpenCode
+  // session, so the new process continues the conversation and workspace
+  // state instead of starting from scratch. Pass fork=true to branch.
+  retryTask(id: string, input: { prompt?: unknown; fork?: unknown } = {}): AgentTaskSummary {
+    const source = this.tasks.get(id);
+    if (!source) throw new AgentTaskError(404, `Task not found: ${id}`);
+    if (source.status === 'running') {
+      throw new AgentTaskError(409, 'Task is still running; cancel it before retrying.');
+    }
+    const prompt =
+      typeof input.prompt === 'string' && input.prompt.trim()
+        ? input.prompt.trim()
+        : source.prompt;
+    return this.createTask({
+      prompt,
+      slug: source.slug ?? undefined,
+      agent: source.agent ?? undefined,
+      planAnalysis: source.planAnalysis ?? undefined,
+      resumeOfTaskId: source.id,
+      fork: input.fork === true,
+    });
+  }
+
   cancel(id: string): AgentTaskSummary | null {
     const record = this.tasks.get(id);
     if (!record) return null;
@@ -478,6 +531,8 @@ export class AgentRunner {
       error: record.error,
       planAnalysis: record.planAnalysis ?? undefined,
       agent: record.agent ?? undefined,
+      sessionId: record.sessionId ?? undefined,
+      resumedFromTaskId: record.resumedFromTaskId ?? undefined,
       lineCount: record.lines.length,
     };
   }
@@ -536,6 +591,20 @@ export class AgentRunner {
   }
 
   private pushLine(record: TaskRecord, line: AgentLine): void {
+    // Capture the OpenCode session id from the event stream so this task can
+    // later be resumed in the same session (--session) even if the process dies.
+    if (!record.sessionId && line.data && typeof line.data === 'object') {
+      const evt = line.data as {
+        sessionID?: unknown;
+        sessionId?: unknown;
+        part?: { sessionID?: unknown; sessionId?: unknown };
+      };
+      const candidate = evt.sessionID ?? evt.sessionId ?? evt.part?.sessionID ?? evt.part?.sessionId;
+      if (typeof candidate === 'string' && candidate.trim()) {
+        record.sessionId = candidate.trim();
+        this.notify(record);
+      }
+    }
     // Coalesce cumulative text-part snapshots (same part id): replace the
     // previous snapshot instead of appending growing duplicates.
     const part = (line.data as { part?: { id?: unknown; type?: unknown } } | undefined)?.part;
