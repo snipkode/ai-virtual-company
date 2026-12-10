@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { mkdirSync } from 'node:fs';
 import { join, resolve, sep } from 'node:path';
+import type { PersistedAgentTask } from './database.js';
 import type { AgentTaskSummary } from '../../shared/types.js';
 
 export type { AgentTaskSummary } from '../../shared/types.js';
@@ -35,6 +36,10 @@ export interface AgentRunnerOptions {
   onTaskUpdate?: (task: AgentTaskSummary) => void;
   /** Called per output line (e.g. live monitor/log forwarding in app.ts). */
   onLine?: (task: AgentTaskSummary, line: AgentLine) => void;
+  /** Persist a task snapshot (SQLite) so tasks survive server restarts. */
+  persist?: (task: PersistedAgentTask) => void;
+  /** Previously persisted tasks to restore on startup. */
+  initialTasks?: PersistedAgentTask[];
 }
 
 export interface CreateAgentTaskInput {
@@ -158,6 +163,7 @@ export class AgentRunner {
   private readonly workspaceRoot: string;
   private readonly onTaskUpdate?: (task: AgentTaskSummary) => void;
   private readonly onLine?: (task: AgentTaskSummary, line: AgentLine) => void;
+  private readonly persist?: (task: PersistedAgentTask) => void;
   private readonly tasks = new Map<string, TaskRecord>();
 
   constructor(options: AgentRunnerOptions) {
@@ -178,6 +184,55 @@ export class AgentRunner {
         : 2;
     this.onTaskUpdate = options.onTaskUpdate;
     this.onLine = options.onLine;
+    this.persist = options.persist;
+    if (options.initialTasks) this.restore(options.initialTasks);
+  }
+
+  private restore(persisted: PersistedAgentTask[]): void {
+    for (const saved of persisted) {
+      if (!saved?.id || this.tasks.has(saved.id)) continue;
+      const wasRunning = saved.status === 'running';
+      const record: TaskRecord = {
+        id: saved.id,
+        prompt: saved.prompt ?? '',
+        planAnalysis: saved.planAnalysis ?? null,
+        agent: saved.agent ?? null,
+        sessionId: saved.sessionId ?? null,
+        resumedFromTaskId: saved.resumedFromTaskId ?? null,
+        slug: saved.slug ?? null,
+        cwd: saved.cwd ?? this.workspaceRoot,
+        // A task that was running when the server died did not finish: mark
+        // it errored/interrupted so it can be re-run in the same session.
+        status: wasRunning ? 'error' : saved.status,
+        startedAt: saved.startedAt ?? Date.now(),
+        endedAt: saved.endedAt ?? (wasRunning ? Date.now() : null),
+        exitCode: saved.exitCode ?? null,
+        error: wasRunning
+          ? 'Agent task interrupted by server restart.'
+          : (saved.error ?? null),
+        lines: Array.isArray(saved.lines) ? saved.lines.slice(-MAX_STORED_LINES) : [],
+        child: null,
+        emitter: new EventEmitter(),
+        timeoutTimer: null,
+        killTimer: null,
+        endReason: wasRunning ? 'spawn-error' : null,
+      };
+      record.emitter.setMaxListeners(0);
+      this.tasks.set(record.id, record);
+      if (wasRunning) this.persistRecord(record);
+    }
+  }
+
+  private persistRecord(record: TaskRecord): void {
+    if (!this.persist) return;
+    try {
+      this.persist({
+        ...this.summarize(record),
+        cwd: record.cwd,
+        lines: record.lines.slice(-200),
+        payload: record.prompt,
+      });
+    } catch { /* persistence must never break execution */ }
   }
 
   private notify(record: TaskRecord): void {
@@ -309,6 +364,7 @@ export class AgentRunner {
     };
     record.emitter.setMaxListeners(0);
     this.tasks.set(id, record);
+    this.persistRecord(record);
     this.notify(record);
 
     const args = ['run', '--format', 'json', '--title', `avc-agent-${id}`];
@@ -602,6 +658,7 @@ export class AgentRunner {
       const candidate = evt.sessionID ?? evt.sessionId ?? evt.part?.sessionID ?? evt.part?.sessionId;
       if (typeof candidate === 'string' && candidate.trim()) {
         record.sessionId = candidate.trim();
+        this.persistRecord(record);
         this.notify(record);
       }
     }
@@ -665,6 +722,7 @@ export class AgentRunner {
 
   private finish(record: TaskRecord, code: number | null): void {
     if (record.status !== 'running') return;
+    const finalize = () => this.persistRecord(record);
     if (record.timeoutTimer) clearTimeout(record.timeoutTimer);
     if (record.killTimer) clearTimeout(record.killTimer);
     record.timeoutTimer = null;
@@ -683,6 +741,7 @@ export class AgentRunner {
         record.error = code === null ? 'Agent process terminated abnormally.' : `Agent exited with code ${code}.`;
       }
     }
+    finalize();
     record.emitter.emit('event', { type: 'status', task: this.summarize(record) } satisfies AgentTaskEvent);
     this.notify(record);
   }

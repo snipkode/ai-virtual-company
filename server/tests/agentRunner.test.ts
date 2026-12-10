@@ -219,6 +219,88 @@ test('agent runner resumes a dead task in the same OpenCode session', async () =
   }
 });
 
+test('agent runner persists tasks and restores them after restart', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'avc-agent-'));
+  try {
+    const saved: Array<{ id: string; status: string; sessionId?: string }> = [];
+    const fake = makeFakeAgent(
+      root,
+      'persist-agent',
+      'echo \'{"type":"message.part.updated","sessionID":"ses_keepme","part":{"id":"p1","type":"text","text":"persisted hi"}}\''
+    );
+    const first = new AgentRunner({
+      enabled: true,
+      binary: fake,
+      workspaceRoot: root,
+      persist: (t) => saved.push({ id: t.id, status: t.status, sessionId: t.sessionId }),
+    });
+    const task = first.createTask({ prompt: 'keep me', slug: 'demo' });
+    await waitForStatus(first, task.id, 'done');
+    assert.ok(saved.some((s) => s.id === task.id && s.status === 'done' && s.sessionId === 'ses_keepme'));
+
+    const latestById = new Map(saved.map((s) => [s.id, s]));
+    const restored = new AgentRunner({
+      enabled: true,
+      binary: fake,
+      workspaceRoot: root,
+      initialTasks: [...latestById.values()].map((s) => ({
+        id: s.id,
+        prompt: 'keep me',
+        slug: 'demo',
+        cwd: root,
+        status: s.status as never,
+        startedAt: Date.now(),
+        endedAt: Date.now(),
+        exitCode: 0,
+        error: null,
+        sessionId: s.sessionId,
+        agent: 'build',
+        lineCount: 1,
+        lines: [{ stream: 'stdout' as const, text: 'persisted hi', at: Date.now() }],
+        payload: 'keep me',
+      })) as never,
+    });
+    const got = restored.get(task.id);
+    assert.equal(got?.status, 'done');
+    assert.equal(got?.sessionId, 'ses_keepme');
+    assert.equal(restored.getDetail(task.id)?.lines.length, 1);
+
+    // A task found 'running' in storage (server died mid-run) restores as
+    // interrupted/error and keeps its session for retry.
+    const interruptedRunner = new AgentRunner({
+      enabled: true,
+      binary: fake,
+      workspaceRoot: root,
+      initialTasks: [
+        {
+          id: 'agt_interrupted',
+          prompt: 'was running',
+          slug: 'demo',
+          cwd: root,
+          status: 'running',
+          startedAt: Date.now(),
+          endedAt: null,
+          exitCode: null,
+          error: null,
+          sessionId: 'ses_keepme',
+          agent: 'build',
+          lineCount: 0,
+          lines: [],
+          payload: 'was running',
+        } as never,
+      ],
+    });
+    const interrupted = interruptedRunner.get('agt_interrupted');
+    assert.equal(interrupted?.status, 'error');
+    assert.match(interrupted?.error ?? '', /interrupted/);
+    const retried = interruptedRunner.retryTask('agt_interrupted');
+    assert.equal(retried.sessionId, 'ses_keepme');
+    await waitForStatus(interruptedRunner, retried.id, 'done');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('agent runner cancel kills the whole process group (no orphan grandchildren)', async () => {
   if (process.platform === 'win32') return;
   const root = mkdtempSync(join(tmpdir(), 'avc-agent-'));

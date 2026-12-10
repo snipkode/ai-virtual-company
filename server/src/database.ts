@@ -3,6 +3,7 @@ import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type {
   AgentMessage,
+  AgentTaskSummary,
   AgentRuntimeState,
   ApprovalRequest,
   CompanyDirective,
@@ -23,6 +24,12 @@ export interface PersistedLlmSettings {
   baseUrl: string;
   model: string;
   apiKey: string;
+}
+
+export interface PersistedAgentTask extends AgentTaskSummary {
+  cwd: string;
+  lines: Array<{ stream: 'stdout' | 'stderr'; text: string; data?: unknown; at: number }>;
+  payload: string;
 }
 
 export interface PersistedCompanyData {
@@ -91,6 +98,14 @@ export class CompanyDatabase {
         paid_at INTEGER
       );
       CREATE INDEX IF NOT EXISTS idx_invoices_slug ON project_invoices(project_slug);
+      CREATE TABLE IF NOT EXISTS agent_tasks (
+        id TEXT PRIMARY KEY,
+        slug TEXT,
+        status TEXT NOT NULL,
+        payload_json TEXT NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_agent_tasks_slug ON agent_tasks(slug);
     `);
   }
 
@@ -217,7 +232,38 @@ export class CompanyDatabase {
   }
 
   public resetState(): void {
-    this.db.exec('DELETE FROM company_state; DELETE FROM event_audit; DELETE FROM project_leads; DELETE FROM project_invoices;');
+    this.db.exec('DELETE FROM company_state; DELETE FROM event_audit; DELETE FROM project_leads; DELETE FROM project_invoices; DELETE FROM agent_tasks;');
+  }
+
+  public upsertAgentTask(task: PersistedAgentTask): void {
+    const stmt = this.db.prepare(`
+      INSERT INTO agent_tasks (id, slug, status, payload_json, updated_at)
+      VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        slug = excluded.slug,
+        status = excluded.status,
+        payload_json = excluded.payload_json,
+        updated_at = excluded.updated_at
+    `);
+    stmt.run(task.id, task.slug ?? null, task.status, JSON.stringify(task), Date.now());
+  }
+
+  public loadAgentTasks(limit = 100): PersistedAgentTask[] {
+    const stmt = this.db.prepare(
+      'SELECT payload_json FROM agent_tasks ORDER BY updated_at DESC LIMIT ?'
+    );
+    const rows = stmt.all(Math.max(1, Math.floor(limit))) as Array<{ payload_json: string }>;
+    const out: PersistedAgentTask[] = [];
+    for (const row of rows) {
+      try {
+        out.push(JSON.parse(row.payload_json) as PersistedAgentTask);
+      } catch { /* skip corrupt row */ }
+    }
+    return out;
+  }
+
+  public clearAgentTasks(): void {
+    this.db.exec('DELETE FROM agent_tasks;');
   }
 
   public isReady(): boolean {

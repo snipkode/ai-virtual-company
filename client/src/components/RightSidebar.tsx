@@ -1,5 +1,6 @@
 import {
   BarChart3,
+  Code2,
   Bot,
   CheckCircle2,
   ChevronDown,
@@ -145,6 +146,7 @@ interface RightSidebarProps {
   onPruneDockerContainers: () => Promise<void>;
   onDeployDocker: (slug: string) => Promise<void>;
   onStopDocker: (slug: string) => Promise<void>;
+  onOpenCodeServer?: (slug: string) => Promise<string | null>;
   onOpenProjectModal?: (
     slug: string,
     options?: { openRevision?: boolean; filename?: string }
@@ -186,6 +188,7 @@ export function RightSidebar({
   onDeployDocker,
   onStopDocker,
   onOpenProjectModal,
+  onOpenCodeServer,
   onOpenDirectiveModal,
   onSendMessage,
   onSendAgentCommand,
@@ -502,9 +505,25 @@ export function RightSidebar({
     }
   };
 
-  const handleRetryAgentTask = async (id: string) => {
+  const [codeServerOpeningSlug, setCodeServerOpeningSlug] = useState<string | null>(null);
+
+  const handleOpenCodeServer = async (slug: string) => {
+    if (!onOpenCodeServer) return;
+    setCodeServerOpeningSlug(slug);
     try {
-      const res = await fetch(`/api/agent/tasks/${encodeURIComponent(id)}/retry`, {
+      const url = await onOpenCodeServer(slug);
+      if (url) window.open(url, '_blank', 'noopener,noreferrer');
+      else setAgentFormError('Code Server gagal dibuka.');
+    } catch (err) {
+      setAgentFormError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setCodeServerOpeningSlug(null);
+    }
+  };
+
+  const handleRetryAgentTask = async (id: string) => {
+    const attempt = () =>
+      fetch(`/api/agent/tasks/${encodeURIComponent(id)}/retry`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -512,12 +531,29 @@ export function RightSidebar({
         },
         body: JSON.stringify({}),
       });
+    try {
+      let res = await attempt();
+      // A stale page (served before the retry route existed) answers 404 —
+      // reload once so the client picks up the current build, then let the
+      // user click again on the fresh page.
+      if (res.status === 404) {
+        window.location.reload();
+        return;
+      }
+      if (res.status === 401) {
+        setAgentFormError('Session expired — silakan login ulang, lalu coba lagi.');
+        return;
+      }
       if (!res.ok) {
         const data = (await res.json().catch(() => null)) as { error?: string } | null;
         setAgentFormError(data?.error || `Retry failed: HTTP ${res.status}`);
+        return;
       }
+      // The resumed task arrives via the agent_task_upsert broadcast.
     } catch (err) {
-      setAgentFormError(err instanceof Error ? err.message : String(err));
+      setAgentFormError(
+        'Gagal terhubung ke server (Failed to fetch) — pastikan server berjalan di port 4000, lalu muat ulang halaman.'
+      );
     }
   };
 
@@ -1167,6 +1203,17 @@ export function RightSidebar({
                           title={t.openFullPopupBtn}
                         >
                           <Maximize2 className="h-3 w-3" />
+                        </button>
+                      )}
+                      {onOpenCodeServer && (
+                        <button
+                          type="button"
+                          disabled={codeServerOpeningSlug === prj.slug}
+                          onClick={() => void handleOpenCodeServer(prj.slug)}
+                          className="inline-flex shrink-0 cursor-pointer items-center rounded border border-violet-500/40 bg-violet-500/15 p-1 text-violet-200 transition hover:bg-violet-500/25 disabled:opacity-50"
+                          title="Code Server"
+                        >
+                          <Code2 className="h-3 w-3" />
                         </button>
                       )}
                       <button

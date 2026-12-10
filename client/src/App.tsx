@@ -864,6 +864,7 @@ export function App() {
             onPruneDockerContainers={handlePruneDockerContainers}
             onDeployDocker={handleDeployDocker}
             onStopDocker={handleStopDocker}
+            onOpenCodeServer={handleOpenCodeServer}
             onOpenProjectModal={(slug, options) =>
               setInspectedProjectModal({
                 slug,

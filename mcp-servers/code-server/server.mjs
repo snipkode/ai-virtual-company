@@ -57,11 +57,11 @@ async function ensureContainer(slug, workspaceDir) {
   ]).catch(() => ({ stdout: '' }));
   const [status] = String(inspect).split('|');
   if (status === 'running') {
-    return { container: name, hostPort, url: `http://127.0.0.1:${hostPort}`, reused: true };
+    return { container: name, hostPort, url: `${APP_BASE}/code/${slug}`, reused: true };
   }
   if (status) {
     await run(['docker', 'start', name]).catch(() => {});
-    return { container: name, hostPort, url: `http://127.0.0.1:${hostPort}`, reused: true };
+    return { container: name, hostPort, url: `${APP_BASE}/code/${slug}`, reused: true };
   }
   await run([
     'docker', 'run', '-d', '--name', name,
@@ -70,7 +70,7 @@ async function ensureContainer(slug, workspaceDir) {
     '-e', 'PASSWORD=', '-e', 'SUDO_PASSWORD=',
     IMAGE, '--bind-addr', '0.0.0.0:8080', '--auth', 'none', '--disable-telemetry', '/home/coder/project',
   ], 180000);
-  return { container: name, hostPort, url: `http://127.0.0.1:${hostPort}`, reused: false };
+  return { container: name, hostPort, url: `${APP_BASE}/code/${slug}`, reused: false };
 }
 
 async function execInContainer(container, command, timeout = 30000) {

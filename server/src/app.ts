@@ -13,7 +13,7 @@ function codeServerHostPort(slug: string): number {
   return base + (hash % 500);
 }
 import { existsSync } from 'node:fs';
-import { createServer, type Server } from 'node:http';
+import { createServer, request as httpRequest, type Server } from 'node:http';
 import { resolve } from 'node:path';
 import cors from 'cors';
 import express, { type NextFunction, type Request, type Response } from 'express';
@@ -400,6 +400,8 @@ export function createVirtualCompanyServer(
   const lastAgentLineAt = new Map<string, number>();
 
   const agentRunner = new AgentRunner({
+    persist: (task) => db.upsertAgentTask(task),
+    initialTasks: db.loadAgentTasks(),
     // Agent Code is on by default; AGENT_RUNNER_ENABLED=false turns it off.
     enabled:
       options.agentRunnerEnabled ??
@@ -995,12 +997,18 @@ export function createVirtualCompanyServer(
         res.status(404).json({ error: 'Project not found.' });
         return;
       }
-      const workspaceDir = simulation.workspace.getProjectDir(slug);
+      const workspaceDir = resolve(simulation.workspace.getProjectDir(slug));
       const container = codeServerContainerName(slug);
       const hostPort = codeServerHostPort(slug);
       const image = (process.env.MCP_CS_IMAGE || 'codercom/code-server:latest').trim();
       const run = (args: string[], timeout = 180000) =>
         execFileAsync(args[0]!, args.slice(1), { timeout, maxBuffer: 16 * 1024 * 1024 });
+      const dockerError = (err: unknown): string => {
+        const e = err as { stderr?: unknown; stdout?: unknown; message?: unknown };
+        const text = String(e?.stderr ?? e?.stdout ?? e?.message ?? err ?? 'docker error').trim();
+        const tail = text.split('\n').filter(Boolean).slice(-3).join(' ');
+        return tail.slice(0, 500) || 'docker error';
+      };
       let status = '';
       try {
         const inspected = await run(['docker', 'inspect', '-f', '{{.State.Status}}', container], 10000);
@@ -1009,18 +1017,49 @@ export function createVirtualCompanyServer(
       if (status === 'running') {
         // already up
       } else if (status) {
-        await run(['docker', 'start', container], 60000).catch(() => {});
+        try {
+          await run(['docker', 'start', container], 60000);
+        } catch (err) {
+          res.status(502).json({ error: `Failed to start Code Server container: ${dockerError(err)}` });
+          return;
+        }
       } else {
-        await run(
-          [
-            'docker', 'run', '-d', '--name', container,
-            '-p', `127.0.0.1:${hostPort}:8080`,
-            '-v', `${workspaceDir}:/home/coder/project:rw`,
-            '-e', 'PASSWORD=', '-e', 'SUDO_PASSWORD=',
-            image, '--bind-addr', '0.0.0.0:8080', '--auth', 'none', '--disable-telemetry', '/home/coder/project',
-          ],
-          600000
-        );
+        try {
+          await run(
+            [
+              'docker', 'run', '-d', '--name', container,
+              '-p', `127.0.0.1:${hostPort}:8080`,
+              '-v', `${workspaceDir}:/home/coder/project:rw`,
+              '-e', 'PASSWORD=', '-e', 'SUDO_PASSWORD=',
+              image, '--bind-addr', '0.0.0.0:8080', '--auth', 'none', '--disable-telemetry', '/home/coder/project',
+            ],
+            600000
+          );
+        } catch (err) {
+          res.status(502).json({ error: `Failed to create Code Server container: ${dockerError(err)}` });
+          return;
+        }
+      }
+      // Wait until Code Server actually answers HTTP before reporting success.
+      const codeServerUrl = `http://127.0.0.1:${hostPort}`;
+      let ready = false;
+      for (let attempt = 0; attempt < 30; attempt++) {
+        try {
+          const probe = await fetch(codeServerUrl, { signal: AbortSignal.timeout(2000) });
+          if (probe.status > 0 && probe.status < 500) { ready = true; break; }
+        } catch { /* not up yet */ }
+        await new Promise((r) => setTimeout(r, 1000));
+      }
+      if (!ready) {
+        let logs = '';
+        try {
+          const logRun = await run(['docker', 'logs', '--tail', '40', container], 10000);
+          logs = String(logRun.stdout).trim().split('\n').filter(Boolean).slice(-5).join(' ');
+        } catch { /* ignore */ }
+        res.status(502).json({
+          error: `Code Server container started but did not respond on ${codeServerUrl} within 30s.${logs ? ` Logs: ${logs.slice(0, 400)}` : ''}`,
+        });
+        return;
       }
       // Auto-run preview + mirror live agent activity (best effort).
       const previewCmd =
@@ -1060,7 +1099,8 @@ export function createVirtualCompanyServer(
         ok: true,
         container,
         hostPort,
-        url: `http://127.0.0.1:${hostPort}`,
+        url: `/code/${slug}`,
+        upstreamUrl: `http://127.0.0.1:${hostPort}`,
         workspace: workspaceDir,
         activityMirrored,
       });
@@ -1481,6 +1521,61 @@ export function createVirtualCompanyServer(
       next(err);
     }
   });
+
+  // Code Server reverse proxy: browser -> this server -> container loopback.
+  // Keeps a single origin (auth, cookies, websockets survive the proxy).
+  const codeServerProxy = (req: Request, res: Response) => {
+    const slug = paramStr((req.params as Record<string, string | string[]>).slug);
+    if (!SAFE_SLUG_RE.test(slug)) {
+      res.status(400).json({ error: 'Invalid project slug.' });
+      return;
+    }
+    const targetPort = codeServerHostPort(slug);
+    const remainder = req.originalUrl.slice(`/code/${slug}`.length) || '/';
+    const headers: Record<string, string | string[] | undefined> = {
+      ...req.headers,
+      host: `127.0.0.1:${targetPort}`,
+      'x-forwarded-host': req.headers.host,
+      'x-forwarded-proto': req.protocol,
+      'x-forwarded-for': req.ip || req.socket.remoteAddress || '',
+    };
+    delete headers.connection;
+    delete headers['content-length'];
+    const upstream = httpRequest(
+      {
+        host: '127.0.0.1',
+        port: targetPort,
+        path: remainder,
+        method: req.method,
+        headers,
+      },
+      (up) => {
+        const responseHeaders: Record<string, string | string[] | undefined> = {};
+        const location = up.headers.location as string | undefined;
+        for (const [k, v] of Object.entries(up.headers)) {
+          if (k.toLowerCase() === 'location' && typeof v === 'string') {
+            responseHeaders[k] = v.replace(`http://127.0.0.1:${targetPort}`, `/code/${slug}`);
+          } else {
+            responseHeaders[k] = v;
+          }
+        }
+        res.writeHead(up.statusCode ?? 502, responseHeaders);
+        up.pipe(res);
+      }
+    );
+    upstream.on('error', (err) => {
+      if (!res.headersSent) {
+        res.status(502).json({
+          error: `Code Server untuk ${slug} tidak terjangkau di port ${targetPort}: ${err.message}`,
+        });
+      } else {
+        res.destroy();
+      }
+    });
+    req.pipe(upstream);
+  };
+  app.all('/code/:slug', codeServerProxy);
+  app.all('/code/:slug/*', codeServerProxy);
 
   // Serve generated project previews live at /preview/<slug>/index.html
   app.use('/preview', express.static(simulation.workspace.getRootDir()));
