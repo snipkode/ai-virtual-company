@@ -460,7 +460,7 @@ export function CctvMonitorPanel({
         </span>
       </button>
       {controlsOpen && (
-      <div className="absolute right-11 top-1/2 z-30 flex max-h-[calc(100dvh-3rem)] w-60 max-w-[calc(100%-3.25rem)] -translate-y-1/2 flex-col gap-1 overflow-y-auto rounded-2xl border border-white/10 bg-slate-950/90 p-1.5 shadow-2xl backdrop-blur-xl">
+      <div className="absolute right-11 top-1/2 z-30 flex max-h-[calc(100dvh-3rem)] w-80 max-w-[calc(100%-3.25rem)] -translate-y-1/2 flex-col gap-1 overflow-y-auto rounded-2xl border border-white/10 bg-slate-950/90 p-1.5 shadow-2xl backdrop-blur-xl">
         <div className="flex gap-1 rounded-lg border border-white/10 bg-white/[0.04] p-0.5 text-[10px] font-bold">
           {(['3d', '2d'] as const).map((mode) => (
             <button
@@ -503,30 +503,30 @@ export function CctvMonitorPanel({
         <div className="grid grid-cols-2 gap-1">
         <button
           onClick={handleToggleGhostMode}
-          className={`flex flex-col items-center justify-center gap-1 rounded-xl px-1 py-2 text-center text-[11px] font-semibold transition active:scale-95 cursor-pointer ${
+          className={`flex min-w-0 items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.04] px-2 py-1.5 text-left text-[10px] leading-none font-semibold transition active:scale-95 cursor-pointer ${
             ghostMode
               ? 'bg-cyan-400 text-slate-950 shadow-sm shadow-cyan-400/40'
               : 'text-cyan-300 hover:bg-white/10'
           }`}
           title={t.ghostControlsHint}
         >
-          <Ghost className="h-3.5 w-3.5" />
-          <span className="inline">
+          <Ghost className="h-3.5 w-3.5 shrink-0" />
+          <span className="inline min-w-0 flex-1 whitespace-nowrap" title={ghostMode ? t.ghostModeActive : t.ghostModeBtn}>
             {ghostMode ? t.ghostModeActive : t.ghostModeBtn}
           </span>
         </button>
 
         <button
           onClick={handleToggleQuad}
-          className={`flex flex-col items-center justify-center gap-1 rounded-xl px-1 py-2 text-center text-[11px] font-medium transition active:scale-95 cursor-pointer ${
+          className={`flex min-w-0 items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.04] px-2 py-1.5 text-left text-[10px] leading-none font-medium transition active:scale-95 cursor-pointer ${
             quadMode
               ? 'bg-cyan-500/25 text-cyan-200'
               : 'text-slate-300 hover:bg-white/10'
           }`}
           title="Toggle 2x2 Quad CCTV Matrix"
         >
-          <Grid2x2 className="h-3.5 w-3.5" />
-          <span className="inline">{t.quadBtn}</span>
+          <Grid2x2 className="h-3.5 w-3.5 shrink-0" />
+          <span className="inline min-w-0 flex-1 whitespace-nowrap" title={t.quadBtn}>{t.quadBtn}</span>
         </button>
 
         {selectedAgentId && (
@@ -537,23 +537,34 @@ export function CctvMonitorPanel({
                 setFollowMode('off');
                 sceneRef.current?.focusAgentLaptop(selectedAgentId);
               }}
-              className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-cyan-500/15 px-1.5 xl:px-2 py-1 text-[11px] font-medium text-cyan-200 transition hover:bg-cyan-500/25 active:scale-95 cursor-pointer"
+              className="flex min-w-0 items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.04] px-2 py-1.5 text-left text-[10px] leading-none font-medium text-cyan-200 transition hover:bg-white/10 active:scale-95 cursor-pointer"
               title={t.focusLaptop3dBtn}
             >
-              <Laptop className="h-3.5 w-3.5" />
-              <span className="inline">{t.focusLaptop3dBtn}</span>
+              <Laptop className="h-3.5 w-3.5 shrink-0" />
+              <span className="inline min-w-0 flex-1 whitespace-nowrap" title={t.focusLaptop3dBtn}>{t.focusLaptop3dBtn}</span>
             </button>
             <button
               onClick={handleCycleFollowMode}
-              className={`flex flex-col items-center justify-center gap-1 rounded-xl px-1 py-2 text-center text-[11px] font-medium transition active:scale-95 cursor-pointer ${
+              className={`flex min-w-0 items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.04] px-2 py-1.5 text-left text-[10px] leading-none font-medium transition active:scale-95 cursor-pointer ${
                 followMode !== 'off'
                   ? 'bg-amber-500/25 text-amber-200'
                   : 'text-slate-300 hover:bg-white/10'
               }`}
               title="Cycle Employee Follow Camera (Off / 3rd Follow / 1st POV / PTZ Lock)"
             >
-              <Crosshair className="h-3.5 w-3.5" />
-              <span className={followMode !== 'off' ? 'inline' : 'inline'}>
+              <Crosshair className="h-3.5 w-3.5 shrink-0" />
+              <span
+                className="inline min-w-0 flex-1 whitespace-nowrap"
+                title={
+                  followMode === 'chase'
+                    ? t.followChase
+                    : followMode === 'first_person'
+                      ? t.followFirstPerson
+                      : followMode === 'ptz'
+                        ? t.ptzTracking
+                        : t.trackEmployee
+                }
+              >
                 {followMode === 'chase'
                   ? t.followChase
                   : followMode === 'first_person'
@@ -572,7 +583,7 @@ export function CctvMonitorPanel({
               prev === 'rgb' ? 'night' : prev === 'night' ? 'thermal' : 'rgb'
             )
           }
-          className={`flex flex-col items-center justify-center gap-1 rounded-xl px-1 py-2 text-center text-[11px] font-medium transition active:scale-95 cursor-pointer ${
+          className={`flex min-w-0 items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.04] px-2 py-1.5 text-left text-[10px] leading-none font-medium transition active:scale-95 cursor-pointer ${
             visionFilter !== 'rgb'
               ? 'bg-emerald-500/25 text-emerald-200'
               : 'text-slate-300 hover:bg-white/10'
@@ -580,11 +591,20 @@ export function CctvMonitorPanel({
           title="Cycle CCTV Vision Mode (RGB / IR Night / Thermal)"
         >
           {visionFilter === 'night' ? (
-            <Moon className="h-3.5 w-3.5" />
+            <Moon className="h-3.5 w-3.5 shrink-0" />
           ) : (
-            <Eye className="h-3.5 w-3.5" />
+            <Eye className="h-3.5 w-3.5 shrink-0" />
           )}
-          <span className="inline">
+          <span
+            className="inline min-w-0 flex-1 whitespace-nowrap"
+            title={
+              visionFilter === 'rgb'
+                ? t.rgbMode
+                : visionFilter === 'night'
+                  ? t.nightMode
+                  : t.contrastMode
+            }
+          >
             {visionFilter === 'rgb'
               ? t.rgbMode
               : visionFilter === 'night'
@@ -595,7 +615,7 @@ export function CctvMonitorPanel({
 
         <button
           onClick={handleCycleRoofMode}
-          className={`flex flex-col items-center justify-center gap-1 rounded-xl px-1 py-2 text-center text-[11px] font-semibold transition active:scale-95 cursor-pointer ${
+          className={`flex min-w-0 items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.04] px-2 py-1.5 text-left text-[10px] leading-none font-semibold transition active:scale-95 cursor-pointer ${
             roofMode === 'full'
               ? 'bg-indigo-500/25 text-indigo-200'
               : roofMode === 'glass'
@@ -604,8 +624,17 @@ export function CctvMonitorPanel({
           }`}
           title="Cycle Roof / Rooftop Mode (Full Rooftop / Glass Roof / Open Top)"
         >
-          <Building2 className="h-3.5 w-3.5" />
-          <span className="inline">
+          <Building2 className="h-3.5 w-3.5 shrink-0" />
+          <span
+            className="inline min-w-0 flex-1 whitespace-nowrap"
+            title={
+              roofMode === 'full'
+                ? t.roofFullBtn
+                : roofMode === 'glass'
+                  ? t.roofGlassBtn
+                  : t.roofOpenBtn
+            }
+          >
             {roofMode === 'full'
               ? t.roofFullBtn
               : roofMode === 'glass'
@@ -616,7 +645,7 @@ export function CctvMonitorPanel({
 
         <button
           onClick={handleCycleAtmosMode}
-          className={`flex flex-col items-center justify-center gap-1 rounded-xl px-1 py-2 text-center text-[11px] font-semibold transition active:scale-95 cursor-pointer ${
+          className={`flex min-w-0 items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.04] px-2 py-1.5 text-left text-[10px] leading-none font-semibold transition active:scale-95 cursor-pointer ${
             atmosMode === 'day'
               ? 'bg-sky-400/25 text-sky-200'
               : atmosMode === 'sunset'
@@ -628,15 +657,26 @@ export function CctvMonitorPanel({
           title="Cycle 4D Atmosphere (Night / Sunset / Day / 4D Auto UTC)"
         >
           {atmosMode === 'day' ? (
-            <Sun className="h-3.5 w-3.5" />
+            <Sun className="h-3.5 w-3.5 shrink-0" />
           ) : atmosMode === 'sunset' ? (
-            <Sunset className="h-3.5 w-3.5" />
+            <Sunset className="h-3.5 w-3.5 shrink-0" />
           ) : atmosMode === 'auto' ? (
-            <Clock className="h-3.5 w-3.5" />
+            <Clock className="h-3.5 w-3.5 shrink-0" />
           ) : (
-            <Moon className="h-3.5 w-3.5" />
+            <Moon className="h-3.5 w-3.5 shrink-0" />
           )}
-          <span className="inline">
+          <span
+            className="inline min-w-0 flex-1 whitespace-nowrap"
+            title={
+              atmosMode === 'day'
+                ? t.atmosDayBtn
+                : atmosMode === 'sunset'
+                  ? t.atmosSunsetBtn
+                  : atmosMode === 'auto'
+                    ? t.atmosAutoBtn
+                    : t.atmosNightBtn
+            }
+          >
             {atmosMode === 'day'
               ? t.atmosDayBtn
               : atmosMode === 'sunset'
@@ -649,52 +689,52 @@ export function CctvMonitorPanel({
 
         <button
           onClick={handleToggleAudio}
-          className={`flex flex-col items-center justify-center gap-1 rounded-xl px-1 py-2 text-center text-[11px] font-medium transition active:scale-95 cursor-pointer ${
+          className={`flex min-w-0 items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.04] px-2 py-1.5 text-left text-[10px] leading-none font-medium transition active:scale-95 cursor-pointer ${
             audioOn
               ? 'bg-emerald-500/25 text-emerald-200'
               : 'text-slate-400 hover:bg-white/10'
           }`}
           title="Toggle 3D Spatial Office Audio"
         >
-          {audioOn ? <Volume2 className="h-3.5 w-3.5" /> : <VolumeX className="h-3.5 w-3.5" />}
-          <span className="inline">{t.audioBtn}</span>
+          {audioOn ? <Volume2 className="h-3.5 w-3.5 shrink-0" /> : <VolumeX className="h-3.5 w-3.5 shrink-0" />}
+          <span className="inline min-w-0 flex-1 whitespace-nowrap" title={t.audioBtn}>{t.audioBtn}</span>
         </button>
 
         <button
           onClick={handleToggleHd}
-          className={`flex flex-col items-center justify-center gap-1 rounded-xl px-1 py-2 text-center text-[11px] font-semibold transition active:scale-95 cursor-pointer ${
+          className={`flex min-w-0 items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.04] px-2 py-1.5 text-left text-[10px] leading-none font-semibold transition active:scale-95 cursor-pointer ${
             hdMode
               ? 'bg-sky-500/25 text-sky-200'
               : 'text-slate-400 hover:bg-white/10'
           }`}
           title="Toggle HD 3D Rendering (MSAA + Bloom + IBL Reflections)"
         >
-          <Sparkles className="h-3.5 w-3.5" />
-          <span className="inline">{t.hdBtn}</span>
+          <Sparkles className="h-3.5 w-3.5 shrink-0" />
+          <span className="inline min-w-0 flex-1 whitespace-nowrap" title={t.hdBtn}>{t.hdBtn}</span>
         </button>
 
         <button
           onClick={() => setScanlines((s) => !s)}
-          className={`flex flex-col items-center justify-center gap-1 rounded-xl px-1 py-2 text-center text-[11px] font-medium transition active:scale-95 cursor-pointer ${
+          className={`flex min-w-0 items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.04] px-2 py-1.5 text-left text-[10px] leading-none font-medium transition active:scale-95 cursor-pointer ${
             scanlines
               ? 'bg-white/10 text-cyan-300'
               : 'text-slate-400 hover:bg-white/10'
           }`}
           title="Toggle CCTV CRT Scanlines"
         >
-          <ScanLine className="h-3.5 w-3.5" />
-          <span className="inline">{t.crtBtn}</span>
+          <ScanLine className="h-3.5 w-3.5 shrink-0" />
+          <span className="inline min-w-0 flex-1 whitespace-nowrap" title={t.crtBtn}>{t.crtBtn}</span>
         </button>
 
-        <div className="col-span-2 my-0.5 h-px w-full shrink-0 bg-white/10" />
+        <div className="col-span-full my-0.5 h-px w-full shrink-0 bg-white/10" />
 
         <button
           onClick={() => setShowHelpModal(true)}
-          className="flex flex-col items-center justify-center gap-1 rounded-xl px-1 py-2 text-center text-[11px] font-medium text-cyan-300 hover:bg-white/10 transition active:scale-95 cursor-pointer"
+          className="flex min-w-0 items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.04] px-2 py-1.5 text-left text-[10px] leading-none font-medium text-cyan-300 hover:bg-white/10 transition active:scale-95 cursor-pointer"
           title={t.helpBtn}
         >
-          <HelpCircle className="h-3.5 w-3.5" />
-          <span className="inline">{t.helpBtn}</span>
+          <HelpCircle className="h-3.5 w-3.5 shrink-0" />
+          <span className="inline min-w-0 flex-1 whitespace-nowrap" title={t.helpBtn}>{t.helpBtn}</span>
         </button>
         </div>
       </div>
