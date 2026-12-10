@@ -1,4 +1,5 @@
 import {
+  Code2,
   Container,
   Download,
   ExternalLink,
@@ -591,6 +592,7 @@ export function ProjectDetailModal({
   onClose,
   onFetchFile,
   onReviseProject,
+  onOpenCodeServer,
   onInspectPullRequest,
   onCreateCheckoutInvoice,
   onPushGitRemote,
@@ -613,6 +615,7 @@ export function ProjectDetailModal({
     instructions: string,
     filename?: string
   ) => Promise<boolean>;
+  onOpenCodeServer?: (slug: string) => Promise<string | null>;
   onInspectPullRequest: (slug: string, ref: string, branch: string) => void;
   onCreateCheckoutInvoice: (slug: string) => Promise<void>;
   onPushGitRemote: (slug: string, existingRemote?: string | null) => Promise<void>;
@@ -621,6 +624,8 @@ export function ProjectDetailModal({
   onStopDocker: (slug: string) => Promise<void>;
 }) {
   const [expandedFull, setExpandedFull] = useState(true);
+  const [codeServerOpening, setCodeServerOpening] = useState(false);
+  const [codeServerError, setCodeServerError] = useState<string | null>(null);
   const [selectedFile, setSelectedFile] = useState<string>(() => {
     if (initialFilename) return initialFilename;
     const preferred = ['index.html', 'app.js', 'src/server.mjs', 'src/server.py', '01-product-spec.md'];
@@ -927,6 +932,39 @@ export function ProjectDetailModal({
                     <ExternalLink className="h-3.5 w-3.5" />
                     {t.openLivePreview}
                   </a>
+                  {onOpenCodeServer && (
+                    <>
+                      <button
+                        type="button"
+                        disabled={codeServerOpening}
+                        onClick={async () => {
+                          setCodeServerOpening(true);
+                          setCodeServerError(null);
+                          try {
+                            const url = await onOpenCodeServer(project.slug);
+                            if (url) {
+                              window.open(url, '_blank', 'noopener,noreferrer');
+                            } else {
+                              setCodeServerError('Code Server gagal dibuka.');
+                            }
+                          } catch (err) {
+                            setCodeServerError(
+                              err instanceof Error ? err.message : String(err)
+                            );
+                          } finally {
+                            setCodeServerOpening(false);
+                          }
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-violet-500/50 bg-violet-500/15 px-3 py-1.5 text-xs font-semibold text-violet-200 transition hover:bg-violet-500/25 disabled:opacity-50"
+                      >
+                        <Code2 className="h-3.5 w-3.5" />
+                        {codeServerOpening ? '…' : 'Code Server'}
+                      </button>
+                      {codeServerError && (
+                        <span className="text-[11px] text-rose-300">{codeServerError}</span>
+                      )}
+                    </>
+                  )}
                   <a
                     href={`/api/projects/${encodeURIComponent(project.slug)}/export.zip${authToken ? `?token=${encodeURIComponent(authToken)}` : ''}`}
                     className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/50 bg-emerald-500/15 px-3 py-1.5 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/25 transition"

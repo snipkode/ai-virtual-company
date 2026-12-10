@@ -491,6 +491,17 @@ export function App() {
     }
   };
 
+  const handleOpenCodeServer = async (slug: string): Promise<string | null> => {
+    const res = await apiMutate(`/api/projects/${encodeURIComponent(slug)}/code-server`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({}),
+    });
+    if (!res.ok) return null;
+    const data = (await res.json().catch(() => null)) as { url?: string } | null;
+    return data?.url ?? null;
+  };
+
   const handleReviseProject = async (
     slug: string,
     instructions: string,
@@ -965,6 +976,7 @@ export function App() {
               onClose={() => setInspectedProjectModal(null)}
               onFetchFile={fetchProjectFileContent}
               onReviseProject={handleReviseProject}
+              onOpenCodeServer={handleOpenCodeServer}
               onInspectPullRequest={handleInspectPullRequest}
               onCreateCheckoutInvoice={handleCreateCheckoutInvoice}
               onPushGitRemote={handlePushGitRemote}

@@ -96,6 +96,15 @@
           "MCP_FLOW_BASE_URL": "http://127.0.0.1:4000"
         }
       },
+      "code-server": {
+        "type": "local",
+        "protocol": "legacy",
+        "command": ["node", "mcp-servers/code-server/server.mjs", "--stdio"],
+        "cwd": ".",
+        "environment": {
+          "MCP_APP_BASE_URL": "http://127.0.0.1:4000"
+        }
+      },
       "time": {
         "type": "local",
         "protocol": "legacy",

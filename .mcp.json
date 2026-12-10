@@ -42,6 +42,11 @@
       "command": "node",
       "args": ["mcp-servers/flow/server.mjs", "--stdio"],
       "env": { "MCP_FLOW_BASE_URL": "http://127.0.0.1:4000" }
+    },
+    "code-server": {
+      "command": "node",
+      "args": ["mcp-servers/code-server/server.mjs", "--stdio"],
+      "env": { "MCP_APP_BASE_URL": "http://127.0.0.1:4000" }
     }
   }
 }

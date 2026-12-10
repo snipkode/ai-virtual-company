@@ -19,6 +19,7 @@ plus registered public MCPs in [`../opencode.json`](../opencode.json).
 | `time` (`mcp-servers/time/`) | 🆕 custom lokal | stdio / HTTP :4105 | `time_health`, `time_now`, `time_convert` |
 | `postgres` (`mcp-servers/postgres/`) | 🆕 custom read-only | stdio / HTTP :4106 | `postgres_health`, `postgres_list_tables`, `postgres_describe_table`, `postgres_read_query`, `postgres_table_stats` |
 | `flow` (`mcp-servers/flow/`) | 🆕 custom read-only (+actions opt-in) | stdio / HTTP :4107 | `flow_health`, `flow_list_projects`, `flow_project_status`, `flow_stage_timeline`, `flow_verify_project`, `flow_deploy_project` |
+| `code-server` (`mcp-servers/code-server/`) | 🆕 custom | stdio / HTTP :4108 | `code_server_health`, `code_server_open_project`, `code_server_run_preview`, `code_server_stop_project`, `code_server_agent_activity` |
 | `penpot` | ℹ️ environment | plugin Code Mode | sudah tersedia di environment ini, bukan stdio server |
 
 ## Run
@@ -33,6 +34,7 @@ node mcp-servers/git/server.mjs --stdio
 node mcp-servers/time/server.mjs --stdio
 node mcp-servers/postgres/server.mjs --stdio
 node mcp-servers/flow/server.mjs --stdio
+node mcp-servers/code-server/server.mjs --stdio
 ```
 
 HTTP bridge (seperti docker connector). Token opsional via env:

@@ -1,6 +1,17 @@
 import { execFile } from 'node:child_process';
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
+
+function codeServerContainerName(slug: string): string {
+  return `avc-code-${slug}`.replace(/[^a-zA-Z0-9_.-]/g, '-').slice(0, 63);
+}
+
+function codeServerHostPort(slug: string): number {
+  const base = Number(process.env.MCP_CS_PORT_BASE || 18080) || 18080;
+  let hash = 0;
+  for (let i = 0; i < slug.length; i++) hash = (hash * 31 + slug.charCodeAt(i)) >>> 0;
+  return base + (hash % 500);
+}
 import { existsSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { resolve } from 'node:path';
@@ -945,6 +956,95 @@ export function createVirtualCompanyServer(
         return;
       }
       res.json(updated);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // Open (or reuse) the project's Code Server container, auto-run its
+  // preview command, and mirror current Agent Code activity into the
+  // workspace so the editor shows live agent work.
+  app.post('/api/projects/:slug/code-server', writeLimiter, requireBoardAuth, async (req, res, next) => {
+    try {
+      const slug = paramStr(req.params.slug);
+      if (!SAFE_SLUG_RE.test(slug)) {
+        res.status(400).json({ error: 'Invalid project slug.' });
+        return;
+      }
+      const project = simulation.getSnapshot().projects.find((p) => p.slug === slug);
+      if (!project) {
+        res.status(404).json({ error: 'Project not found.' });
+        return;
+      }
+      const workspaceDir = simulation.workspace.getProjectDir(slug);
+      const container = codeServerContainerName(slug);
+      const hostPort = codeServerHostPort(slug);
+      const image = (process.env.MCP_CS_IMAGE || 'codercom/code-server:latest').trim();
+      const run = (args: string[], timeout = 180000) =>
+        execFileAsync(args[0]!, args.slice(1), { timeout, maxBuffer: 16 * 1024 * 1024 });
+      let status = '';
+      try {
+        const inspected = await run(['docker', 'inspect', '-f', '{{.State.Status}}', container], 10000);
+        status = String(inspected.stdout).trim();
+      } catch { /* not created yet */ }
+      if (status === 'running') {
+        // already up
+      } else if (status) {
+        await run(['docker', 'start', container], 60000).catch(() => {});
+      } else {
+        await run(
+          [
+            'docker', 'run', '-d', '--name', container,
+            '-p', `127.0.0.1:${hostPort}:8080`,
+            '-v', `${workspaceDir}:/home/coder/project:rw`,
+            '-e', 'PASSWORD=', '-e', 'SUDO_PASSWORD=',
+            image, '--bind-addr', '0.0.0.0:8080', '--auth', 'none', '--disable-telemetry', '/home/coder/project',
+          ],
+          600000
+        );
+      }
+      // Auto-run preview + mirror live agent activity (best effort).
+      const previewCmd =
+        `cd /home/coder/project && (test -f package.json && npm start || python3 -m http.server 4173)`;
+      const execInContainer = (command: string, timeout = 30000) =>
+        execFileAsync('docker', ['exec', container, 'bash', '-lc', command], {
+          timeout,
+          maxBuffer: 16 * 1024 * 1024,
+        }).catch(() => null);
+      await execInContainer(
+        `nohup bash -lc ${JSON.stringify(previewCmd)} > /home/coder/project/.avc-preview.log 2>&1 & echo started`
+      );
+      const base = `${req.protocol}://${req.headers.host ?? '127.0.0.1:4000'}`;
+      const tasksRes = await fetch(`${base}/api/agent/tasks`).catch(() => null);
+      const tasksData = tasksRes?.ok ? await tasksRes.json().catch(() => null) : null;
+      const linked = (Array.isArray(tasksData?.tasks) ? tasksData.tasks : []).filter(
+        (t: { slug?: string }) => t.slug === slug
+      );
+      let activityMirrored = 0;
+      for (const task of linked.slice(-3)) {
+        const detRes = await fetch(`${base}/api/agent/tasks/${encodeURIComponent(task.id)}`).catch(() => null);
+        const detail = detRes?.ok ? await detRes.json().catch(() => null) : null;
+        const lines: string[] = Array.isArray(detail?.lines)
+          ? detail.lines.map((l: { text?: string }) => String(l?.text ?? '')).filter(Boolean)
+          : [];
+        const snippet = [
+          `${new Date().toISOString()} [${task.agent ?? 'build'}] ${task.id} ${task.status} — ${String(task.prompt ?? '').slice(0, 120)}`,
+          ...lines.slice(-20).map((l: string) => `  ${String(l).slice(0, 200)}`),
+        ].join('\n');
+        const encoded = Buffer.from(snippet, 'utf-8').toString('base64');
+        await execInContainer(
+          `mkdir -p /home/coder/project/.avc && echo '${encoded}' | base64 -d >> /home/coder/project/.avc/agent-activity.log && echo '${encoded}' | base64 -d > /home/coder/project/.avc/agent-activity.txt`
+        );
+        activityMirrored += 1;
+      }
+      res.json({
+        ok: true,
+        container,
+        hostPort,
+        url: `http://127.0.0.1:${hostPort}`,
+        workspace: workspaceDir,
+        activityMirrored,
+      });
     } catch (err) {
       next(err);
     }
