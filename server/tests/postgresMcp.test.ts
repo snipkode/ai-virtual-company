@@ -74,3 +74,27 @@ test('postgres connector rejects writes before touching the database', async () 
   const unknown = (await executeTool('postgres_nope', {})) as { ok: boolean };
   assert.equal(unknown.ok, false);
 });
+
+test('postgres connector routes by project slug to the reusable project DB', async () => {
+  const invalid = (await executeTool('postgres_list_tables', { slug: '../evil' })) as {
+    ok: boolean;
+    error?: string;
+  };
+  assert.equal(invalid.ok, false);
+  assert.match(invalid.error ?? '', /Invalid project slug/);
+
+  // A slug whose DB container is not running reports that cleanly instead of
+  // falling through to the default database.
+  const routed = (await executeTool('postgres_health', { slug: 'no-such-project-xyz' })) as {
+    ok: boolean;
+    running?: boolean;
+    slug?: string;
+    source?: string;
+    error?: string;
+  };
+  assert.equal(routed.ok, false);
+  assert.equal(routed.slug, 'no-such-project-xyz');
+  assert.equal(routed.source, 'project');
+  assert.equal(routed.running, false);
+  assert.match(routed.error ?? '', /not running/);
+});
